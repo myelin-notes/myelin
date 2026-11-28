@@ -94,10 +94,10 @@ const tr: SiteCopy = {
 
   localFirst: {
     heading: 'Her şey kendi bilgisayarınızda.',
-    lede: 'Notlarınız kendi diskinizdeki sıradan dosyalardır ve Myelin tamamen çevrimdışı çalışır.',
+    lede: 'Notlarınız kendi diskinizdeki sıradan dosyalardır ve Myelin çevrimdışı çalışır.',
     bullets: [
       'Notlarınız diskinizde, açık ve çakışmasız bir biçimde (Yjs) duran düz dosyalardır. Hiçbir şey kilitli kalmaz.',
-      'Her şey tamamen çevrimdışı çalışır ve hesap gerekmez.',
+      'Eşitleme dışında her şey çevrimdışı çalışır ve hesap gerekmez.',
       'Notlarınız kendi bilgisayarınızda kalır.',
       'Pro ile kendi yapay zekânızı getirin: modeller, bizim seçtiğimiz bir buluta değil, yerel bir MCP sunucusuna bağlanır.',
       'Obsidian veya GoodNotes’tan içe aktarın; PDF, görsel veya JSON olarak dışa aktarın ve kaynak kodun her satırını GitHub’da okuyun.',
@@ -118,8 +118,8 @@ const tr: SiteCopy = {
       {
         badge: 'Bugün',
         live: true,
-        title: 'GitHub eşitleme',
-        body: 'Myelin’e bir depo ve dal gösterin; çalışma alanınız, kontrolü sizde olan bir depo üzerinden cihazlar arasında eşitlensin.',
+        title: 'GitHub veya Google Drive eşitleme',
+        body: 'Her cihazda GitHub veya Google Drive ile oturum açın ve aynı depoyu ya da klasörü seçin. Çalışma alanınız cihazlar arasında eşitlenir.',
       },
       {
         badge: 'Yakında',
@@ -185,11 +185,15 @@ Evet. Ücretsiz sürüm kişisel kullanım için ücretsizdir; süre sınırı y
 
 ## Notlarım nerede saklanıyor?
 
-Yerel olarak, bilgisayarınızda dosyalar halinde. İsterseniz kontrolü sizde olan bir depoda tutmak için isteğe bağlı GitHub eşitlemesi var.
+Yerel olarak, bilgisayarınızda dosyalar halinde. Eşitlemeyi açarsanız bir kopyası kendi GitHub deponuza veya Google Drive klasörünüze de gider.
 
 ## Hesaba ihtiyacım var mı?
 
-Hayır. Myelin Notes’un hiçbir hesap sistemi yoktur: indirirsiniz, açarsınız ve notlarınız diskinizdedir. GitHub ile yalnızca GitHub eşitlemesini açarsanız oturum açarsınız; o da bizdeki değil, GitHub’daki hesabınızdır.
+Hayır. Myelin Notes’un hiçbir hesap sistemi yoktur: indirirsiniz, açarsınız ve notlarınız diskinizdedir. GitHub veya Google ile yalnızca eşitlemeyi açarsanız oturum açarsınız; o da bizdeki değil, onlardaki hesabınızdır.
+
+## Notlarımı cihazlar arasında nasıl eşitlerim?
+
+Ayarlar’ı açın, GitHub veya Google Drive’ı seçin ve oturum açın. GitHub için bir depo ve dal seçin. Google Drive için bir klasör adı seçin. Ardından diğer cihazlarınızda aynı depoyu veya klasörü seçerek aynısını yapın. Notlarınız uygulama ile GitHub ya da Google arasında doğrudan gider, hiçbir zaman bir Myelin sunucusundan geçmez.
 
 ## Açık kaynak mı?
 
@@ -205,7 +209,7 @@ Evet. Myelin bir Obsidian kasasını, bir OneNote .onepkg defterini veya .one b�
 
 ## Çevrimdışı çalışır mı?
 
-Tamamen. Düzenleme, ses dökümü, PDF açıklama ve dışa aktarma tamamen kendi bilgisayarınızda çalışır; bu yüzden uygulama ağ kapalıyken de aynı şekilde davranır. Yalnızca GitHub eşitlemesi ve canlı eşitleme bağlantı gerektirir ve ikisi de isteğe bağlıdır.
+Tamamen. Düzenleme, ses dökümü, PDF açıklama ve dışa aktarma tamamen kendi bilgisayarınızda çalışır; bu yüzden uygulama ağ kapalıyken de aynı şekilde davranır. Yalnızca GitHub eşitlemesi, Google Drive eşitlemesi ve canlı eşitleme bağlantı gerektirir ve üçü de isteğe bağlıdır.
 
 ## iPhone, iPad ve Android ne olacak?
 
@@ -295,7 +299,7 @@ Kapalı betada. Bugün Myelin Notes, Mac, Windows ve Linux’ta herkese açık o
         details: [
           'Aynı not açık olan cihazlar birbirini kendiliğinden bulur',
           'Düzenlemeler uçtan uca şifreli bir QUIC bağlantısı (iroh) üzerinden iletilir',
-          'Her iki cihazın da aynı GitHub eşitleme deposuna erişimi olmalıdır',
+          'Her iki cihaz da aynı çalışma alanını GitHub veya Google Drive üzerinden eşitlemelidir',
           'Myelin hesabı gerekmez',
         ],
       },
@@ -323,7 +327,7 @@ Kapalı betada. Bugün Myelin Notes, Mac, Windows ve Linux’ta herkese açık o
         details: [
           'Notlar diskinizde açık bir biçimde (Yjs) duran düz dosyalardır',
           'Hesap olmadan, tamamen çevrimdışı çalışır',
-          'Kontrolü sizde olan bir GitHub deposu üzerinden cihazlar arasında eşitleyin',
+          'Kendi GitHub deponuz veya Google Drive klasörünüz üzerinden cihazlar arasında eşitleyin',
           'Goodnotes, OneNote, Obsidian, Notion, Jupyter, Markdown ve PDF’lerden içe aktarın',
           'PDF, Markdown, Obsidian kasası veya çalışma alanı JSON’u olarak dışa aktarın',
           'Türkçe, İngilizce, İspanyolca, Fransızca ve Basitleştirilmiş Çince',
@@ -464,7 +468,7 @@ Kapalı betada. Bugün Myelin Notes, Mac, Windows ve Linux’ta herkese açık o
       includes: [
         'El yazısı, PDF’ler, sayfalar ve sonsuz tuval',
         'Cihazda yazıya dökmeli ses kaydı',
-        'GitHub eşitleme ve canlı eşitleme',
+        'GitHub, Google Drive ve canlı eşitleme',
         'İçe aktarma, dışa aktarma, arama ve bağlantılar',
         '2’ye kadar bayrak türü',
         'Not başına 25’e kadar bayrak',

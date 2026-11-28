@@ -93,10 +93,10 @@ const zhHans: SiteCopy = {
 
   localFirst: {
     heading: '一切都留在你自己的电脑上',
-    lede: '你的笔记就是自己硬盘上的普通文件，Myelin 完全可以离线使用。',
+    lede: '你的笔记就是自己硬盘上的普通文件，Myelin 可以离线使用。',
     bullets: [
       '你的笔记是硬盘上的普通文件，采用开放、无冲突的格式（Yjs）。任何内容都不会被锁定。',
-      '所有功能都能完全离线使用，也无需账号。',
+      '除同步外，所有功能都能离线使用，也无需账号。',
       '使用 Pro，即可自带 AI：模型通过本地 MCP 服务器接入，而不是我们替你选定的某个云服务。',
       '可从 Obsidian 或 GoodNotes 导入，导出为 PDF、图片或 JSON，并在 GitHub 上阅读每一行源码。',
     ],
@@ -116,8 +116,8 @@ const zhHans: SiteCopy = {
       {
         badge: '现已支持',
         live: true,
-        title: 'GitHub 同步',
-        body: '为 Myelin 指定一个仓库和分支，你的工作区就会通过这个由你掌控的仓库在各设备间同步。',
+        title: 'GitHub 或 Google Drive 同步',
+        body: '在每台设备上登录 GitHub 或 Google Drive，并选择同一个仓库或文件夹，工作区就会在设备之间同步。',
       },
       {
         badge: '即将推出',
@@ -182,11 +182,15 @@ const zhHans: SiteCopy = {
 
 ## 我的笔记保存在哪里？
 
-保存在本地，就是你设备上的文件。如果你希望笔记放在自己掌控的仓库里，可以选择开启 GitHub 同步。
+保存在本地，就是你设备上的文件。开启同步后，你自己的 GitHub 仓库或 Google Drive 文件夹里也会有一份副本。
 
 ## 需要注册账号吗？
 
-不需要。Myelin Notes 完全没有账号系统：下载、打开，笔记就在你的硬盘上。只有在开启 GitHub 同步时才需要用 GitHub 登录，而那是你与 GitHub 之间的账号，不是与我们之间的。
+不需要。Myelin Notes 完全没有账号系统：下载、打开，笔记就在你的硬盘上。只有在开启同步时才需要登录 GitHub 或 Google，而那是你在他们那里的账号，不是与我们之间的。
+
+## 如何在设备之间同步笔记？
+
+打开设置，选择 GitHub 或 Google Drive 并登录。使用 GitHub 时，选择一个仓库和分支；使用 Google Drive 时，选择一个文件夹名称。然后在其他设备上做同样的操作，选择同一个仓库或文件夹。笔记直接在应用与 GitHub 或 Google 之间传输，从不经过 Myelin 的服务器。
 
 ## 它是开源的吗？
 
@@ -202,7 +206,7 @@ const zhHans: SiteCopy = {
 
 ## 离线能用吗？
 
-完全可以。编辑、全文与语义搜索、手写识别、音频转写、PDF 批注以及导出，全部在你自己的设备上运行，因此断网后应用的表现完全一致。只有 GitHub 同步和实时同步需要网络，而这两项都是可选的。
+完全可以。编辑、全文与语义搜索、手写识别、音频转写、PDF 批注以及导出，全部在你自己的设备上运行，因此断网后应用的表现完全一致。只有 GitHub 同步、Google Drive 同步和实时同步需要网络，而且都是可选的。
 
 ## iPhone、iPad 和 Android 上如何？
 
@@ -291,7 +295,7 @@ const zhHans: SiteCopy = {
         details: [
           '打开同一则笔记的设备会自动找到彼此',
           '编辑内容通过端到端加密的 QUIC 连接（iroh）传输',
-          '两台设备都需要能访问同一个 GitHub 同步仓库',
+          '两台设备需要通过 GitHub 或 Google Drive 同步同一个工作区',
           '无需 Myelin 账号',
         ],
       },
@@ -319,7 +323,7 @@ const zhHans: SiteCopy = {
         details: [
           '笔记是你磁盘上的普通文件，采用开放格式（Yjs）',
           '完全离线可用，无需账号',
-          '通过你掌控的 GitHub 仓库在设备间同步',
+          '通过你自己的 GitHub 仓库或 Google Drive 文件夹在设备间同步',
           '从 Goodnotes、OneNote、Obsidian、Notion、Jupyter、Markdown 和 PDF 导入',
           '导出为 PDF、Markdown、Obsidian 仓库或工作区 JSON',
           '支持英语、西班牙语、法语、土耳其语和简体中文',
@@ -460,7 +464,7 @@ const zhHans: SiteCopy = {
       includes: [
         '手写、PDF、页面与无限画布',
         '录音及设备端转写',
-        'GitHub 同步与实时同步',
+        'GitHub、Google Drive 与实时同步',
         '导入、导出、搜索与链接',
         '最多 2 种旗标类型',
         '每条笔记最多 25 个旗标',

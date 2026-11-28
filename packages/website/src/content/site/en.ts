@@ -100,10 +100,10 @@ const en: SiteCopy = {
 
   localFirst: {
     heading: 'It all lives on your machine.',
-    lede: 'Your notes are ordinary files on your own disk, and Myelin works completely offline.',
+    lede: 'Your notes are ordinary files on your own disk, and Myelin works offline.',
     bullets: [
       'Your notes are plain files on your disk, in an open, conflict-free format (Yjs). Nothing is ever locked in.',
-      'Everything works fully offline, and you don’t need an account.',
+      'Everything except sync works offline, and you don’t need an account.',
       'Your notes stay on your own machine.',
       'With Pro, bring your own AI: models connect through a local MCP server, never a cloud we chose for you.',
       'Import from Obsidian or GoodNotes, export to PDF, images, or JSON, and read every line of source on GitHub.',
@@ -124,8 +124,8 @@ const en: SiteCopy = {
       {
         badge: 'Today',
         live: true,
-        title: 'GitHub sync',
-        body: 'Point Myelin at a repo and branch, and your workspace syncs across devices through a repo you control.',
+        title: 'GitHub or Google Drive sync',
+        body: 'Sign in to GitHub or Google Drive on each device and pick the same repo or folder. Your workspace syncs between them.',
       },
       {
         badge: 'Coming soon',
@@ -191,11 +191,15 @@ Yes. The free version is free for personal use, with no time limit and nearly ev
 
 ## Where are my notes stored?
 
-Locally, as files on your machine. Optional GitHub sync if you want them in a repo you control.
+Locally, as files on your machine. If you turn on sync, a copy also goes to your own GitHub repo or Google Drive folder.
 
 ## Do I need an account?
 
-No. Myelin Notes has no account system at all: you download it, open it, and your notes are on your disk. You sign in with GitHub only if you turn on GitHub sync, and that is your account with GitHub, not one with us.
+No. Myelin Notes has no account system at all: you download it, open it, and your notes are on your disk. You sign in to GitHub or Google only if you turn on sync, and that is your account with them, not one with us.
+
+## How do I sync my notes between devices?
+
+Open Settings, choose GitHub or Google Drive, and sign in. For GitHub, pick a repo and branch. For Google Drive, pick a folder name. Then do the same on your other devices, choosing the same repo or folder. Your notes go straight between the app and GitHub or Google, never through a Myelin server.
 
 ## Is it open source?
 
@@ -211,7 +215,7 @@ Yes. Myelin imports an Obsidian vault, a OneNote .onepkg notebook or .one sectio
 
 ## Does it work offline?
 
-Fully. Editing, audio transcription, PDF annotation, and export all run on your own machine, so the app behaves identically with the network off. Only GitHub sync and live sync need a connection, and both are optional.
+Fully. Editing, audio transcription, PDF annotation, and export all run on your own machine, so the app behaves identically with the network off. Only GitHub sync, Google Drive sync, and live sync need a connection, and all three are optional.
 
 ## What about iPhone, iPad, and Android?
 
@@ -300,7 +304,7 @@ In closed beta. Today Myelin Notes is publicly available on Mac, Windows, and Li
         details: [
           'Devices with the same note open find each other on their own',
           'Edits travel over an end-to-end encrypted QUIC connection (iroh)',
-          'Both devices need access to the same GitHub sync repo',
+          'Both devices need to sync the same workspace through GitHub or Google Drive',
           'No Myelin account needed',
         ],
       },
@@ -328,7 +332,7 @@ In closed beta. Today Myelin Notes is publicly available on Mac, Windows, and Li
         details: [
           'Notes are plain files on your disk, in an open format (Yjs)',
           'Works fully offline, with no account',
-          'Sync across devices through a GitHub repo you control',
+          'Sync across devices through your own GitHub repo or Google Drive folder',
           'Import from Goodnotes, OneNote, Obsidian, Notion, Jupyter, Markdown, and PDFs',
           'Export to PDF, Markdown, an Obsidian vault, or workspace JSON',
           'In English, Spanish, French, Turkish, and Simplified Chinese',
@@ -469,7 +473,7 @@ In closed beta. Today Myelin Notes is publicly available on Mac, Windows, and Li
       includes: [
         'Handwriting, PDFs, pages, and the infinite canvas',
         'Audio recording with on-device transcription',
-        'GitHub sync and live sync',
+        'GitHub, Google Drive, and live sync',
         'Import, export, search, and links',
         'Up to 2 flag types',
         'Up to 25 flags per note',

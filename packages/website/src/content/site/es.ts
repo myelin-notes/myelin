@@ -104,10 +104,10 @@ const es: SiteCopy = {
 
   localFirst: {
     heading: 'Todo vive en tu ordenador.',
-    lede: 'Tus notas son archivos normales en tu propio disco, y Myelin funciona completamente sin conexión.',
+    lede: 'Tus notas son archivos normales en tu propio disco, y Myelin funciona sin conexión.',
     bullets: [
       'Tus notas son archivos normales en tu disco, en un formato abierto y sin conflictos (Yjs). Nada queda nunca atrapado.',
-      'Todo funciona sin conexión, y no necesitas cuenta.',
+      'Todo funciona sin conexión salvo la sincronización, y no necesitas cuenta.',
       'Con Pro, usa la IA que quieras: los modelos se conectan a través de un servidor MCP local, nunca de una nube que hayamos elegido por ti.',
       'Importa desde Obsidian o GoodNotes, exporta a PDF, imágenes o JSON, y lee cada línea del código en GitHub.',
     ],
@@ -127,8 +127,8 @@ const es: SiteCopy = {
       {
         badge: 'Ya disponible',
         live: true,
-        title: 'Sincronización con GitHub',
-        body: 'Apunta Myelin a un repositorio y una rama, y tu espacio de trabajo se sincroniza entre dispositivos a través de un repositorio que controlas tú.',
+        title: 'Sincronización con GitHub o Google Drive',
+        body: 'Inicia sesión en GitHub o Google Drive en cada dispositivo y elige el mismo repositorio o carpeta. Tu espacio de trabajo se sincroniza entre ellos.',
       },
       {
         badge: 'Muy pronto',
@@ -194,11 +194,15 @@ Sí. La versión gratuita es gratis para uso personal, sin límite de tiempo y c
 
 ## ¿Dónde se guardan mis notas?
 
-En local, como archivos en tu equipo. Con sincronización opcional por GitHub si las quieres en un repositorio que controlas tú.
+En local, como archivos en tu equipo. Si activas la sincronización, también se guarda una copia en tu propio repositorio de GitHub o tu carpeta de Google Drive.
 
 ## ¿Necesito una cuenta?
 
-No. Myelin Notes no tiene ningún sistema de cuentas: lo descargas, lo abres y tus notas están en tu disco. Solo inicias sesión con GitHub si activas la sincronización con GitHub, y esa es tu cuenta con GitHub, no una con nosotros.
+No. Myelin Notes no tiene ningún sistema de cuentas: lo descargas, lo abres y tus notas están en tu disco. Solo inicias sesión en GitHub o Google si activas la sincronización, y esa es tu cuenta con ellos, no una con nosotros.
+
+## ¿Cómo sincronizo mis notas entre dispositivos?
+
+Abre Ajustes, elige GitHub o Google Drive e inicia sesión. En GitHub, elige un repositorio y una rama. En Google Drive, elige un nombre de carpeta. Luego haz lo mismo en tus otros dispositivos con el mismo repositorio o carpeta. Tus notas van directamente entre la app y GitHub o Google, nunca a través de un servidor de Myelin.
 
 ## ¿Es de código abierto?
 
@@ -214,7 +218,7 @@ Sí. Myelin importa un vault de Obsidian, un cuaderno .onepkg o una sección .on
 
 ## ¿Funciona sin conexión?
 
-Del todo. La edición, la búsqueda por texto y semántica, el reconocimiento de escritura a mano, la transcripción de audio, la anotación de PDFs y la exportación se ejecutan en tu propio equipo, así que la app se comporta igual con la red apagada. Solo la sincronización con GitHub y la sincronización en directo necesitan conexión, y ambas son opcionales.
+Del todo. La edición, la búsqueda por texto y semántica, el reconocimiento de escritura a mano, la transcripción de audio, la anotación de PDFs y la exportación se ejecutan en tu propio equipo, así que la app se comporta igual con la red apagada. Solo la sincronización con GitHub, la sincronización con Google Drive y la sincronización en directo necesitan conexión, y las tres son opcionales.
 
 ## ¿Y en iPhone, iPad y Android?
 
@@ -304,7 +308,7 @@ En beta cerrada. Hoy Myelin Notes está disponible para todos en Mac, Windows y 
         details: [
           'Los dispositivos con la misma nota abierta se encuentran solos',
           'Los cambios viajan por una conexión QUIC cifrada de extremo a extremo (iroh)',
-          'Ambos dispositivos necesitan acceso al mismo repositorio de sincronización de GitHub',
+          'Ambos dispositivos deben sincronizar el mismo espacio de trabajo por GitHub o Google Drive',
           'Sin cuenta de Myelin',
         ],
       },
@@ -332,7 +336,7 @@ En beta cerrada. Hoy Myelin Notes está disponible para todos en Mac, Windows y 
         details: [
           'Las notas son archivos normales en tu disco, en un formato abierto (Yjs)',
           'Funciona sin conexión y sin cuenta',
-          'Sincroniza entre dispositivos a través de un repositorio de GitHub que tú controlas',
+          'Sincroniza entre dispositivos a través de tu propio repositorio de GitHub o carpeta de Google Drive',
           'Importa desde Goodnotes, OneNote, Obsidian, Notion, Jupyter, Markdown y PDF',
           'Exporta a PDF, Markdown, una bóveda de Obsidian o JSON del espacio de trabajo',
           'En inglés, español, francés, turco y chino simplificado',
@@ -473,7 +477,7 @@ En beta cerrada. Hoy Myelin Notes está disponible para todos en Mac, Windows y 
       includes: [
         'Escritura a mano, PDF, páginas y el lienzo infinito',
         'Grabación de audio con transcripción en el dispositivo',
-        'Sincronización con GitHub y sincronización en directo',
+        'Sincronización con GitHub, Google Drive y en directo',
         'Importación, exportación, búsqueda y enlaces',
         'Hasta 2 tipos de bandera',
         'Hasta 25 banderas por nota',
