@@ -77,9 +77,9 @@ const link = 'underline underline-offset-4 hover:text-text-primary';
           handling of what lands there is covered by GitHub's own privacy statement.
         </li>
         <li>
-          <span class={term}>Live collaboration.</span> Described under <a
+          <span class={term}>Live sync.</span> Described under <a
             href="#live"
-            class={link}>Live collaboration</a
+            class={link}>Live sync</a
           > below. Note content moves directly between the devices in the session,
           encrypted end to end.
         </li>
@@ -197,7 +197,7 @@ const link = 'underline underline-offset-4 hover:text-text-primary';
     </section>
 
     <section id="live" class="scroll-mt-20 pt-14">
-      <h2 class={h2}>Live collaboration</h2>
+      <h2 class={h2}>Live sync</h2>
       <p class={p}>
         When you edit a GitHub-backed note together with someone else, your
         device publishes a short-lived record to live.trymyelin.app so the other
@@ -226,7 +226,7 @@ const link = 'underline underline-offset-4 hover:text-text-primary';
           described above, and processes them in the United States.
         </li>
         <li>
-          <span class={term}>Cloudflare</span> serves this website and the live collaboration
+          <span class={term}>Cloudflare</span> serves this website and the live sync
           discovery service, so it handles the network requests your device makes
           to them.
         </li>
@@ -245,7 +245,7 @@ const link = 'underline underline-offset-4 hover:text-text-primary';
         </li>
         <li>
           <span class={term}>The iroh project</span> runs the relay servers that carry
-          live collaboration traffic when a direct connection is not possible. That
+          live sync traffic when a direct connection is not possible. That
           traffic is encrypted end to end, so the relays pass it along without seeing
           its contents.
         </li>
@@ -266,7 +266,7 @@ const link = 'underline underline-offset-4 hover:text-text-primary';
           deleted.
         </li>
         <li>
-          Live collaboration records carry an expiry and are dropped
+          Live sync records carry an expiry and are dropped
           automatically when it passes, within minutes of the session ending.
         </li>
         <li>

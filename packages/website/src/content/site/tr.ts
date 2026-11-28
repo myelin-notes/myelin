@@ -94,10 +94,10 @@ const tr: SiteCopy = {
 
   localFirst: {
     heading: 'Her şey kendi bilgisayarınızda.',
-    lede: 'Arada bulut yok. Notlarınız kendi diskinizdeki sıradan dosyalardır ve Myelin tamamen çevrimdışı çalışır.',
+    lede: 'Notlarınız kendi diskinizdeki sıradan dosyalardır ve Myelin tamamen çevrimdışı çalışır.',
     bullets: [
       'Notlarınız diskinizde, açık ve çakışmasız bir biçimde (Yjs) duran düz dosyalardır. Hiçbir şey kilitli kalmaz.',
-      'Her şey tamamen çevrimdışı çalışır; hesap da yok, arada sunucu da.',
+      'Her şey tamamen çevrimdışı çalışır ve hesap gerekmez.',
       'Notlarınız kendi bilgisayarınızda kalır.',
       'Pro ile kendi yapay zekânızı getirin: modeller, bizim seçtiğimiz bir buluta değil, yerel bir MCP sunucusuna bağlanır.',
       'Obsidian veya GoodNotes’tan içe aktarın; PDF, görsel veya JSON olarak dışa aktarın ve kaynak kodun her satırını GitHub’da okuyun.',
@@ -105,14 +105,14 @@ const tr: SiteCopy = {
   },
 
   sync: {
-    heading: 'Arada sunucu olmadan eşitleyin ve birlikte çalışın.',
+    heading: 'Doğrudan cihazlarınız arasında eşitleyin.',
     kicker:
       'Gerçek zamanlı düzenleme genellikle notlarınızı tutan bir sunucu demektir. Myelin bunun yerine cihazları doğrudan birbirine bağlar.',
     tiers: [
       {
         badge: 'Bugün',
         live: true,
-        title: 'Canlı iş birliği',
+        title: 'Canlı eşitleme',
         body: 'Aynı not açık olan iki cihaz birbirini otomatik olarak bulur, ardından doğrudan aralarında kurulan şifreli bir QUIC bağlantısı (iroh) üzerinden eş zamanlı düzenler.',
       },
       {
@@ -205,7 +205,7 @@ Evet. Myelin bir Obsidian kasasını, bir OneNote .onepkg defterini veya .one b�
 
 ## Çevrimdışı çalışır mı?
 
-Tamamen. Düzenleme, ses dökümü, PDF açıklama ve dışa aktarma tamamen kendi bilgisayarınızda çalışır; bu yüzden uygulama ağ kapalıyken de aynı şekilde davranır. Yalnızca GitHub eşitlemesi ve canlı iş birliği bağlantı gerektirir ve ikisi de isteğe bağlıdır.
+Tamamen. Düzenleme, ses dökümü, PDF açıklama ve dışa aktarma tamamen kendi bilgisayarınızda çalışır; bu yüzden uygulama ağ kapalıyken de aynı şekilde davranır. Yalnızca GitHub eşitlemesi ve canlı eşitleme bağlantı gerektirir ve ikisi de isteğe bağlıdır.
 
 ## iPhone, iPad ve Android ne olacak?
 
@@ -222,7 +222,7 @@ Kapalı betada. Bugün Myelin Notes, Mac, Windows ve Linux’ta herkese açık o
     eyebrow: 'Özellikler',
     headline: 'Myelin Notes’un yapabildiği her şey.',
     subheadline:
-      'Ana sayfa genel resmi gösterir. Burası ayrıntılar: sunucusuz canlı iş birliği, notlarınızın sayfasına bağlı kaldığı PDF’ler, kâğıtta olmayan kalem araçları ve Pro ile yapay zekâ ajanları ve çalıştırabildiğiniz kod.',
+      'Ana sayfa genel resmi gösterir. Burası ayrıntılar: sunucusuz canlı eşitleme, notlarınızın sayfasına bağlı kaldığı PDF’ler, kâğıtta olmayan kalem araçları ve Pro ile yapay zekâ ajanları ve çalıştırabildiğiniz kod.',
     jumpNav: 'Bölümler',
     sections: {
       handwriting: {
@@ -387,7 +387,7 @@ Kapalı betada. Bugün Myelin Notes, Mac, Windows ve Linux’ta herkese açık o
         alt: 'Bir başlığa Yapılacak, bir PDF sayfasına İncele bayrağı ekleniyor, bayrak listesi PDF’e atlıyor, ardından Bayraklar sayfası notlar genelinde İncele bayraklarını filtreliyor',
       },
       liveCollab: {
-        title: 'Canlı iş birliği',
+        title: 'Canlı eşitleme',
         body: 'Siz çizdikçe mürekkep diğer ekranda çizgi çizgi, yazdıkça metin harf harf görünür; her iki yönde de.',
         alt: 'Mac’te çizilen mürekkep, yazıldığı anda Ada’nın bilgisayarında beliriyor, ardından Ada’nın yazdığı bir yapılacak Mac’te harf harf görünüyor',
       },
@@ -464,7 +464,7 @@ Kapalı betada. Bugün Myelin Notes, Mac, Windows ve Linux’ta herkese açık o
       includes: [
         'El yazısı, PDF’ler, sayfalar ve sonsuz tuval',
         'Cihazda yazıya dökmeli ses kaydı',
-        'GitHub eşitleme ve canlı iş birliği',
+        'GitHub eşitleme ve canlı eşitleme',
         'İçe aktarma, dışa aktarma, arama ve bağlantılar',
         '2’ye kadar bayrak türü',
         'Not başına 25’e kadar bayrak',

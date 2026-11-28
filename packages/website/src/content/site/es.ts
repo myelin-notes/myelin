@@ -104,24 +104,24 @@ const es: SiteCopy = {
 
   localFirst: {
     heading: 'Todo vive en tu ordenador.',
-    lede: 'Ninguna nube por medio. Tus notas son archivos normales en tu propio disco, y Myelin funciona completamente sin conexión.',
+    lede: 'Tus notas son archivos normales en tu propio disco, y Myelin funciona completamente sin conexión.',
     bullets: [
       'Tus notas son archivos normales en tu disco, en un formato abierto y sin conflictos (Yjs). Nada queda nunca atrapado.',
-      'Todo funciona sin conexión, sin cuenta y sin ningún servidor por medio.',
+      'Todo funciona sin conexión, y no necesitas cuenta.',
       'Con Pro, usa la IA que quieras: los modelos se conectan a través de un servidor MCP local, nunca de una nube que hayamos elegido por ti.',
       'Importa desde Obsidian o GoodNotes, exporta a PDF, imágenes o JSON, y lee cada línea del código en GitHub.',
     ],
   },
 
   sync: {
-    heading: 'Sincroniza y colabora, sin servidor por medio.',
+    heading: 'Sincroniza directamente entre tus dispositivos.',
     kicker:
       'Editar en tiempo real suele implicar un servidor que guarda tus notas. Myelin conecta los dispositivos directamente.',
     tiers: [
       {
         badge: 'Ya disponible',
         live: true,
-        title: 'Colaboración en directo',
+        title: 'Sincronización en directo',
         body: 'Dos dispositivos con la misma nota abierta se encuentran solos y editan a la vez por una conexión QUIC cifrada directa entre ambos (iroh).',
       },
       {
@@ -214,7 +214,7 @@ Sí. Myelin importa un vault de Obsidian, un cuaderno .onepkg o una sección .on
 
 ## ¿Funciona sin conexión?
 
-Del todo. La edición, la búsqueda por texto y semántica, el reconocimiento de escritura a mano, la transcripción de audio, la anotación de PDFs y la exportación se ejecutan en tu propio equipo, así que la app se comporta igual con la red apagada. Solo la sincronización con GitHub y la colaboración en directo necesitan conexión, y ambas son opcionales.
+Del todo. La edición, la búsqueda por texto y semántica, el reconocimiento de escritura a mano, la transcripción de audio, la anotación de PDFs y la exportación se ejecutan en tu propio equipo, así que la app se comporta igual con la red apagada. Solo la sincronización con GitHub y la sincronización en directo necesitan conexión, y ambas son opcionales.
 
 ## ¿Y en iPhone, iPad y Android?
 
@@ -231,7 +231,7 @@ En beta cerrada. Hoy Myelin Notes está disponible para todos en Mac, Windows y 
     eyebrow: 'Funciones',
     headline: 'Todo lo que puede hacer Myelin Notes.',
     subheadline:
-      'La página de inicio muestra el panorama general. Aquí está el detalle: colaboración en directo sin servidor, PDF a los que tus notas quedan sujetas, herramientas de lápiz que el papel no tiene y, con Pro, agentes de IA y código que puedes ejecutar.',
+      'La página de inicio muestra el panorama general. Aquí está el detalle: sincronización en directo sin servidor, PDF a los que tus notas quedan sujetas, herramientas de lápiz que el papel no tiene y, con Pro, agentes de IA y código que puedes ejecutar.',
     jumpNav: 'Secciones',
     sections: {
       handwriting: {
@@ -396,7 +396,7 @@ En beta cerrada. Hoy Myelin Notes está disponible para todos en Mac, Windows y 
         alt: 'Un encabezado recibe una bandera Pendiente y una página de un PDF una bandera Revisar; la lista de banderas salta al PDF y luego la página Banderas filtra las banderas Revisar de todas las notas',
       },
       liveCollab: {
-        title: 'Colaboración en directo',
+        title: 'Sincronización en directo',
         body: 'La tinta aparece en la otra pantalla trazo a trazo mientras dibujas, y el texto letra a letra, en ambas direcciones.',
         alt: 'La tinta dibujada en un Mac aparece en el PC de Ada mientras se escribe, y luego una tarea que Ada teclea aparece en el Mac letra a letra',
       },
@@ -473,7 +473,7 @@ En beta cerrada. Hoy Myelin Notes está disponible para todos en Mac, Windows y 
       includes: [
         'Escritura a mano, PDF, páginas y el lienzo infinito',
         'Grabación de audio con transcripción en el dispositivo',
-        'Sincronización con GitHub y colaboración en directo',
+        'Sincronización con GitHub y sincronización en directo',
         'Importación, exportación, búsqueda y enlaces',
         'Hasta 2 tipos de bandera',
         'Hasta 25 banderas por nota',

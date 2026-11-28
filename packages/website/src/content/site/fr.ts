@@ -96,24 +96,24 @@ const fr: SiteCopy = {
 
   localFirst: {
     heading: 'Tout reste sur votre machine.',
-    lede: 'Aucun cloud au milieu. Vos notes sont des fichiers ordinaires sur votre propre disque, et Myelin fonctionne entièrement hors ligne.',
+    lede: 'Vos notes sont des fichiers ordinaires sur votre propre disque, et Myelin fonctionne entièrement hors ligne.',
     bullets: [
       'Vos notes sont des fichiers ordinaires sur votre disque, dans un format ouvert et sans conflits (Yjs). Rien n’est jamais verrouillé.',
-      'Tout fonctionne hors ligne, sans compte et sans serveur au milieu.',
+      'Tout fonctionne hors ligne, et vous n’avez pas besoin de compte.',
       'Avec Pro, amenez votre propre IA : les modèles se connectent via un serveur MCP local, jamais un cloud choisi pour vous.',
       'Importez depuis Obsidian ou GoodNotes, exportez en PDF, images ou JSON, et lisez chaque ligne du code source sur GitHub.',
     ],
   },
 
   sync: {
-    heading: 'Synchronisez et collaborez, sans serveur au milieu.',
+    heading: 'Synchronisez directement entre vos appareils.',
     kicker:
       'L’édition en temps réel suppose d’habitude un serveur qui détient vos notes. Myelin connecte plutôt les appareils directement.',
     tiers: [
       {
         badge: 'Disponible',
         live: true,
-        title: 'Collaboration en direct',
+        title: 'Synchronisation en direct',
         body: 'Deux appareils ayant la même note ouverte se trouvent automatiquement, puis éditent en parallèle via une connexion QUIC chiffrée directe entre eux (iroh).',
       },
       {
@@ -206,7 +206,7 @@ Oui. Myelin importe un coffre Obsidian, un bloc-notes OneNote .onepkg ou une sec
 
 ## Fonctionne-t-il hors ligne ?
 
-Entièrement. L’édition, la recherche plein texte et sémantique, la reconnaissance d’écriture, la transcription audio, l’annotation de PDF et l’export tournent tous sur votre machine, donc l’app se comporte exactement pareil sans réseau. Seules la synchronisation GitHub et la collaboration en direct ont besoin d’une connexion, et les deux sont optionnelles.
+Entièrement. L’édition, la recherche plein texte et sémantique, la reconnaissance d’écriture, la transcription audio, l’annotation de PDF et l’export tournent tous sur votre machine, donc l’app se comporte exactement pareil sans réseau. Seules la synchronisation GitHub et la synchronisation en direct ont besoin d’une connexion, et les deux sont optionnelles.
 
 ## Et pour iPhone, iPad et Android ?
 
@@ -223,7 +223,7 @@ En bêta fermée. Aujourd’hui Myelin Notes est disponible pour tous sur Mac, W
     eyebrow: 'Fonctionnalités',
     headline: 'Tout ce que fait Myelin Notes.',
     subheadline:
-      'La page d’accueil montre l’essentiel. Voici le détail : la collaboration en direct sans serveur, des PDF auxquels vos notes restent attachées, des outils de stylet que le papier n’a pas, et, avec Pro, des agents IA et du code que vous pouvez exécuter.',
+      'La page d’accueil montre l’essentiel. Voici le détail : la synchronisation en direct sans serveur, des PDF auxquels vos notes restent attachées, des outils de stylet que le papier n’a pas, et, avec Pro, des agents IA et du code que vous pouvez exécuter.',
     jumpNav: 'Sections',
     sections: {
       handwriting: {
@@ -389,7 +389,7 @@ En bêta fermée. Aujourd’hui Myelin Notes est disponible pour tous sur Mac, W
         alt: 'Un titre reçoit un drapeau À faire et une page de PDF un drapeau À revoir, la liste des drapeaux saute au PDF, puis la page Drapeaux filtre les drapeaux À revoir de toutes les notes',
       },
       liveCollab: {
-        title: 'Collaboration en direct',
+        title: 'Synchronisation en direct',
         body: 'L’encre apparaît sur l’autre écran trait par trait pendant que vous dessinez, et le texte lettre par lettre, dans les deux sens.',
         alt: 'L’encre tracée sur un Mac apparaît sur le PC d’Ada au fil de l’écriture, puis une tâche saisie par Ada apparaît lettre par lettre sur le Mac',
       },
@@ -466,7 +466,7 @@ En bêta fermée. Aujourd’hui Myelin Notes est disponible pour tous sur Mac, W
       includes: [
         'Écriture manuscrite, PDF, pages et le canevas infini',
         'Enregistrement audio avec transcription sur l’appareil',
-        'Synchronisation GitHub et collaboration en direct',
+        'Synchronisation GitHub et synchronisation en direct',
         'Import, export, recherche et liens',
         'Jusqu’à 2 types de drapeau',
         'Jusqu’à 25 drapeaux par note',

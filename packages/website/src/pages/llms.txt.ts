@@ -25,7 +25,7 @@ Myelin Notes is in beta. iPhone, iPad, and Android apps are in closed beta.
 - Pages: rich-text documents on the canvas with Markdown shortcuts, tables, checklists, math, Mermaid diagrams, and code blocks.
 - Audio: record lectures or meetings on the canvas, transcribed on-device by a bundled Whisper model, and searchable.
 - Linked notes: [[note links]], backlinks, hover previews, a graph view, nested tags, and per-note version history.
-- Sync and collaboration: sync through a GitHub repo you control, and live peer-to-peer editing over an encrypted connection, with no Myelin server in the middle.
+- Sync and collaboration: sync through a GitHub repo you control, and live peer-to-peer editing over an encrypted connection straight between devices.
 - Import from Goodnotes, OneNote, Obsidian, Notion (Markdown and CSV export), Jupyter, Markdown, and PDFs. Export to PDF, Markdown, an Obsidian vault, or JSON.
 - AI: no built-in chatbot. Pro runs a local MCP server so the AI app you already use can read your notes, and write to them only if you allow it.
 - Available in English, Spanish, French, and Simplified Chinese.

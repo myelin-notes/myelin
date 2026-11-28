@@ -100,10 +100,10 @@ const en: SiteCopy = {
 
   localFirst: {
     heading: 'It all lives on your machine.',
-    lede: 'No cloud in the middle. Your notes are ordinary files on your own disk, and Myelin works completely offline.',
+    lede: 'Your notes are ordinary files on your own disk, and Myelin works completely offline.',
     bullets: [
       'Your notes are plain files on your disk, in an open, conflict-free format (Yjs). Nothing is ever locked in.',
-      'Everything works fully offline, with no account and no server in the middle.',
+      'Everything works fully offline, and you don’t need an account.',
       'Your notes stay on your own machine.',
       'With Pro, bring your own AI: models connect through a local MCP server, never a cloud we chose for you.',
       'Import from Obsidian or GoodNotes, export to PDF, images, or JSON, and read every line of source on GitHub.',
@@ -111,14 +111,14 @@ const en: SiteCopy = {
   },
 
   sync: {
-    heading: 'Sync and collaborate, no server in the middle.',
+    heading: 'Sync straight between your devices.',
     kicker:
       'Real-time editing normally means a server holding your notes. Myelin connects the devices directly instead.',
     tiers: [
       {
         badge: 'Today',
         live: true,
-        title: 'Live collaboration',
+        title: 'Live sync',
         body: 'Two devices with the same note open find each other automatically, then edit in step over an encrypted QUIC connection straight between them (iroh).',
       },
       {
@@ -211,7 +211,7 @@ Yes. Myelin imports an Obsidian vault, a OneNote .onepkg notebook or .one sectio
 
 ## Does it work offline?
 
-Fully. Editing, audio transcription, PDF annotation, and export all run on your own machine, so the app behaves identically with the network off. Only GitHub sync and live collaboration need a connection, and both are optional.
+Fully. Editing, audio transcription, PDF annotation, and export all run on your own machine, so the app behaves identically with the network off. Only GitHub sync and live sync need a connection, and both are optional.
 
 ## What about iPhone, iPad, and Android?
 
@@ -228,7 +228,7 @@ In closed beta. Today Myelin Notes is publicly available on Mac, Windows, and Li
     eyebrow: 'Features',
     headline: 'Everything Myelin Notes can do.',
     subheadline:
-      'The home page shows the big picture. This is the detail: live collaboration with no server, PDFs your notes stay pinned to, pen tools paper lacks, and, with Pro, AI agents and code you can run.',
+      'The home page shows the big picture. This is the detail: live sync with no server, PDFs your notes stay pinned to, pen tools paper lacks, and, with Pro, AI agents and code you can run.',
     jumpNav: 'Sections',
     sections: {
       handwriting: {
@@ -392,7 +392,7 @@ In closed beta. Today Myelin Notes is publicly available on Mac, Windows, and Li
         alt: 'A heading gets a To-do flag and a PDF page a Review flag, the flag list jumps to the PDF, then the Flags page filters to Review flags across notes',
       },
       liveCollab: {
-        title: 'Live collaboration',
+        title: 'Live sync',
         body: 'Ink appears on the other screen stroke by stroke as you draw, and typing appears letter by letter, in both directions.',
         alt: 'Ink drawn on a Mac appears on Ada’s PC as it is written, then a to-do Ada types appears on the Mac letter by letter',
       },
@@ -469,7 +469,7 @@ In closed beta. Today Myelin Notes is publicly available on Mac, Windows, and Li
       includes: [
         'Handwriting, PDFs, pages, and the infinite canvas',
         'Audio recording with on-device transcription',
-        'GitHub sync and live collaboration',
+        'GitHub sync and live sync',
         'Import, export, search, and links',
         'Up to 2 flag types',
         'Up to 25 flags per note',
