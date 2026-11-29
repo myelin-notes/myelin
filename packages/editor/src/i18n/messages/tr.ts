@@ -1284,6 +1284,7 @@ const tr: typeof en = {
       medium: (value: number) => `Orta (${value})`,
       bold: (value: number) => `Kalın (${value})`,
       pressure: 'Basınç',
+      growWhenScrubbing: 'Hızlı silerken büyüt',
       stabilization: 'Sabitleme',
       lineStyle: 'Çizgi',
       solid: 'Düz',
