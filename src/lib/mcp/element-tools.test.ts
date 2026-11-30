@@ -6,12 +6,18 @@ import {
   textSchema,
 } from '@myelin/editor/elements/text/rich-text';
 import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
+import { resolveLibraryMediaNode } from '@myelin/editor/page-frame/media-path/resolution';
 import { getPdfPageSizes } from '@myelin/editor/pdf-renderer';
 import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { getRepositoryTestStorage } from '@/test/repository-test-utils';
 import { TestRepository } from '@/test/test-repository';
 import { findElementMap, loadMcpNote } from './read-model';
 import { McpToolService } from './tools';
-import type { McpElementWriteResult, McpStrokesCreated } from './types';
+import type {
+  McpElementWriteResult,
+  McpFileImport,
+  McpStrokesCreated,
+} from './types';
 
 vi.mock('@myelin/editor/pdf-renderer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@myelin/editor/pdf-renderer')>()),
@@ -76,6 +82,7 @@ describe('MCP element write tools', () => {
       'create_latex',
       'create_image',
       'create_pdf',
+      'import_file',
       'create_strokes',
       'update_element',
       'delete_elements',
@@ -336,6 +343,43 @@ describe('MCP element write tools', () => {
     ).resolves.toMatchObject({
       element: { bounds: { x: 10, y: 20, width: 200, height: 100 } },
     });
+  });
+
+  it('imports a file into a folder and returns an embed path that resolves to it', async () => {
+    const { repository } = await createNote();
+    const folderId = await repository.createFolder('My Pics', null);
+    await repository.createFile('cat.png', 'png', folderId, new Uint8Array());
+    await getRepositoryTestStorage().writeFile(
+      '/Users/me/cat.png',
+      new Uint8Array([7, 8, 9]),
+    );
+
+    const imported = (await writer(repository).callTool('import_file', {
+      path: '/Users/me/cat.png',
+      parentId: folderId,
+    })) as McpFileImport;
+
+    expect(imported.markdown).toBe('![](/My Pics/cat.png 1)');
+    const resolved = await resolveLibraryMediaNode(
+      repository,
+      '/My Pics/cat.png 1',
+    );
+    expect(resolved?.id).toBe(imported.file.id);
+    expect(await repository.readFileBytes(imported.file.id)).toEqual(
+      new Uint8Array([7, 8, 9]),
+    );
+  });
+
+  it('rejects unsupported file types without importing them', async () => {
+    const { repository } = await createNote();
+    const importFile = vi.spyOn(repository, 'importFile');
+
+    await expect(
+      writer(repository).callTool('import_file', {
+        path: '/Users/me/notes.docx',
+      }),
+    ).rejects.toThrow('Not a file type Myelin can import');
+    expect(importFile).not.toHaveBeenCalled();
   });
 
   it('embeds a PDF read from the path under its file name', async () => {

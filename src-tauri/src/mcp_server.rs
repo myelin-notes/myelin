@@ -11,7 +11,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{ipc::Response, AppHandle, Emitter, State};
+use tauri::{ipc::Response, AppHandle, Emitter, Runtime, State};
+use tauri_plugin_fs::FsExt;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -200,6 +201,26 @@ pub async fn mcp_read_file(
     read_mcp_file(&path).await.map(Response::new)
 }
 
+// The library import reads natively and only within the fs scope, so admit the one file the MCP
+// client named, as the file dialog does for a user pick.
+fn allow_mcp_import_path<R: Runtime>(
+    app: &AppHandle<R>,
+    arguments: &Value,
+) -> Result<(), (i64, String)> {
+    let Some(path) = arguments.get("path").and_then(Value::as_str).map(Path::new) else {
+        return Ok(());
+    };
+    if !path.is_absolute() || !path.is_file() {
+        return Err((
+            -32602,
+            format!("not an absolute path to a file: {}", path.display()),
+        ));
+    }
+    app.fs_scope()
+        .allow_file(path)
+        .map_err(|err| (-32603, format!("allow {}: {err}", path.display())))
+}
+
 async fn read_mcp_file(path: &Path) -> Result<Vec<u8>, String> {
     let display = path.display();
     if !path.is_absolute() {
@@ -346,6 +367,9 @@ async fn call_frontend_tool(
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
+    if tool_name == "import_file" {
+        allow_mcp_import_path(&app, &arguments)?;
+    }
     let request_id = state
         .inner
         .next_request_id
@@ -536,4 +560,31 @@ fn http_response(status: u16, reason: &str, body: Option<String>) -> String {
         body.len(),
         body,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn import_file_admits_only_the_named_file_to_the_fs_scope() {
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_fs::init())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("myelin-mcp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let named = dir.join("cat.png");
+        let sibling = dir.join("dog.png");
+        std::fs::write(&named, b"png").unwrap();
+        std::fs::write(&sibling, b"png").unwrap();
+
+        allow_mcp_import_path(app.handle(), &json!({ "path": named })).unwrap();
+        assert!(app.fs_scope().is_allowed(&named));
+        assert!(!app.fs_scope().is_allowed(&sibling));
+        assert!(allow_mcp_import_path(app.handle(), &json!({ "path": "cat.png" })).is_err());
+        assert!(allow_mcp_import_path(app.handle(), &json!({ "path": dir })).is_err());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

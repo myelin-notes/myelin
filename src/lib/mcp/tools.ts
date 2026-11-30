@@ -21,11 +21,18 @@ import type {
   VFSNode,
   VFSNodeId,
 } from '@/lib/sync';
+import {
+  getFileTypeForName,
+  isImageFileType,
+  isImportableFileType,
+  isVideoFileType,
+} from '@/lib/sync';
 import { extractStoredNoteLinks } from '@/lib/sync/repo/note-link-index';
 import {
   type RenameNoteReferencesResult,
   renameNoteReferences,
 } from '@/lib/sync/repo/rename-note-references';
+import { importStoragePath } from '@/pages/library/import/files';
 import { roundBounds } from './bounds';
 import {
   DEFAULT_STROKE_COLOR,
@@ -60,6 +67,7 @@ import type {
   McpDirectoryListing,
   McpElementSummary,
   McpElementWriteResult,
+  McpFileImport,
   McpFileListItem,
   McpFolderListItem,
   McpNodeListItem,
@@ -316,7 +324,7 @@ const PARENT_FOLDER_PROPERTY = {
 const MARKDOWN_PROPERTY = {
   type: 'string',
   description:
-    'Page frame body as Markdown. Supported: ATX headings, paragraphs, "- " and "1. " lists (indent nested items by two spaces), "- [ ]" / "- [x]" tasks, blockquotes and "> [!note]" callouts, fenced code blocks, "$$" math blocks and "$...$" inline math, pipe tables, "---" rules, **bold**, *italic*, <u>underline</u>, ~~strikethrough~~, `code`, [links](url), and wiki-style "[[Note Title]]" or "[[Note Title#Page Frame]]" links to other Myelin notes (resolved against note titles at import time). Anything else is imported as plain text.',
+    'Page frame body as Markdown. Supported: ATX headings, paragraphs, "- " and "1. " lists (indent nested items by two spaces), "- [ ]" / "- [x]" tasks, blockquotes and "> [!note]" callouts, fenced code blocks, "$$" math blocks and "$...$" inline math, pipe tables, "---" rules, **bold**, *italic*, <u>underline</u>, ~~strikethrough~~, `code`, [links](url), wiki-style "[[Note Title]]" or "[[Note Title#Page Frame]]" links to other Myelin notes (resolved against note titles at import time), and "![alt](/Folder/image.png)" on its own line to show a library image or video inline - get that line from import_file. Anything else is imported as plain text.',
 };
 
 function positionProperties(subject: string): Record<string, unknown> {
@@ -789,6 +797,22 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     ),
   },
   {
+    name: 'import_file',
+    description:
+      'Copy a file from this computer into the Myelin library and return the new file. Accepted: images (PNG, JPEG, GIF, WebP, AVIF, SVG, BMP), videos (MP4, MOV, M4V, WebM, AVI, MKV), and CSV. For images and videos the response includes a Markdown embed line; put it on its own line in page frame Markdown (create_note, create_page_frame, replace_page_frame_markdown) to show the file inline. To place an image freely on the canvas instead, use create_image. Requires direct MCP writes to be enabled in Myelin settings.',
+    inputSchema: textSchema(
+      {
+        path: FILE_PATH_PROPERTY,
+        parentId: {
+          type: 'string',
+          description:
+            'Id of the library folder to store the file in, from list_directory. Omit to use the repository root. A numeric suffix is appended if the folder already has a file of this name, so use the returned file and markdown rather than building the path yourself.',
+        },
+      },
+      ['path'],
+    ),
+  },
+  {
     name: 'create_pdf',
     description:
       "Embed a PDF file from this computer in a canvas note and return it. Pages are laid out in the user's default page layout, each about 612x792 pixels for US Letter, so leave room below or beside the position. Its text is not readable through read_pdf or search_notes until the note has been opened in Myelin. Requires direct MCP writes to be enabled in Myelin settings.",
@@ -1233,6 +1257,7 @@ export class McpToolService {
       create_latex: (input) => this.createLatex(input),
       create_image: (input) => this.createImage(input),
       create_pdf: (input) => this.createPdf(input),
+      import_file: (input) => this.importFile(input),
       create_strokes: (input) => this.createStrokes(input),
       update_element: (input) => this.updateElement(input),
       delete_elements: (input) => this.deleteElements(input),
@@ -1898,6 +1923,42 @@ export class McpToolService {
       });
       return { noteId, element: summarizeMcpElement(noteId, ydoc, yMap) };
     });
+  }
+
+  private async importFile(args: unknown): Promise<McpFileImport> {
+    this.assertWritesAllowed();
+    const input = objectArg(args);
+    const path = requiredString(input, 'path');
+    const { repository } = this.options;
+    const parentId = await optionalFolderId(
+      repository,
+      optionalString(input, 'parentId'),
+      'parentId',
+    );
+    const fileType = getFileTypeForName(fileNameOf(path));
+    if (!fileType || !isImportableFileType(fileType)) {
+      throw new Error(`Not a file type Myelin can import: ${path}`);
+    }
+    const fileId = await importStoragePath({
+      path,
+      name: await repository.getUniqueFileName(fileNameOf(path), parentId),
+      fileType,
+      repository,
+      parentId,
+    });
+    const file = await fileListItem(
+      repository,
+      (await requireNode(repository, fileId)) as VFSFileNode,
+    );
+    const libraryPath = `/${file.path.join('/')}`;
+    // The embed syntax ends the path at the first ")".
+    const embeddable =
+      (isImageFileType(fileType) || isVideoFileType(fileType)) &&
+      !libraryPath.includes(')');
+    return {
+      file,
+      markdown: embeddable ? `![](${libraryPath})` : null,
+    };
   }
 
   private async createPdf(args: unknown): Promise<McpElementWriteResult> {
