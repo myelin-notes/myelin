@@ -41,13 +41,13 @@ The source is public on GitHub under the PolyForm Strict 1.0.0 license: free for
 
 ## Links
 
-- [Features](https://trymyelin.app/features): full feature list
-- [Pricing](https://trymyelin.app/pricing): Free, Pro, and student pricing
-- [Try it in your browser](https://trymyelin.app/try): limited web preview of the canvas
+- [Features](https://trymyelin.app/features/): full feature list
+- [Pricing](https://trymyelin.app/pricing/): Free, Pro, and student pricing
+- [Try it in your browser](https://trymyelin.app/try/): limited web preview of the canvas
 - [Download](${siteLinks.releases}): latest release for macOS, Windows, and Linux
 - [Source code](${siteLinks.source})
-- [Support](https://trymyelin.app/support)
-- [Privacy](https://trymyelin.app/privacy)
+- [Support](https://trymyelin.app/support/)
+- [Privacy](https://trymyelin.app/privacy/)
 `;
 
 export const GET: APIRoute = () =>

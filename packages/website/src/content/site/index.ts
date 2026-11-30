@@ -38,10 +38,10 @@ export type LinkId = 'features' | 'pricing' | 'privacy' | 'support';
 export const navLinks: LinkId[] = ['features', 'pricing', 'support', 'privacy'];
 
 const hrefs: Record<LinkId, string> = {
-  features: '/features',
-  pricing: '/pricing',
-  privacy: '/privacy',
-  support: '/support',
+  features: '/features/',
+  pricing: '/pricing/',
+  privacy: '/privacy/',
+  support: '/support/',
 };
 
 /**
