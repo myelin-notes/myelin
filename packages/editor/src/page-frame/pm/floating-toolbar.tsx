@@ -172,9 +172,12 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
   // Selection range the toolbar was last placed for. Restyling text (size, bold, font) shifts the
   // selection's rect; re-placing on that would move the button out from under repeated clicks.
   const placedForRef = useRef<string | null>(null);
+  // Hidden while a drag-select is in progress: shown mid-drag, it sits above the selection and
+  // swallows the pointer on an upward drag.
+  const pointerSelectingRef = useRef(false);
 
   const sync = useEffectEvent(() => {
-    const rect = selectionScreenRect(view);
+    const rect = pointerSelectingRef.current ? null : selectionScreenRect(view);
     if (!rect) {
       placedForRef.current = null;
       setVisible(false);
@@ -266,6 +269,8 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
       return;
     }
     if (view.dom.contains(target)) {
+      pointerSelectingRef.current = true;
+      sync();
       return;
     }
     placedForRef.current = null;
@@ -338,9 +343,27 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
     const onPointerDown = (event: PointerEvent) => {
       handleDocumentPointerDown(event);
     };
+    let raf = 0;
+    // Deferred a frame so PM has read the drag's final DOM selection before we measure it.
+    const onPointerUp = () => {
+      if (!pointerSelectingRef.current) {
+        return;
+      }
+      pointerSelectingRef.current = false;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        sync();
+      });
+    };
     document.addEventListener('pointerdown', onPointerDown, true);
-    return () =>
+    document.addEventListener('pointerup', onPointerUp, true);
+    document.addEventListener('pointercancel', onPointerUp, true);
+    return () => {
+      cancelAnimationFrame(raf);
       document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('pointerup', onPointerUp, true);
+      document.removeEventListener('pointercancel', onPointerUp, true);
+    };
   }, []);
 
   if (!visible) {
