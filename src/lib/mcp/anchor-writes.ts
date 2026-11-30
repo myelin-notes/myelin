@@ -14,7 +14,6 @@ import {
   findPdfPageAt,
   getPdfPageKey,
 } from '@myelin/editor/elements/pdf/layout';
-import { migrateLegacyPageFrameContent } from '@myelin/editor/page-frame/markdown/legacy-content';
 import { schema } from '@myelin/editor/page-frame/pm/schema';
 import { normalizePdfPageSizes } from '@myelin/editor/pdf-renderer';
 import type { YDocManager } from '@myelin/editor/ydoc-manager';
@@ -163,7 +162,6 @@ export function anchorElements(
       return;
     }
     const fragment = ydoc.getXmlFragment(targetId);
-    migrateLegacyPageFrameContent(target, fragment);
     const positions = blockAnchorPositions(fragment, text);
     const frameX = numberField(target, 'offsetX', 0);
     const frameScaleY = Math.abs(numberField(target, 'scaleY', 1)) || 1;
