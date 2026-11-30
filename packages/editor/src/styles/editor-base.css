@@ -20,6 +20,15 @@
   -webkit-nbsp-mode: space;
 }
 
+/* From prosemirror-view's stylesheet, which isn't imported: Tailwind preflight's `img { display: block }`
+   otherwise drops the separator PM puts after a trailing inline node (e.g. inline math) onto its own line,
+   and the caret after that node renders there too. */
+.pm-editor .ProseMirror img.ProseMirror-separator {
+  display: inline !important;
+  border: none !important;
+  margin: 0 !important;
+}
+
 /* The doubled .ProseMirror outranks later block rules with equal specificity
    (.pm-math-block, .pm-code-block, pre, h1…) that set their own margins —
    otherwise a first block's margin-top collapses through the ProseMirror root
