@@ -8,6 +8,7 @@ import {
 } from 'react';
 import {
   Bold,
+  Check,
   ChevronDown,
   Italic,
   ListChevronsUpDown,
@@ -586,6 +587,7 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
                 }`}
               >
                 {strings[LINE_SPACING_LABEL_KEYS[spacing]]}
+                {spacing === lineSpacing && <Check className="size-3.5" />}
               </button>
             ))}
           </Popover>
