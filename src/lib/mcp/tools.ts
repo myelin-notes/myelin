@@ -33,6 +33,7 @@ import {
   renameNoteReferences,
 } from '@/lib/sync/repo/rename-note-references';
 import { importStoragePath } from '@/pages/library/import/files';
+import { anchorElements } from './anchor-writes';
 import { roundBounds } from './bounds';
 import {
   DEFAULT_STROKE_COLOR,
@@ -913,6 +914,30 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     ),
   },
   {
+    name: 'anchor_elements',
+    description:
+      'Anchor floating elements to a page frame or PDF so they move with it, as the Anchor button in Myelin does, and return them. On a PDF each element stays where it is, pinned to the page under its center, and follows the page if the PDF is moved, resized, or reordered; move the elements onto the page first. On a page frame the elements keep their x and are moved as a group so their top sits at the start of the block containing text, and they reflow with the text from then on; text, images, and other non-ink elements reserve space in the text flow, strokes draw over it. Page frame anchors are laid out only when Myelin renders the note, so the y of page-frame-anchored elements in this response, read_note, and other tools is where they sat before anchoring (or before the text last reflowed), not where they now appear; do not use it to place other content. screenshot_canvas shows the same stale position. PDF anchors have no such lag. Anchoring an already anchored element moves its anchor. Requires direct MCP writes to be enabled in Myelin settings.',
+    inputSchema: textSchema(
+      {
+        noteId: NOTE_ID_PROPERTY,
+        targetId: {
+          type: 'string',
+          description:
+            'Id of the page frame or PDF to anchor to, from read_note.',
+        },
+        elementIds: stringArraySchema(
+          'Ids of the elements to anchor - text, latex, image, or stroke - from read_note, read_strokes with includeIds, or a create tool.',
+        ),
+        text: {
+          type: 'string',
+          description:
+            'Page frames only: text from the block (paragraph, heading, list, ...) to anchor at, matched exactly against its plain text. Omit to anchor at the first block.',
+        },
+      },
+      ['noteId', 'targetId', 'elementIds'],
+    ),
+  },
+  {
     name: 'delete_elements',
     description:
       'Permanently delete floating elements - text, latex, image, pdf, or stroke - from one canvas note and return what was removed. Text and LaTeX can be recreated from the result; images, PDFs, and strokes cannot, so confirm with the user before deleting those. Page frames are rejected; use delete_page_frame. Nothing is deleted if any id is invalid. Requires direct MCP writes to be enabled in Myelin settings.',
@@ -1260,6 +1285,7 @@ export class McpToolService {
       import_file: (input) => this.importFile(input),
       create_strokes: (input) => this.createStrokes(input),
       update_element: (input) => this.updateElement(input),
+      anchor_elements: (input) => this.anchorElements(input),
       delete_elements: (input) => this.deleteElements(input),
       edit_tags: (input) => this.editTags(input),
     };
@@ -2044,6 +2070,36 @@ export class McpToolService {
       const yMap = findElementMap(ydoc, elementId);
       updateElement(ydoc, yMap, changes);
       return { noteId, element: summarizeMcpElement(noteId, ydoc, yMap) };
+    });
+  }
+
+  private async anchorElements(
+    args: unknown,
+  ): Promise<{ noteId: VFSNodeId; elements: McpElementSummary[] }> {
+    this.assertWritesAllowed();
+    const input = objectArg(args);
+    const noteId = requiredString(input, 'noteId');
+    const targetId = requiredString(input, 'targetId');
+    const elementIds = optionalStringArray(input, 'elementIds') ?? [];
+    if (elementIds.length === 0) {
+      throw new Error('anchor_elements requires at least one element id.');
+    }
+    if (elementIds.includes(targetId)) {
+      throw new Error(`${targetId} cannot be anchored to itself.`);
+    }
+    const text = optionalString(input, 'text');
+    return this.editNote(noteId, (ydoc) => {
+      const elements = [...new Set(elementIds)].map((id) => ({
+        id,
+        yMap: findElementMap(ydoc, id),
+      }));
+      anchorElements(ydoc, findElementMap(ydoc, targetId), elements, text);
+      return {
+        noteId,
+        elements: elements.map(({ yMap }) =>
+          summarizeMcpElement(noteId, ydoc, yMap),
+        ),
+      };
     });
   }
 
