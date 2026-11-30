@@ -5,8 +5,6 @@
  */
 
 import type { Mark, Node as PMNode } from 'prosemirror-model';
-import { parseCalloutMarker } from '../callouts';
-import { parseInlineMarkdown } from '../pm/markdown/parse-inline';
 import { PAGE_BREAK_MARKDOWN } from './parser';
 
 export function serializeDocToMarkdown(doc: PMNode): string {
@@ -90,12 +88,9 @@ export function serializeBlock(node: PMNode): string | null {
     case 'blockquote':
       return serializeBlockquote(node);
     case 'codeBlock':
-      // The schema stores fence delimiters (```lang / ```) as part of the code block's own text
-      // content, so emit it verbatim to avoid nesting.
-      return node.textContent;
+      return serializeCodeBlock(node);
     case 'mathBlock':
-      // Math blocks store their $$ fence lines as text, like codeBlock.
-      return node.textContent;
+      return `$$\n${node.textContent}\n$$`;
     case 'table':
       return serializeTable(node);
     case 'horizontalRule':
@@ -118,15 +113,29 @@ function serializeFigure(node: PMNode): string {
   return `![${node.attrs.alt ?? ''}](${node.attrs.src}${title})`;
 }
 
+// The fence outruns any backtick run that starts a line of the code, so the code can't close it.
+function serializeCodeBlock(node: PMNode): string {
+  const text = node.textContent;
+  const longestRun = Math.max(
+    2,
+    ...(text.match(/^`+/gm) ?? []).map((run) => run.length),
+  );
+  const fence = '`'.repeat(longestRun + 1);
+  return `${fence}${node.attrs.language ?? ''}\n${text}\n${fence}`;
+}
+
 function serializeBlockquote(node: PMNode): string {
   const lines = serializeInline(node).split('\n');
-  if (parseCalloutMarker(node.textContent)) {
-    lines[0] = lines[0].replace(
-      /^\\\[!([A-Za-z][A-Za-z0-9_-]*)\\\]([+-]?)/,
-      '[!$1]$2',
-    );
+  const calloutType = node.attrs.calloutType as string | null;
+  if (calloutType) {
+    // A wholly bold first line is the callout's title, which Obsidian writes after the marker.
+    const title = lines[0].match(/^\*\*((?:(?!\*\*).)+)\*\*$/)?.[1];
+    if (title) {
+      lines[0] = `[!${calloutType}] ${title}`;
+    } else {
+      lines.unshift(`[!${calloutType}]`);
+    }
   }
-
   return lines.map((line) => `> ${line.replace(/[ \t]+$/, '')}`).join('\n');
 }
 
@@ -168,11 +177,9 @@ function serializeInline(node: PMNode): string {
       closeMarks(child.marks);
       openMarks(child.marks, child.text ?? '');
       // Backslashes are literal inside code spans, so escaping there would grow on every round-trip.
-      out += child.marks.some(
-        (mark) => mark.type.name === 'noteLink' || mark.type.name === 'code',
-      )
+      out += child.marks.some((mark) => mark.type.name === 'code')
         ? (child.text ?? '')
-        : escapeMarkdownPreservingMath(child.text ?? '');
+        : escapeMarkdown(child.text ?? '');
     } else {
       closeMarks([]);
       out += renderInlineAtom(child);
@@ -202,6 +209,10 @@ function renderInlineAtom(node: PMNode): string {
     }
     case 'hardBreak':
       return '\n';
+    case 'mathInline':
+      return `$${node.textContent}$`;
+    case 'noteLink':
+      return `[[${node.attrs.title}]]`;
     default:
       return node.textContent;
   }
@@ -260,9 +271,9 @@ function serializeTableCell(cell: PMNode): string {
 
 /**
  * The input is already {@link serializeInline} output, which escaped markdown specials and emitted
- * `$...$` math verbatim — re-running {@link escapeMarkdown} would double LaTeX backslashes and grow
- * escapes across save cycles. Pipes are escaped even inside math, since the table parser unescapes
- * `\|` back to a literal `|`.
+ * math verbatim — re-running {@link escapeMarkdown} would double LaTeX backslashes and grow escapes
+ * across save cycles. Pipes are escaped even inside math, since the table parser unescapes `\|`
+ * back to a literal `|`.
  */
 function escapeTableCellPipes(text: string): string {
   return text.replace(/\|/g, '\\|');
@@ -315,29 +326,6 @@ function textTail(s: string): string {
 function escapeMarkdown(text: string): string {
   return text
     .replace(/\\/g, '\\\\')
-    .replace(/([*`[\]~])/g, '\\$1')
+    .replace(/([*`[\]~$])/g, '\\$1')
     .replace(/<(\/?u>)/g, '\\<$1');
-}
-
-// Inline-math spans are emitted verbatim — LaTeX backslashes must not be doubled.
-function escapeMarkdownPreservingMath(text: string): string {
-  if (!text.includes('$')) {
-    return escapeMarkdown(text);
-  }
-
-  const mathRanges = parseInlineMarkdown(text).ranges.filter(
-    (range) => range.kind === 'math',
-  );
-  if (mathRanges.length === 0) {
-    return escapeMarkdown(text);
-  }
-
-  let out = '';
-  let last = 0;
-  for (const range of mathRanges) {
-    out += escapeMarkdown(text.slice(last, range.open.from));
-    out += text.slice(range.open.from, range.close.to);
-    last = range.close.to;
-  }
-  return out + escapeMarkdown(text.slice(last));
 }

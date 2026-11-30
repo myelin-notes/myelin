@@ -1,6 +1,7 @@
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
 import {
+  Compartment,
   EditorSelection,
   type Extension,
   Prec,
@@ -25,13 +26,8 @@ import type { CodeBlockExternalSelection } from './selection-sync';
 import {
   codeBlockEditorTheme,
   codeBlockHighlightStyle,
-  codeBlockLanguage,
+  loadCodeLanguage,
 } from './theme';
-
-interface CodeBlockEditorCursorPosition {
-  column: number;
-  lineNumber: number;
-}
 
 export interface CodeBlockEditorBoundaryInput {
   altKey: boolean;
@@ -39,6 +35,7 @@ export interface CodeBlockEditorBoundaryInput {
   isComposing: boolean;
   key: string;
   metaKey: boolean;
+  shiftKey: boolean;
   preventDefault: () => void;
   stopPropagation: () => void;
 }
@@ -57,44 +54,13 @@ interface CodeBlockEditorCallbacks extends NestedEditorKeyCallbacks {
 interface CodeBlockEditorOptions {
   callbacks: CodeBlockEditorCallbacks;
   initialValue: string;
+  language: string | null;
 }
 
 const MIN_OUTER_HEIGHT_PX = 72;
 
-const setDelimiterLines = StateEffect.define<readonly number[]>();
 const setExternalSelectionEffect =
   StateEffect.define<CodeBlockExternalSelection | null>();
-
-const delimiterField = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(decorations, tr) {
-    let next = decorations.map(tr.changes);
-    for (const effect of tr.effects) {
-      if (!effect.is(setDelimiterLines)) {
-        continue;
-      }
-      const ranges = [];
-      for (const lineNumber of effect.value) {
-        if (lineNumber < 1 || lineNumber > tr.state.doc.lines) {
-          continue;
-        }
-        const line = tr.state.doc.line(lineNumber);
-        if (line.length === 0) {
-          continue;
-        }
-        ranges.push(
-          Decoration.mark({ class: 'pm-code-block__delimiter' }).range(
-            line.from,
-            line.to,
-          ),
-        );
-      }
-      next = Decoration.set(ranges, true);
-    }
-    return next;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
 
 const externalSelectionField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -127,10 +93,15 @@ const externalSelectionField = StateField.define<DecorationSet>({
 });
 
 export class CodeBlockEditor extends NestedEditor {
+  private readonly languageCompartment: Compartment;
+  private language: string | null = null;
+  private disposed = false;
+
   constructor(
     private readonly editorEl: HTMLDivElement,
     options: CodeBlockEditorOptions,
   ) {
+    const languageCompartment = new Compartment();
     const extensions: Extension[] = [
       // Page-height cap comes from the shared .pm-page-capped CSS rule; the
       // .cm-scroller (overflow: auto) scrolls past it. Applied via
@@ -138,10 +109,9 @@ export class CodeBlockEditor extends NestedEditor {
       // and wipes externally added classes on update.
       EditorView.editorAttributes.of({ class: 'pm-page-capped' }),
       lineNumbers(),
-      codeBlockLanguage(),
+      languageCompartment.of([]),
       syntaxHighlighting(codeBlockHighlightStyle),
       codeBlockEditorTheme,
-      delimiterField,
       externalSelectionField,
       EditorView.updateListener.of((update: ViewUpdate) => {
         if (update.docChanged) {
@@ -163,6 +133,7 @@ export class CodeBlockEditor extends NestedEditor {
               isComposing: event.isComposing,
               key: event.key,
               metaKey: event.metaKey,
+              shiftKey: event.shiftKey,
               preventDefault: () => event.preventDefault(),
               stopPropagation: () => event.stopPropagation(),
             });
@@ -175,7 +146,25 @@ export class CodeBlockEditor extends NestedEditor {
     ];
 
     super({ doc: options.initialValue, extensions, parent: editorEl });
+    this.languageCompartment = languageCompartment;
     this.editorEl.addEventListener('wheel', this.handleWheel);
+    this.setLanguage(options.language);
+  }
+
+  /** Swaps the highlighting grammar; a later call wins over an earlier one still loading. */
+  setLanguage(language: string | null): void {
+    if (language === this.language) {
+      return;
+    }
+    this.language = language;
+    void loadCodeLanguage(language).then((support) => {
+      if (this.disposed || this.language !== language) {
+        return;
+      }
+      this.view.dispatch({
+        effects: this.languageCompartment.reconfigure(support ?? []),
+      });
+    });
   }
 
   clearSelection(): void {
@@ -188,25 +177,8 @@ export class CodeBlockEditor extends NestedEditor {
     this.view.dispatch({ selection: EditorSelection.cursor(range.head) });
   }
 
-  setDelimiterLines(lineNumbers: readonly number[]): void {
-    this.view.dispatch({ effects: setDelimiterLines.of(lineNumbers) });
-  }
-
   setExternalSelection(selection: CodeBlockExternalSelection | null): void {
     this.view.dispatch({ effects: setExternalSelectionEffect.of(selection) });
-  }
-
-  getCursorPosition(): CodeBlockEditorCursorPosition {
-    const head = this.view.state.selection.main.head;
-    const line = this.view.state.doc.lineAt(head);
-    return { column: head - line.from + 1, lineNumber: line.number };
-  }
-
-  getLineMaxColumn(lineNumber: number): number | null {
-    if (lineNumber < 1 || lineNumber > this.view.state.doc.lines) {
-      return null;
-    }
-    return this.view.state.doc.line(lineNumber).length + 1;
   }
 
   getOffsetAtClientPoint(left: number, top: number): number | null {
@@ -227,6 +199,7 @@ export class CodeBlockEditor extends NestedEditor {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.editorEl.removeEventListener('wheel', this.handleWheel);
     this.view.destroy();
   }

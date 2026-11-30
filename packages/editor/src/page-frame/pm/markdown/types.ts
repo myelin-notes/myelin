@@ -25,21 +25,3 @@ export interface InlinePreviewRange {
 export interface ParsedInlineMarkdown {
   ranges: InlinePreviewRange[];
 }
-
-export type FenceLineKind = 'openingFence' | 'closingFence' | 'content';
-
-export interface FenceLine {
-  kind: FenceLineKind;
-  text: string;
-  from: number;
-  to: number;
-  fullFrom: number;
-  fullTo: number;
-}
-
-export interface ParsedFenceMarkdown {
-  hasOpeningFence: boolean;
-  hasClosingFence: boolean;
-  lines: FenceLine[];
-  closingFence: FenceLine | null;
-}

@@ -257,13 +257,10 @@
   --pm-callout-rgb: 158 158 158;
 }
 
-.pm-editor .ProseMirror blockquote.pm-callout .pm-callout-marker {
-  color: rgb(var(--pm-callout-rgb) / 0.55);
-  font-weight: 520;
-}
-
-/* Mixing toward the text color keeps the title legible on both light and dark pages. */
-.pm-editor .ProseMirror blockquote.pm-callout .pm-callout-title {
+/* Mixing toward the text color keeps the label legible on both light and dark pages. */
+.pm-editor .ProseMirror blockquote.pm-callout::before {
+  content: attr(data-callout-label);
+  display: block;
   color: color-mix(in srgb, rgb(var(--pm-callout-rgb)) 75%, var(--text-primary));
   font-weight: 650;
 }

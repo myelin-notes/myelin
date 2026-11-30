@@ -60,12 +60,12 @@ describe('createStarterCanvasFile', () => {
       .find((element) => element.get('type') === ElementType.PAGE_FRAME);
     const xml = ydoc.getXmlFragment(frame?.get('uuid') as string).toString();
 
-    expect(xml).toContain('<codeblock>');
-    expect(xml).toContain('```mermaid');
+    expect(xml).toContain('<codeblock');
+    expect(xml).toContain('language="mermaid"');
     expect(xml).toContain('<mathblock>');
     expect(xml).toContain('<table_row>');
     expect(xml).toContain('<checklistitem');
-    expect(xml).toContain('[!tip]');
+    expect(xml).toContain('calloutType="tip"');
   });
 
   it('keeps note-link syntax out of the page', async () => {

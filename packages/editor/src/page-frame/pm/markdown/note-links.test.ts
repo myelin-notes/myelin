@@ -1,216 +1,100 @@
-import { EditorState } from 'prosemirror-state';
+import type { Node as PMNode } from 'prosemirror-model';
+import { EditorState, TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { describe, expect, it, vi } from 'vitest';
 import { NOTE_LINK_OPEN_REQUEST_EVENT } from '../../../events';
 import { parseMarkdownToDoc } from '../../markdown/parser';
 import { serializeDocToMarkdown } from '../../markdown/serializer';
 import { schema } from '../schema';
+import { typeText } from '../type-text.test-helper';
 import {
-  buildNormalizedNoteLinkTransaction,
   buildRenamePageFrameLinkReferencesTransaction,
   buildResolvedNoteLinkTransaction,
-  normalizeAndResolveNoteLinksDoc,
-  noteLinkMarkdownPlugin,
+  noteLinkInputRules,
+  noteLinkPlugin,
   renameNoteLinkReferencesDoc,
   renameNoteLinkReferenceTitle,
   renamePageFrameLinkReferencesDoc,
   renamePageFrameLinkReferenceTitle,
+  resolveNoteLinksInDoc,
 } from './note-links';
 
-function createEditorState(doc = schema.nodes.doc.createAndFill()!) {
-  return EditorState.create({
-    schema,
-    doc,
-    plugins: [noteLinkMarkdownPlugin(schema)],
-  });
+function noteLink(title: string, noteId: string | null = null): PMNode {
+  return schema.nodes.noteLink.create({ title, noteId });
 }
 
-describe('noteLinkMarkdownPlugin', () => {
-  it('adds note-link metadata when raw note-link markdown is typed', () => {
-    const state = createEditorState();
-    const result = state.applyTransaction(
-      state.tr.insertText('[[Alpha Note]]', 1),
+function docOf(...content: (string | PMNode)[]): PMNode {
+  return schema.nodes.doc.create(null, [
+    schema.nodes.paragraph.create(
+      null,
+      content.map((part) =>
+        typeof part === 'string' ? schema.text(part) : part,
+      ),
+    ),
+  ]);
+}
+
+function typeInto(doc: PMNode, text: string): PMNode {
+  const state = EditorState.create({ schema, doc });
+  const atEnd = state.apply(
+    state.tr.setSelection(TextSelection.atEnd(state.doc)),
+  );
+  return typeText(atEnd, text, noteLinkInputRules(schema)).doc;
+}
+
+describe('note-link input rule', () => {
+  it('turns a typed [[title]] into a note link', () => {
+    expect(
+      typeInto(docOf('See '), '[[Projects/Alpha#Draft]]').toJSON(),
+    ).toEqual(docOf('See ', noteLink('Projects/Alpha#Draft')).toJSON());
+  });
+
+  it('leaves brackets inside inline code alone', () => {
+    const code = schema.text('x', [schema.marks.code.create()]);
+    const state = EditorState.create({ schema, doc: docOf(code) });
+    const typed = typeText(
+      state.apply(
+        state.tr
+          .setSelection(TextSelection.atEnd(state.doc))
+          .addStoredMark(schema.marks.code.create()),
+      ),
+      '[[a]]',
+      noteLinkInputRules(schema),
     );
-
-    expect(result.state.doc.toJSON()).toEqual({
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              text: '[[Alpha Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Alpha Note',
-                    noteId: null,
-                    pageFrameId: null,
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
+    expect(typed.doc.textContent).toBe('x[[a]]');
   });
+});
 
-  it('forms a note-link across a hard break (soft line break) inside [[...]]', () => {
-    // Regression guard for an intentional behavior: buildTextOffsetMap maps a
-    // hardBreak to '\n', which parseInlineMarkdown does NOT treat as a barrier
-    // (only MARKDOWN_ATOM_CHAR is). So a [[...]] spanning a soft line break IS
-    // recognized as a note-link, matching the decoration layer that already
-    // renders the preview across hard breaks. (Previously note-links.ts used a
-    // local offset map that mapped hardBreak to MARKDOWN_ATOM_CHAR, which
-    // blocked the link — a silent inconsistency with decorations.)
-    const doc = schema.nodes.doc.create(null, [
-      schema.nodes.paragraph.create(null, [
-        schema.text('[[Foo'),
-        schema.nodes.hardBreak.create(),
-        schema.text('Bar]]'),
-      ]),
-    ]);
-    const state = createEditorState(doc);
-
-    const tr = buildNormalizedNoteLinkTransaction(state, schema);
-    expect(tr).not.toBeNull();
-
-    const titles: string[] = [];
-    state.apply(tr!).doc.descendants((node) => {
-      const mark = node.marks.find((m) => m.type === schema.marks.noteLink);
-      if (mark) {
-        titles.push(mark.attrs.title as string);
-      }
-    });
-    expect(titles).toContain('Foo\nBar');
-  });
-
-  it('updates note-link title metadata when typed title changes', () => {
-    const state = createEditorState(
-      parseMarkdownToDoc('[[Alpha Note]]', schema),
-    );
-    const result = state.applyTransaction(state.tr.insertText(' Revised', 13));
-
-    expect(result.state.doc.toJSON()).toEqual({
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              text: '[[Alpha Note Revised]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Alpha Note Revised',
-                    noteId: null,
-                    pageFrameId: null,
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-  });
-
-  it('updates note ids from resolved title matches', () => {
-    const state = createEditorState(
-      parseMarkdownToDoc('[[Alpha Note]]', schema),
-    );
-    const tr = buildResolvedNoteLinkTransaction(
-      state,
-      schema,
-      new Map([['Alpha Note', { noteId: 'note-1', pageFrameId: null }]]),
-    );
-
-    expect(tr).not.toBeNull();
-    expect(state.apply(tr!).doc.toJSON()).toEqual({
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              text: '[[Alpha Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Alpha Note',
-                    noteId: 'note-1',
-                    pageFrameId: null,
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
-  });
-
-  it('preserves distinct autocomplete-selected note ids for identical link text', () => {
-    const noteLinkMark = schema.marks.noteLink;
-    const title = 'Projects/Alpha Note';
-    const doc = schema.nodes.doc.create(null, [
-      schema.nodes.paragraph.create(null, [
-        schema.text('[[Projects/Alpha Note]]', [
-          noteLinkMark.create({ title, noteId: 'note-1' }),
-        ]),
-        schema.text(' and '),
-        schema.text('[[Projects/Alpha Note]]', [
-          noteLinkMark.create({ title, noteId: 'note-2' }),
-        ]),
-      ]),
-    ]);
-    const state = createEditorState(doc);
-
-    expect(buildNormalizedNoteLinkTransaction(state, schema)).toBeNull();
-  });
-
-  it('normalizes and resolves imported note links through shared helper', async () => {
-    const doc = await normalizeAndResolveNoteLinksDoc(
-      parseMarkdownToDoc('[[Alpha Note]]', schema),
+describe('note-link resolution', () => {
+  it('fills in ids for unresolved links', async () => {
+    const doc = await resolveNoteLinksInDoc(
+      docOf(noteLink('Alpha Note')),
       schema,
       async () => ({ noteId: 'note-1', pageFrameId: null }),
     );
-
-    expect(doc.toJSON()).toEqual({
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              text: '[[Alpha Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Alpha Note',
-                    noteId: 'note-1',
-                    pageFrameId: null,
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      ],
-    });
+    expect(doc.toJSON()).toEqual(
+      docOf(noteLink('Alpha Note', 'note-1')).toJSON(),
+    );
   });
 
+  it('never overwrites an id the link already has', () => {
+    const state = EditorState.create({
+      schema,
+      doc: docOf(noteLink('Alpha Note', 'note-2')),
+    });
+    expect(
+      buildResolvedNoteLinkTransaction(
+        state,
+        schema,
+        new Map([['Alpha Note', { noteId: 'note-1', pageFrameId: null }]]),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('note-link renames', () => {
   it('renames resolved note-link references while preserving frame', async () => {
-    const doc = await normalizeAndResolveNoteLinksDoc(
+    const doc = await resolveNoteLinksInDoc(
       parseMarkdownToDoc(
         'See [[Projects/Alpha Note#Draft]] and [[Other]].',
         schema,
@@ -274,26 +158,8 @@ describe('noteLinkMarkdownPlugin', () => {
     );
   });
 
-  it('preserves resolved pageFrameId across normalization passes', () => {
-    const noteLinkMark = schema.marks.noteLink;
-    const title = 'Alpha Note#Frame';
-    const doc = schema.nodes.doc.create(null, [
-      schema.nodes.paragraph.create(null, [
-        schema.text('[[Alpha Note#Frame]]', [
-          noteLinkMark.create({
-            title,
-            noteId: 'note-1',
-            pageFrameId: 'frame-1',
-          }),
-        ]),
-      ]),
-    ]);
-    const state = createEditorState(doc);
-    expect(buildNormalizedNoteLinkTransaction(state, schema)).toBeNull();
-  });
-
   it('rewrites page-frame link titles in a doc when the frame is renamed', async () => {
-    const doc = await normalizeAndResolveNoteLinksDoc(
+    const doc = await resolveNoteLinksInDoc(
       parseMarkdownToDoc(
         'See [[Alpha Note#Draft]] and [[Alpha Note#Final]].',
         schema,
@@ -319,19 +185,16 @@ describe('noteLinkMarkdownPlugin', () => {
   });
 
   it('builds null transaction when no link references the renamed frame', () => {
-    const noteLinkMark = schema.marks.noteLink;
-    const doc = schema.nodes.doc.create(null, [
-      schema.nodes.paragraph.create(null, [
-        schema.text('[[Alpha Note#Other]]', [
-          noteLinkMark.create({
-            title: 'Alpha Note#Other',
-            noteId: 'note-1',
-            pageFrameId: 'frame-other',
-          }),
-        ]),
-      ]),
-    ]);
-    const state = createEditorState(doc);
+    const state = EditorState.create({
+      schema,
+      doc: docOf(
+        schema.nodes.noteLink.create({
+          title: 'Alpha Note#Other',
+          noteId: 'note-1',
+          pageFrameId: 'frame-other',
+        }),
+      ),
+    });
 
     expect(
       buildRenamePageFrameLinkReferencesTransaction(
@@ -342,9 +205,11 @@ describe('noteLinkMarkdownPlugin', () => {
       ),
     ).toBeNull();
   });
+});
 
+describe('noteLinkPlugin', () => {
   it('requests navigation to the note link on cmd-click', () => {
-    const plugin = noteLinkMarkdownPlugin(schema);
+    const plugin = noteLinkPlugin(schema);
     const handleClick = plugin.props.handleClick;
     const dispatchedEvents: CustomEvent[] = [];
     const view = {

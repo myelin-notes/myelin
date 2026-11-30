@@ -43,8 +43,9 @@ describe('insertNewlineInCallout', () => {
       content: [
         {
           type: 'blockquote',
+          attrs: { calloutType: 'info' },
           content: [
-            { type: 'text', text: '[!info] Info' },
+            { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
             { type: 'text', text: 'Body\n ' },
           ],
@@ -90,8 +91,9 @@ describe('insertNewlineInCallout', () => {
       content: [
         {
           type: 'blockquote',
+          attrs: { calloutType: 'info' },
           content: [
-            { type: 'text', text: '[!info] Info' },
+            { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
             { type: 'text', text: 'Body\nX' },
           ],
@@ -110,11 +112,11 @@ describe('insertNewlineInCallout', () => {
       plugins: [calloutCaretAnchorCleanupPlugin()],
     });
     state = state.apply(state.tr.setSelection(TextSelection.atEnd(state.doc)));
-    for (const ch of ' Two words') {
+    for (const ch of 'Two words ') {
       state = state.applyTransaction(state.tr.insertText(ch)).state;
     }
 
-    expect(serializeDocToMarkdown(state.doc)).toBe('> [!info] Two words\n');
+    expect(state.doc.firstChild?.textContent).toBe('Two words ');
   });
 
   it('exits the callout when Enter is pressed on a blank last line', () => {
@@ -130,8 +132,9 @@ describe('insertNewlineInCallout', () => {
       content: [
         {
           type: 'blockquote',
+          attrs: { calloutType: 'info' },
           content: [
-            { type: 'text', text: '[!info] Info' },
+            { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
             { type: 'text', text: 'Body' },
           ],
@@ -157,7 +160,7 @@ describe('deleteBackwardInCallout', () => {
     expect(tr).not.toBeNull();
     const nextState = state.apply(tr!);
     expect(nextState.doc.textBetween(0, nextState.doc.content.size, '\n')).toBe(
-      '[!info] Inf',
+      'Inf',
     );
   });
 
@@ -178,7 +181,11 @@ describe('deleteBackwardInCallout', () => {
       content: [
         {
           type: 'blockquote',
-          content: [{ type: 'text', text: '[!info] Info\n ' }],
+          attrs: { calloutType: 'info' },
+          content: [
+            { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
+            { type: 'text', text: '\n ' },
+          ],
         },
       ],
     });
@@ -208,7 +215,8 @@ describe('deleteBackwardInCallout', () => {
       content: [
         {
           type: 'blockquote',
-          content: [{ type: 'text', text: '[!info] Info' }],
+          attrs: { calloutType: 'info' },
+          content: [{ type: 'text', text: 'Info', marks: [{ type: 'bold' }] }],
         },
       ],
     });

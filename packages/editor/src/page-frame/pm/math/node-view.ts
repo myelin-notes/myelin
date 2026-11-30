@@ -1,5 +1,6 @@
 import { exitCode, joinBackward } from 'prosemirror-commands';
 import type { Node as PMNode } from 'prosemirror-model';
+import { TextSelection } from 'prosemirror-state';
 import type { EditorView, NodeView } from 'prosemirror-view';
 import { redo, undo } from 'y-prosemirror';
 import type {
@@ -16,24 +17,22 @@ import {
   makePreviewWheelHandler,
 } from '../nested-editor/preview-events';
 import { positionBlockSourcePanels } from '../nested-editor/source-panel';
-import { exitMathBlock } from './block-commands';
-import { parseMathMarkdown, stripMathDelimiters } from './parse-math-block';
 import { renderKatex } from './render';
 import type { MathSourceEditor, MathSourceEditorOwner } from './source-editor';
 
 /**
- * A math block as a KaTeX preview plus a floating raw-source editor. The math preview plugin
- * toggles `pm-math-block--editing` on the wrapper while the selection is inside the block; CSS
+ * A math block or inline formula as a KaTeX preview plus a floating raw-source editor. The math
+ * preview plugin toggles `--editing` on the wrapper while the selection is inside the node; CSS
  * shows the source panel only then, and only once the shared CodeMirror editor is attached.
  *
- * That editor is one shared instance re-parented into the active block's panel, not one per block.
+ * That editor is one shared instance re-parented into the active node's panel, not one per node.
  * The ProseMirror document stays the source of truth: CodeMirror edits and selection moves are
  * forwarded as transactions, mirroring CodeBlockNodeView.
  */
-export class MathBlockNodeView implements NodeView {
-  dom: HTMLDivElement;
-  private preview: HTMLDivElement;
-  private source: HTMLDivElement;
+export class MathNodeView implements NodeView {
+  dom: HTMLElement;
+  private preview: HTMLElement;
+  private source: HTMLElement;
   private node: PMNode;
   private editor: MathSourceEditor | null = null;
   private destroyed = false;
@@ -63,19 +62,24 @@ export class MathBlockNodeView implements NodeView {
     node: PMNode,
     private readonly view: EditorView,
     private readonly getPos: () => number,
+    private readonly display: boolean,
   ) {
     this.node = node;
+    const tag = display ? 'div' : 'span';
+    const base = display ? 'pm-math-block' : 'pm-math-inline';
 
-    this.dom = document.createElement('div');
-    this.dom.className = 'pm-math-block';
+    this.dom = document.createElement(tag);
+    this.dom.className = base;
 
-    this.preview = document.createElement('div');
-    this.preview.className = 'pm-math-block-preview pm-page-capped';
+    this.preview = document.createElement(tag);
+    this.preview.className = display
+      ? `${base}-preview pm-page-capped`
+      : `${base}-preview`;
     this.preview.contentEditable = 'false';
     this.handleWheel = makePreviewWheelHandler(
       this.dom,
       this.preview,
-      'pm-math-block--editing',
+      `${base}--editing`,
     );
     this.handlePreviewMouseDown = makePreviewMouseDownHandler(
       this.view,
@@ -86,8 +90,8 @@ export class MathBlockNodeView implements NodeView {
     this.preview.addEventListener('wheel', this.handleWheel);
     this.preview.addEventListener('mousedown', this.handlePreviewMouseDown);
 
-    this.source = document.createElement('div');
-    this.source.className = 'pm-math-block-source';
+    this.source = document.createElement(tag);
+    this.source.className = `${base}-source`;
 
     this.dom.append(this.preview, this.source);
     this.renderPreview();
@@ -192,7 +196,7 @@ export class MathBlockNodeView implements NodeView {
     }
     // The panel just became visible (or changed owner/height); the preview
     // plugin's view-update hook won't run again until the next transaction.
-    positionMathBlockSources(this.view.dom);
+    positionMathSources(this.view.dom);
   }
 
   private forwardContentUpdate(): void {
@@ -233,23 +237,37 @@ export class MathBlockNodeView implements NodeView {
     return true;
   }
 
-  /** Enter on the closing `$$` line exits the block, like the PM keymap did. */
+  /** Enter at the end of the source finishes the formula; elsewhere it inserts a line break. */
   private handleEnter(): boolean {
-    if (!exitMathBlock(this.view.state, this.view.dispatch)) {
+    const selection = this.editor?.getSelection();
+    if (!selection?.empty || selection.to !== this.node.textContent.length) {
       return false;
     }
-    this.view.focus();
+    this.exitBlock();
     return true;
   }
 
   private exitBlock(): void {
+    if (!this.display) {
+      escapeNestedEditor(this.view, this.getPos(), this.node.nodeSize, 1);
+      return;
+    }
     if (exitCode(this.view.state, this.view.dispatch)) {
       this.view.focus();
     }
   }
 
-  /** Backspace once the source is empty removes the block itself. */
+  /** Backspace once the source is empty removes the formula itself. */
   private deleteEmptyBlock(): boolean {
+    if (!this.display) {
+      const pos = this.getPos();
+      const tr = this.view.state.tr.delete(pos, pos + this.node.nodeSize);
+      this.view.dispatch(
+        tr.setSelection(TextSelection.create(tr.doc, pos)).scrollIntoView(),
+      );
+      this.view.focus();
+      return true;
+    }
     if (!joinBackward(this.view.state, this.view.dispatch)) {
       return false;
     }
@@ -257,35 +275,25 @@ export class MathBlockNodeView implements NodeView {
     return true;
   }
 
-  // Selects the LaTeX between the `$$` fences so typing over it replaces the formula without
-  // dissolving the block.
   private selectAllContent(): boolean {
     if (!this.editor?.ownedBy(this.owner)) {
       return false;
     }
-    const lines = parseMathMarkdown(this.node.textContent).lines.filter(
-      (line) => line.kind === 'content',
-    );
-    const first = lines[0];
-    const last = lines[lines.length - 1];
-    if (!first || !last) {
-      return false;
-    }
-    this.editor.setSelection(first.from, last.to);
+    this.editor.setSelection(0, this.node.textContent.length);
     return true;
   }
 
   private renderPreview(): void {
     this.preview.replaceChildren(
-      renderKatex(stripMathDelimiters(this.node.textContent), true),
+      renderKatex(this.node.textContent, this.display),
     );
   }
 }
 
-/** Clamp editing math blocks' source panels (see positionBlockSourcePanels). */
-export function positionMathBlockSources(viewDom: HTMLElement): void {
+/** Clamp editing math nodes' source panels (see positionBlockSourcePanels). */
+export function positionMathSources(viewDom: HTMLElement): void {
   positionBlockSourcePanels(
     viewDom,
-    '.pm-math-block--editing .pm-math-block-source',
+    '.pm-math-block--editing .pm-math-block-source, .pm-math-inline--editing .pm-math-inline-source',
   );
 }

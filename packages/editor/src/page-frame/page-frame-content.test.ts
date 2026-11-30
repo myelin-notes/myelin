@@ -5,7 +5,7 @@ import {
 } from 'y-prosemirror';
 import { parseMarkdownToDoc } from './markdown/parser';
 import { serializeDocToMarkdown } from './markdown/serializer';
-import { normalizeAndResolveNoteLinksDoc } from './pm/markdown/note-links';
+import { resolveNoteLinksInDoc } from './pm/markdown/note-links';
 import { schema } from './pm/schema';
 
 describe('page-frame content shape', () => {
@@ -62,11 +62,9 @@ describe('page-frame content shape', () => {
       content: [
         {
           type: 'blockquote',
+          attrs: { calloutType: 'info' },
           content: [
-            {
-              type: 'text',
-              text: '[!info] Info',
-            },
+            { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
             {
               type: 'text',
@@ -106,6 +104,16 @@ describe('page-frame content shape', () => {
     });
 
     expect(roundTripped.toJSON()).toEqual(doc.toJSON());
+    // The image moves out of the running text into a figure after it, as the editor shows it.
+    expect(roundTripped.child(1).toJSON()).toEqual(
+      expect.objectContaining({
+        type: 'figure',
+        attrs: expect.objectContaining({
+          src: 'https://example.com/a.png',
+          alt: 'diagram',
+        }),
+      }),
+    );
     expect(paragraph?.type.name).toBe('paragraph');
     expect(paragraph?.isTextblock).toBe(true);
     expect(paragraphJson).toEqual(
@@ -124,10 +132,7 @@ describe('page-frame content shape', () => {
               },
             ],
           },
-          {
-            type: 'text',
-            text: ' ![diagram](https://example.com/a.png) ',
-          },
+          { type: 'text', text: ' ' },
           { type: 'text', text: 'inline', marks: [{ type: 'code' }] },
         ]),
       }),
@@ -188,7 +193,7 @@ describe('page-frame content shape', () => {
 
   it('resolves note links to note ids in the ProseMirror state and markdown export', async () => {
     const markdown = 'See [[Alpha Note]] and [[Missing Note]].';
-    const doc = await normalizeAndResolveNoteLinksDoc(
+    const doc = await resolveNoteLinksInDoc(
       parseMarkdownToDoc(markdown, schema),
       schema,
       async (title) => ({
@@ -210,33 +215,17 @@ describe('page-frame content shape', () => {
           content: [
             { type: 'text', text: 'See ' },
             {
-              type: 'text',
-              text: '[[Alpha Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Alpha Note',
-                    noteId: 'note-1',
-                    pageFrameId: null,
-                  },
-                },
-              ],
+              type: 'noteLink',
+              attrs: {
+                title: 'Alpha Note',
+                noteId: 'note-1',
+                pageFrameId: null,
+              },
             },
             { type: 'text', text: ' and ' },
             {
-              type: 'text',
-              text: '[[Missing Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Missing Note',
-                    noteId: null,
-                    pageFrameId: null,
-                  },
-                },
-              ],
+              type: 'noteLink',
+              attrs: { title: 'Missing Note', noteId: null, pageFrameId: null },
             },
             { type: 'text', text: '.' },
           ],
@@ -329,8 +318,8 @@ describe('page-frame content shape', () => {
       content: [
         {
           type: 'codeBlock',
-          attrs: { blockId: null },
-          content: [{ type: 'text', text: markdown }],
+          attrs: { language: 'ts', blockId: null },
+          content: [{ type: 'text', text: 'const answer = 42;' }],
         },
       ],
     });

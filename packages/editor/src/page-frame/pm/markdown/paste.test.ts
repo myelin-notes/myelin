@@ -87,13 +87,8 @@ describe('markdown paste', () => {
         },
         {
           type: 'codeBlock',
-          attrs: { blockId: null },
-          content: [
-            {
-              type: 'text',
-              text: ['```ts', 'const value = 1;', '```'].join('\n'),
-            },
-          ],
+          attrs: { language: 'ts', blockId: null },
+          content: [{ type: 'text', text: 'const value = 1;' }],
         },
       ],
     });

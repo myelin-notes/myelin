@@ -197,27 +197,17 @@ export function buildSelectNoteLinkAutocompleteTransaction(
     'id' | 'title' | 'insertText' | 'pageFrameId'
   >,
 ): Transaction | null {
-  const noteLinkType = schema.marks.noteLink;
-  if (!noteLinkType) {
-    return null;
-  }
-
   const linkTarget = item.insertText ?? item.title;
-  const text = `[[${linkTarget}]]`;
   const { from, to } = activeRequest.replaceRange;
-  const tr = state.tr.insertText(text, from, to);
-  const insertedTo = from + text.length;
-
-  tr.addMark(
+  const tr = state.tr.replaceWith(
     from,
-    insertedTo,
-    noteLinkType.create({
+    to,
+    schema.nodes.noteLink.create({
       title: linkTarget,
       noteId: item.id,
       pageFrameId: item.pageFrameId ?? null,
     }),
   );
-  tr.setSelection(TextSelection.create(tr.doc, insertedTo));
-
+  tr.setSelection(TextSelection.create(tr.doc, from + 1));
   return tr;
 }

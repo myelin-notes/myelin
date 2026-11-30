@@ -192,7 +192,7 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
     expect(selectedState.selection.to).toBe(1);
   });
 
-  it('turns the current block into a note callout and places the caret after the marker', () => {
+  it('turns the current block into an empty note callout', () => {
     const markdown = '/callout';
     const head = 1 + markdown.length;
     const state = createState(markdown, head);
@@ -216,12 +216,12 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
       content: [
         {
           type: 'blockquote',
-          content: [{ type: 'text', text: '[!note] ' }],
+          attrs: { calloutType: 'note' },
         },
       ],
     });
-    expect(selectedState.selection.from).toBe(9);
-    expect(selectedState.selection.to).toBe(9);
+    expect(selectedState.selection.from).toBe(1);
+    expect(selectedState.selection.to).toBe(1);
   });
 
   it('turns on a real mark for the text about to be typed', () => {
@@ -344,9 +344,9 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
   });
 
   it.each([
-    ['slash-code-block', 'codeBlock', '```\n\n```', 5],
-    ['slash-math-block', 'mathBlock', '$$\n\n$$', 4],
-  ])('replaces the current block with a fenced %s', (id, nodeType, text, selection) => {
+    ['slash-code-block', 'codeBlock'],
+    ['slash-math-block', 'mathBlock'],
+  ])('replaces the current block with an empty %s', (id, nodeType) => {
     const markdown = `/${id}`;
     const head = 1 + markdown.length;
     const state = createState(markdown, head);
@@ -365,8 +365,7 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
 
     const selectedState = state.apply(tr!);
     expect(selectedState.doc.firstChild?.type.name).toBe(nodeType);
-    expect(selectedState.doc.firstChild?.textContent).toBe(text);
-    expect(selectedState.selection.from).toBe(selection);
-    expect(selectedState.selection.to).toBe(selection);
+    expect(selectedState.doc.firstChild?.textContent).toBe('');
+    expect(selectedState.selection.$from.parent.type.name).toBe(nodeType);
   });
 });

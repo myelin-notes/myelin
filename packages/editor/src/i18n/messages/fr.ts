@@ -1541,6 +1541,13 @@ const fr: typeof en = {
       'Votre dépôt est inaccessible pour le moment. L’opération se terminera d’elle-même dès qu’il sera de nouveau disponible.',
     continueWithoutWaiting: 'Continuer sans attendre',
   },
+  pageFrameMigration: {
+    title: 'Mise à jour de vos notes',
+    description:
+      'Les cadres de page passent à un nouveau format de document. Cela n’arrive qu’une fois.',
+    progress: (completed: number, total: number) =>
+      `${completed} sur ${total} notes`,
+  },
   shutdown: {
     title: 'Enregistrement des modifications…',
     description:

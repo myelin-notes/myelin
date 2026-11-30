@@ -1515,6 +1515,13 @@ const en = {
       'Your repository can’t be reached right now. This will finish by itself once it’s back.',
     continueWithoutWaiting: 'Continue without waiting',
   },
+  pageFrameMigration: {
+    title: 'Updating your notes',
+    description:
+      'Page frames are moving to a new document format. This only happens once.',
+    progress: (completed: number, total: number) =>
+      `${completed} of ${total} notes`,
+  },
   shutdown: {
     title: 'Saving changes…',
     description: 'Syncing pending changes to your repository before quitting.',

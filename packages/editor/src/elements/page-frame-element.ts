@@ -20,9 +20,8 @@ import type {
 import { getMessages } from '../i18n';
 import {
   CONTENT_FORMAT_KEY,
-  migrateLegacyPageFrameContent,
   PAGE_FRAME_CONTENT_FORMAT,
-} from '../page-frame/markdown/legacy-content';
+} from '../page-frame/content-format';
 import { serializeDocToMarkdownChunked } from '../page-frame/markdown/serializer';
 import {
   harvestPageFramePdf,
@@ -452,11 +451,7 @@ export class PageFrameElement
   }
 
   public override bindSharedYState(ydoc: YDocManager): void {
-    const fragment = ydoc.getXmlFragment(this.uuid);
-    if (this._yMap) {
-      migrateLegacyPageFrameContent(this._yMap, fragment);
-    }
-    this.bindYProseMirror(fragment);
+    this.bindYProseMirror(ydoc.getXmlFragment(this.uuid));
   }
 
   public override enterEditMode(

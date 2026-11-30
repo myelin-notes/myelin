@@ -19,7 +19,7 @@ function katexToString(src: string, displayMode: boolean): string {
 /**
  * The ParseError for a block's LaTeX source, or null when it renders (or
  * fails with something other than a parse error). Feeds the source editor's
- * lint extension; positions are offsets into `src`, the stripped source.
+ * lint extension; positions are offsets into `src`.
  */
 export function mathParseError(src: string): katex.ParseError | null {
   try {
@@ -32,7 +32,7 @@ export function mathParseError(src: string): katex.ParseError | null {
 
 export function renderKatex(src: string, displayMode: boolean): HTMLElement {
   const el = document.createElement(displayMode ? 'div' : 'span');
-  el.className = displayMode ? 'pm-math-block-render' : 'pm-math-inline';
+  el.className = displayMode ? 'pm-math-block-render' : 'pm-math-inline-render';
   el.contentEditable = 'false';
   el.innerHTML = katexToString(src, displayMode);
   return el;

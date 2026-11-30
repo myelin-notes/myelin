@@ -49,6 +49,21 @@ export function buildPrefixMarkdownRules(schema: Schema) {
       schema.nodes.orderedListItem,
       (match) => ({ order: Number(match[1]) }),
     ),
+    // `> [!warning] ` — the `>` rule has already made the blockquote by the time the marker is typed.
+    new InputRule(
+      /^\[!([A-Za-z][A-Za-z0-9_-]*)\]\s$/,
+      (state, match, start, end) => {
+        const { $from } = state.selection;
+        if ($from.parent.type !== schema.nodes.blockquote) {
+          return null;
+        }
+        return state.tr
+          .delete(start, end)
+          .setNodeMarkup($from.before(), undefined, {
+            calloutType: match[1].toLowerCase(),
+          });
+      },
+    ),
     new InputRule(/^\[([ xX]?)\]\s$/, (state, match, start, end) => {
       const { $from } = state.selection;
       const node = $from.parent;

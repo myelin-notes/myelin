@@ -11,46 +11,29 @@ import { TestRepository } from '@/test/test-repository';
 import { importObsidianVault } from './obsidian-vault';
 
 function collectNoteLinks(json: unknown): Array<{
-  text: string;
   title: string;
   noteId: VFSNodeId | null;
 }> {
-  const links: Array<{
-    text: string;
-    title: string;
-    noteId: VFSNodeId | null;
-  }> = [];
-
+  const links: Array<{ title: string; noteId: VFSNodeId | null }> = [];
   const visit = (node: unknown) => {
     if (!node || typeof node !== 'object') {
       return;
     }
-
     const candidate = node as {
-      text?: string;
-      marks?: Array<{
-        type?: string;
-        attrs?: {
-          title?: string;
-          noteId?: VFSNodeId | null;
-        };
-      }>;
+      type?: string;
+      attrs?: { title?: string; noteId?: VFSNodeId | null };
       content?: unknown[];
     };
-    const noteLink = candidate.marks?.find((mark) => mark.type === 'noteLink');
-    if (noteLink?.attrs && candidate.text) {
+    if (candidate.type === 'noteLink' && candidate.attrs) {
       links.push({
-        text: candidate.text,
-        title: noteLink.attrs.title ?? '',
-        noteId: noteLink.attrs.noteId ?? null,
+        title: candidate.attrs.title ?? '',
+        noteId: candidate.attrs.noteId ?? null,
       });
     }
-
     for (const child of candidate.content ?? []) {
       visit(child);
     }
   };
-
   visit(json);
   return links;
 }
@@ -146,26 +129,22 @@ describe('Obsidian vault import', () => {
         schema,
       );
       expect(doc.textContent).toBe(
-        'See [[Archive/Beta]], [[Beta]], [[Missing]], and [[Archive/Beta#Heading|Alias]].',
+        'See Archive/Beta, Beta, Missing, and Alias.',
       );
       expect(collectNoteLinks(doc.toJSON())).toEqual([
         {
-          text: '[[Archive/Beta]]',
           title: 'Archive/Beta',
           noteId: beta.id,
         },
         {
-          text: '[[Beta]]',
           title: 'Beta',
           noteId: beta.id,
         },
         {
-          text: '[[Missing]]',
           title: 'Missing',
           noteId: null,
         },
         {
-          text: '[[Archive/Beta#Heading|Alias]]',
           title: 'Archive/Beta#Heading|Alias',
           noteId: beta.id,
         },

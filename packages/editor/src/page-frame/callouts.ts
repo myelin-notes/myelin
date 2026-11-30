@@ -9,7 +9,8 @@ export interface ParsedCalloutMarker {
 
 const CALLOUT_MARKER_RE = /^\[!([A-Za-z][A-Za-z0-9_-]*)\][+-]?/;
 
-function titleForType(type: string): string {
+/** The heading a callout of `type` shows, e.g. `Note` for `note`. */
+export function calloutLabel(type: string): string {
   return type
     .split(/[-_]+/)
     .filter(Boolean)
@@ -37,7 +38,7 @@ export function parseCalloutMarker(text: string): ParsedCalloutMarker | null {
   }
 
   return {
-    label: titleForType(type),
+    label: calloutLabel(type),
     markerFrom: 0,
     markerTo: markerMatch[0].length,
     titleFrom,

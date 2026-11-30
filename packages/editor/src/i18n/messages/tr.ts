@@ -1512,6 +1512,13 @@ const tr: typeof en = {
       'Deponuza şu anda ulaşılamıyor. Yeniden erişilebilir olduğunda bu işlem kendiliğinden tamamlanacak.',
     continueWithoutWaiting: 'Beklemeden devam et',
   },
+  pageFrameMigration: {
+    title: 'Notlarınız güncelleniyor',
+    description:
+      'Sayfa çerçeveleri yeni bir belge biçimine geçiyor. Bu yalnızca bir kez olur.',
+    progress: (completed: number, total: number) =>
+      `${completed} / ${total} not`,
+  },
   shutdown: {
     title: 'Değişiklikler kaydediliyor…',
     description: 'Çıkmadan önce bekleyen değişiklikler deponuzla eşitleniyor.',

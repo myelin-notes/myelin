@@ -6,18 +6,28 @@ import {
   type Transaction,
 } from 'prosemirror-state';
 import { ySyncPluginKey } from 'y-prosemirror';
-import { isPlainTextParagraph } from '../markdown/fence-commands';
 import {
   collectAffectedTextblocks,
   getChangedRangesForTransactions,
 } from '../markdown/range-tracking';
 import { parseFigureSource } from './parse';
 
+function isPlainTextParagraph(node: PMNode, schema: Schema): boolean {
+  if (node.type !== schema.nodes.paragraph) {
+    return false;
+  }
+  let plain = true;
+  node.forEach((child) => {
+    plain &&= child.isText;
+  });
+  return plain;
+}
+
 export function figureFromParagraph(
   paragraph: PMNode,
   schema: Schema,
 ): PMNode | null {
-  if (!isPlainTextParagraph(paragraph, schema.nodes.paragraph)) {
+  if (!isPlainTextParagraph(paragraph, schema)) {
     return null;
   }
   const source = parseFigureSource(paragraph.textContent);

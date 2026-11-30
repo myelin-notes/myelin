@@ -1,4 +1,5 @@
-import type { MarkType, Node as PMNode, Schema } from 'prosemirror-model';
+import { InputRule, inputRules } from 'prosemirror-inputrules';
+import type { Node as PMNode, Schema } from 'prosemirror-model';
 import { EditorState, Plugin, type Transaction } from 'prosemirror-state';
 import { NOTE_LINK_OPEN_REQUEST_EVENT } from '../../../events';
 import {
@@ -15,26 +16,12 @@ import {
   type NoteLinkRef,
   type ResolveNoteLink,
 } from './note-id-resolver';
-import { parseInlineMarkdown } from './parse-inline';
-import {
-  collectAffectedTextblocks,
-  getChangedRangesForTransactions,
-} from './range-tracking';
-import { buildTextOffsetMap } from './text-offset-map';
 
 export type { NoteLinkRef, ResolveNoteLink };
 
-interface NoteLinkCoverage {
-  title: string;
-  noteId: VFSNodeId | null;
-  pageFrameId: string | null;
-}
-
 interface NoteLinkTarget {
-  from: number;
-  to: number;
-  textFrom: number;
-  textTo: number;
+  pos: number;
+  node: PMNode;
   title: string;
   noteId: VFSNodeId | null;
   pageFrameId: string | null;
@@ -87,263 +74,49 @@ function findNoteLinkElement(
   return null;
 }
 
-function sameCoverage(
-  left: NoteLinkCoverage | null,
-  right: NoteLinkCoverage | null,
-): boolean {
-  return (
-    left?.title === right?.title &&
-    (left?.noteId ?? null) === (right?.noteId ?? null) &&
-    (left?.pageFrameId ?? null) === (right?.pageFrameId ?? null)
-  );
-}
-
-function buildCurrentNoteLinkCoverage(
-  node: PMNode,
-  noteLinkType: MarkType,
-): Array<NoteLinkCoverage | null> {
-  const coverage: Array<NoteLinkCoverage | null> = [];
-
-  node.forEach((child) => {
-    if (child.isText) {
-      const noteLinkMark = child.marks.find(
-        (candidate) => candidate.type === noteLinkType,
-      );
-      const value = noteLinkMark
-        ? {
-            title: noteLinkMark.attrs.title as string,
-            noteId: (noteLinkMark.attrs.noteId as VFSNodeId | null) ?? null,
-            pageFrameId:
-              (noteLinkMark.attrs.pageFrameId as string | null) ?? null,
-          }
-        : null;
-
-      for (let i = 0; i < (child.text?.length ?? 0); i++) {
-        coverage.push(value);
-      }
-      return;
-    }
-
-    coverage.push(null);
-  });
-
-  return coverage;
-}
-
-function findExistingNoteLinkCoverage(
-  coverage: readonly (NoteLinkCoverage | null)[],
-  from: number,
-  to: number,
-  title: string,
-): NoteLinkCoverage | null {
-  let match: NoteLinkCoverage | null = null;
-
-  for (let index = from; index < to; index++) {
-    const value = coverage[index] ?? null;
-    if (value?.title !== title) {
-      return null;
-    }
-
-    if (match === null) {
-      match = value;
-      continue;
-    }
-
-    if (!sameCoverage(match, value)) {
-      return null;
-    }
-  }
-
-  return match;
-}
-
-function collectNoteLinkTargets(
-  node: PMNode,
-  pos: number,
-  schema: Schema,
-): NoteLinkTarget[] {
-  const noteLinkType = schema.marks.noteLink;
-  if (!noteLinkType) {
-    return [];
-  }
-
-  const { text, posAt } = buildTextOffsetMap(node, pos);
-  if (!text.includes('[[')) {
-    return [];
-  }
-
-  const currentCoverage = buildCurrentNoteLinkCoverage(node, noteLinkType);
-  return parseInlineMarkdown(text)
-    .ranges.filter((range) => range.kind === 'noteLink')
-    .map((range) => {
-      const title = text.slice(range.contentFrom, range.contentTo);
-      const existingCoverage = findExistingNoteLinkCoverage(
-        currentCoverage,
-        range.open.from,
-        range.close.to,
-        title,
-      );
-      return {
-        from: posAt[range.open.from],
-        to: posAt[range.close.to],
-        textFrom: range.open.from,
-        textTo: range.close.to,
-        title,
-        noteId: existingCoverage?.noteId ?? null,
-        pageFrameId: existingCoverage?.pageFrameId ?? null,
-      };
-    });
-}
-
-function needsNoteLinkNormalization(
-  node: PMNode,
-  noteLinkType: MarkType,
-  targets: readonly NoteLinkTarget[],
-): boolean {
-  const currentCoverage = buildCurrentNoteLinkCoverage(node, noteLinkType);
-  const desiredCoverage = new Array<NoteLinkCoverage | null>(
-    currentCoverage.length,
-  ).fill(null);
-
-  for (const target of targets) {
-    const value = {
-      title: target.title,
-      noteId: target.noteId,
-      pageFrameId: target.pageFrameId,
-    };
-    for (let index = target.textFrom; index < target.textTo; index++) {
-      desiredCoverage[index] = value;
-    }
-  }
-
-  if (currentCoverage.length !== desiredCoverage.length) {
-    return true;
-  }
-
-  for (let i = 0; i < currentCoverage.length; i++) {
-    if (!sameCoverage(currentCoverage[i], desiredCoverage[i])) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 function collectDocumentNoteLinks(
   doc: PMNode,
   schema: Schema,
 ): NoteLinkTarget[] {
   const targets: NoteLinkTarget[] = [];
-
   doc.descendants((node, pos) => {
-    if (!node.isTextblock || node.type.spec.code) {
+    if (node.type !== schema.nodes.noteLink) {
       return true;
     }
-
-    targets.push(...collectNoteLinkTargets(node, pos, schema));
+    targets.push({
+      pos,
+      node,
+      title: node.attrs.title as string,
+      noteId: (node.attrs.noteId as VFSNodeId | null) ?? null,
+      pageFrameId: (node.attrs.pageFrameId as string | null) ?? null,
+    });
     return false;
   });
-
   return targets;
-}
-
-function collectNormalizableTextblocks(
-  doc: PMNode,
-): Array<{ pos: number; node: PMNode }> {
-  const targets: Array<{ pos: number; node: PMNode }> = [];
-
-  doc.descendants((node, pos) => {
-    if (!node.isTextblock || node.type.spec.code) {
-      return true;
-    }
-
-    targets.push({ pos, node });
-    return false;
-  });
-
-  return targets;
-}
-
-export function buildNormalizedNoteLinkTransaction(
-  state: EditorState,
-  schema: Schema,
-  changedTargets: Array<{
-    pos: number;
-    node: PMNode;
-  }> = collectNormalizableTextblocks(state.doc),
-) {
-  const noteLinkType = schema.marks.noteLink;
-  if (!noteLinkType) {
-    return null;
-  }
-
-  const tr = state.tr;
-  let changed = false;
-
-  for (const { pos, node } of changedTargets) {
-    const targets = collectNoteLinkTargets(node, pos, schema);
-    if (!needsNoteLinkNormalization(node, noteLinkType, targets)) {
-      continue;
-    }
-
-    const contentFrom = pos + 1;
-    const contentTo = contentFrom + node.content.size;
-    tr.removeMark(contentFrom, contentTo, noteLinkType);
-
-    for (const target of targets) {
-      tr.addMark(
-        target.from,
-        target.to,
-        noteLinkType.create({
-          title: target.title,
-          noteId: target.noteId,
-          pageFrameId: target.pageFrameId,
-        }),
-      );
-    }
-
-    changed = true;
-  }
-
-  return changed ? tr : null;
 }
 
 function collectNoteLinkTitles(doc: PMNode, schema: Schema): string[] {
   return collectDocumentNoteLinks(doc, schema).map((target) => target.title);
 }
 
-export async function normalizeAndResolveNoteLinksDoc(
+/** Fills in the ids of note links that don't have them yet; stored ids are never overwritten. */
+export async function resolveNoteLinksInDoc(
   doc: PMNode,
   schema: Schema,
   resolveNoteLink?: ResolveNoteLink,
 ): Promise<PMNode> {
-  let state = EditorState.create({ schema, doc });
-
-  const normalizeTr = buildNormalizedNoteLinkTransaction(state, schema);
-  if (normalizeTr) {
-    state = state.apply(normalizeTr);
-  }
-
   if (!resolveNoteLink) {
-    return state.doc;
+    return doc;
   }
-
+  const state = EditorState.create({ schema, doc });
   const refsByTitle = await buildResolvedTitleLookup(
-    state.doc,
+    doc,
     schema,
     collectNoteLinkTitles,
     resolveNoteLink,
   );
-  const resolveTr = buildResolvedNoteLinkTransaction(
-    state,
-    schema,
-    refsByTitle,
-  );
-  if (resolveTr) {
-    state = state.apply(resolveTr);
-  }
-
-  return state.doc;
+  const tr = buildResolvedNoteLinkTransaction(state, schema, refsByTitle);
+  return tr ? state.apply(tr).doc : doc;
 }
 
 export function buildResolvedNoteLinkTransaction(
@@ -351,46 +124,29 @@ export function buildResolvedNoteLinkTransaction(
   schema: Schema,
   refsByTitle: ReadonlyMap<string, NoteLinkRef>,
 ) {
-  const noteLinkType = schema.marks.noteLink;
-  if (!noteLinkType) {
-    return null;
-  }
-
   const tr = state.tr;
-  let changed = false;
-
   for (const target of collectDocumentNoteLinks(state.doc, schema)) {
     const ref = refsByTitle.get(target.title);
     if (!ref) {
       continue;
     }
 
-    // Stored uuids are treated as stable: once a pageFrameId is set on a link mark it is never
+    // Stored uuids are treated as stable: once a pageFrameId is set on a link it is never
     // overwritten from a fresh resolution. A delete+recreate of the target frame leaves a dead uuid
     // here, but canvas/index.tsx falls back to focusPageFrameByName.
-    const nextNoteId = target.noteId ?? ref.noteId;
-    const nextPageFrameId = target.pageFrameId ?? ref.pageFrameId;
-    if (
-      nextNoteId === target.noteId &&
-      nextPageFrameId === target.pageFrameId
-    ) {
+    const noteId = target.noteId ?? ref.noteId;
+    const pageFrameId = target.pageFrameId ?? ref.pageFrameId;
+    if (noteId === target.noteId && pageFrameId === target.pageFrameId) {
       continue;
     }
-
-    tr.removeMark(target.from, target.to, noteLinkType);
-    tr.addMark(
-      target.from,
-      target.to,
-      noteLinkType.create({
-        title: target.title,
-        noteId: nextNoteId,
-        pageFrameId: nextPageFrameId,
-      }),
-    );
-    changed = true;
+    tr.setNodeMarkup(target.pos, undefined, {
+      ...target.node.attrs,
+      noteId,
+      pageFrameId,
+    });
   }
 
-  if (!changed) {
+  if (!tr.docChanged) {
     return null;
   }
 
@@ -433,38 +189,17 @@ function buildNoteLinkRewriteTransaction(
   schema: Schema,
   rewriteTitle: (target: NoteLinkTarget) => string | null,
 ): { tr: Transaction; count: number } | null {
-  const noteLinkType = schema.marks.noteLink;
-  if (!noteLinkType) {
-    return null;
-  }
-
-  const rewrites = collectDocumentNoteLinks(state.doc, schema)
-    .map((target) => ({ target, nextTitle: rewriteTitle(target) }))
-    .filter(
-      (entry): entry is { target: NoteLinkTarget; nextTitle: string } =>
-        entry.nextTitle !== null && entry.nextTitle !== entry.target.title,
-    )
-    .sort((left, right) => right.target.from - left.target.from);
-  if (rewrites.length === 0) {
-    return null;
-  }
-
   const tr = state.tr;
-  for (const { target, nextTitle } of rewrites) {
-    tr.replaceWith(
-      target.from,
-      target.to,
-      schema.text(`[[${nextTitle}]]`, [
-        noteLinkType.create({
-          title: nextTitle,
-          noteId: target.noteId,
-          pageFrameId: target.pageFrameId,
-        }),
-      ]),
-    );
+  let count = 0;
+  for (const target of collectDocumentNoteLinks(state.doc, schema)) {
+    const title = rewriteTitle(target);
+    if (title === null || title === target.title) {
+      continue;
+    }
+    tr.setNodeMarkup(target.pos, undefined, { ...target.node.attrs, title });
+    count++;
   }
-
-  return { tr, count: rewrites.length };
+  return count > 0 ? { tr, count } : null;
 }
 
 export function buildRenamePageFrameLinkReferencesTransaction(
@@ -524,7 +259,33 @@ export function renameNoteLinkReferencesDoc(
   return { doc: state.apply(result.tr).doc, count: result.count };
 }
 
-export function noteLinkMarkdownPlugin(
+// `[[` can't be escaped and `]]` always closes, so the target is everything between them.
+const NOTE_LINK_INPUT_RE = /\[\[((?:[^\n[\]]|\[(?!\[)|\](?!\]))+)\]\]$/;
+
+/** Typing the closing `]]` of `[[Note Title]]` turns it into a note link. */
+export function noteLinkInputRules(schema: Schema): Plugin {
+  return inputRules({
+    rules: [
+      new InputRule(NOTE_LINK_INPUT_RE, (state, match, start, end) => {
+        const $start = state.doc.resolve(start);
+        if (
+          $start.parent.type.spec.code ||
+          schema.marks.code.isInSet(state.storedMarks ?? $start.marks()) ||
+          match[1].trim().length === 0
+        ) {
+          return null;
+        }
+        return state.tr.replaceWith(
+          start,
+          end,
+          schema.nodes.noteLink.create({ title: match[1] }),
+        );
+      }),
+    ],
+  });
+}
+
+export function noteLinkPlugin(
   schema: Schema,
   resolveNoteLink?: ResolveNoteLink,
 ): Plugin {
@@ -566,30 +327,6 @@ export function noteLinkMarkdownPlugin(
         );
         return true;
       },
-    },
-    appendTransaction(transactions, _oldState, newState) {
-      const changedRanges = getChangedRangesForTransactions(
-        transactions,
-        newState.doc.content.size,
-      );
-      if (changedRanges.length === 0) {
-        return null;
-      }
-
-      const changedTargets = collectAffectedTextblocks(
-        newState.doc,
-        changedRanges,
-        (node) => !node.type.spec.code,
-      );
-      if (changedTargets.length === 0) {
-        return null;
-      }
-
-      return buildNormalizedNoteLinkTransaction(
-        newState,
-        schema,
-        changedTargets,
-      );
     },
     view(view) {
       return createTitleResolverView(view, {

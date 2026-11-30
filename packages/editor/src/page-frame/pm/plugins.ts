@@ -5,28 +5,20 @@ import { tableEditing } from 'prosemirror-tables';
 import { ySyncPlugin, yUndoPlugin } from 'y-prosemirror';
 import type * as Y from 'yjs';
 import { anchorGapsPlugin } from './anchoring';
-import type { ResolveMediaSrc } from './embed/renderer';
+import { codeFenceInputRules } from './code-block/shortcuts';
 import { figureMarkdownPlugin } from './figure/plugin';
 import { buildKeymap, calloutCaretAnchorCleanupPlugin } from './keymap';
-import { embedPreviewPlugin } from './markdown/embeds';
-import {
-  fenceMarkdownInputRules,
-  fenceMarkdownNormalizationPlugin,
-} from './markdown/fence-commands';
 import { inlineMarkInputRules } from './markdown/inline-marks';
 import { linkMarkdownPlugin } from './markdown/links';
 import {
-  noteLinkMarkdownPlugin,
+  noteLinkInputRules,
+  noteLinkPlugin,
   type ResolveNoteLink,
 } from './markdown/note-links';
 import { markdownPastePlugin } from './markdown/paste';
-import { markdownPreviewPlugin } from './markdown/plugin';
 import { prefixMarkdownInputRules } from './markdown/prefix-rules';
-import {
-  mathBlockInputRules,
-  mathBlockNormalizationPlugin,
-} from './math/block-commands';
 import { mathPreviewPlugin } from './math/plugin';
+import { mathInputRules } from './math/shortcuts';
 import { mermaidPreviewPlugin } from './mermaid/plugin';
 import type { PageGeometry } from './pagination/core';
 import { paginationPlugin } from './pagination/plugin';
@@ -86,7 +78,6 @@ export function buildPlugins(
   yXmlFragment: Y.XmlFragment,
   onLayout?: (pageCount: number, contentHeight: number | null) => void,
   resolveNoteLink?: ResolveNoteLink,
-  resolveMedia?: ResolveMediaSrc,
   getGeometry?: () => PageGeometry,
 ): Plugin[] {
   const plugins: Plugin[] = [
@@ -94,16 +85,13 @@ export function buildPlugins(
     yUndoPlugin(),
     prefixMarkdownInputRules(schema),
     inlineMarkInputRules(schema),
-    fenceMarkdownInputRules(schema),
-    fenceMarkdownNormalizationPlugin(schema),
-    mathBlockInputRules(schema),
-    mathBlockNormalizationPlugin(schema),
-    noteLinkMarkdownPlugin(schema, resolveNoteLink),
+    codeFenceInputRules(),
+    mathInputRules(schema),
+    noteLinkInputRules(schema),
+    noteLinkPlugin(schema, resolveNoteLink),
     figureMarkdownPlugin(schema),
-    embedPreviewPlugin(resolveMedia),
     linkMarkdownPlugin(schema),
     markdownPastePlugin(),
-    markdownPreviewPlugin(),
     mathPreviewPlugin(),
     mermaidPreviewPlugin(),
     checkListPlugin(schema),

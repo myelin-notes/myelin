@@ -48,7 +48,7 @@ import {
   NOTE_LINK_SELECTOR,
   type NoteLinkOpenRequestDetail,
 } from '../pm/markdown/note-links';
-import { positionMathBlockSources } from '../pm/math/block-node-view';
+import { positionMathSources } from '../pm/math/node-view';
 import { PAGE_GEOMETRY_ATTRIBUTE } from '../pm/pagination/invalidation-controller';
 import {
   getPageFramePmScreenRectForNestedCaret,
@@ -624,7 +624,7 @@ export function PageFrameDomLayer({
             // re-clamp now that it's visible. No-op when nothing is editing.
             const editorDom = refs.frame.pmEditor?.view?.dom;
             if (editorDom instanceof HTMLElement) {
-              positionMathBlockSources(editorDom);
+              positionMathSources(editorDom);
             }
           }
         }

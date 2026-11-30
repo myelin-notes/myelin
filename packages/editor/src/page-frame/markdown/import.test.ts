@@ -144,33 +144,21 @@ describe('markdown canvas import', () => {
           content: [
             { type: 'text', text: 'See ' },
             {
-              type: 'text',
-              text: '[[Alpha Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Alpha Note',
-                    noteId: 'note-1',
-                    pageFrameId: null,
-                  },
-                },
-              ],
+              type: 'noteLink',
+              attrs: {
+                title: 'Alpha Note',
+                noteId: 'note-1',
+                pageFrameId: null,
+              },
             },
             { type: 'text', text: ' and ' },
             {
-              type: 'text',
-              text: '[[Missing Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Missing Note',
-                    noteId: null,
-                    pageFrameId: null,
-                  },
-                },
-              ],
+              type: 'noteLink',
+              attrs: {
+                title: 'Missing Note',
+                noteId: null,
+                pageFrameId: null,
+              },
             },
             { type: 'text', text: '.' },
           ],

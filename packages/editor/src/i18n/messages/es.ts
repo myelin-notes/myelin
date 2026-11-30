@@ -1527,6 +1527,13 @@ const es: typeof en = {
       'No se puede acceder a tu repositorio en este momento. Esto terminará por sí solo cuando vuelva a estar disponible.',
     continueWithoutWaiting: 'Continuar sin esperar',
   },
+  pageFrameMigration: {
+    title: 'Actualizando tus notas',
+    description:
+      'Los marcos de página pasan a un nuevo formato de documento. Esto solo ocurre una vez.',
+    progress: (completed: number, total: number) =>
+      `${completed} de ${total} notas`,
+  },
   shutdown: {
     title: 'Guardando cambios…',
     description:

@@ -1,6 +1,8 @@
 import { type MarkSpec, type NodeSpec, Schema } from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
 import { ADAPTIVE_INK } from '../../canvas-theme';
+import { calloutLabel } from '../callouts';
+import { noteLinkLabel } from '../note-link/label';
 
 /** CSS the adaptive-ink hex renders as; see the `textColor` mark. */
 const INK_VAR = 'var(--text-primary)';
@@ -170,10 +172,33 @@ const blockquote: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
   defining: true,
-  toDOM() {
-    return ['blockquote', 0];
+  // `null` for a plain quote; otherwise the callout kind, e.g. `note` or `warning`.
+  attrs: { calloutType: { default: null } },
+  toDOM(node) {
+    const type = node.attrs.calloutType as string | null;
+    return type
+      ? [
+          'blockquote',
+          {
+            class: 'pm-callout',
+            'data-callout-type': type,
+            'data-callout-label': calloutLabel(type),
+          },
+          0,
+        ]
+      : ['blockquote', 0];
   },
-  parseDOM: [{ tag: 'blockquote' }],
+  parseDOM: [
+    {
+      tag: 'blockquote',
+      getAttrs(dom) {
+        return {
+          calloutType:
+            (dom as HTMLElement).getAttribute('data-callout-type') || null,
+        };
+      },
+    },
+  ],
 };
 
 const hardBreak: NodeSpec = {
@@ -193,19 +218,32 @@ const codeBlock: NodeSpec = {
   marks: '',
   code: true,
   defining: true,
-  // Minted lazily on first run; links the block to its canvas output element across reloads.
-  attrs: { blockId: { default: null } },
+  attrs: {
+    // The fence info string as typed (`py`, `typescript`); `null` for plain text.
+    language: { default: null },
+    // Minted lazily on first run; links the block to its canvas output element across reloads.
+    blockId: { default: null },
+  },
   toDOM(node) {
-    return node.attrs.blockId
-      ? ['pre', { 'data-block-id': node.attrs.blockId }, ['code', 0]]
-      : ['pre', ['code', 0]];
+    const attrs: Record<string, string> = {};
+    if (node.attrs.language) {
+      attrs['data-language'] = node.attrs.language;
+    }
+    if (node.attrs.blockId) {
+      attrs['data-block-id'] = node.attrs.blockId;
+    }
+    return ['pre', attrs, ['code', 0]];
   },
   parseDOM: [
     {
       tag: 'pre',
       preserveWhitespace: 'full',
       getAttrs(dom) {
-        return { blockId: (dom as HTMLElement).getAttribute('data-block-id') };
+        const el = dom as HTMLElement;
+        return {
+          language: el.getAttribute('data-language') || null,
+          blockId: el.getAttribute('data-block-id'),
+        };
       },
     },
   ],
@@ -221,6 +259,18 @@ const mathBlock: NodeSpec = {
     return ['div', { class: 'pm-math-block' }, 0];
   },
   parseDOM: [{ tag: 'div.pm-math-block', preserveWhitespace: 'full' }],
+};
+
+const mathInline: NodeSpec = {
+  inline: true,
+  group: 'inline',
+  content: 'text*',
+  marks: '',
+  code: true,
+  toDOM() {
+    return ['span', { class: 'pm-math-inline' }, 0];
+  },
+  parseDOM: [{ tag: 'span.pm-math-inline', preserveWhitespace: 'full' }],
 };
 
 const horizontalRule: NodeSpec = {
@@ -278,6 +328,48 @@ const pageBreak: NodeSpec = {
     return ['div', { class: 'pm-page-break' }];
   },
   parseDOM: [{ tag: 'div.pm-page-break' }],
+};
+
+const noteLink: NodeSpec = {
+  inline: true,
+  group: 'inline',
+  atom: true,
+  attrs: {
+    /** The link target as written: an escaped note path, optionally `#Page Frame`. */
+    title: {},
+    noteId: { default: null },
+    pageFrameId: { default: null },
+  },
+  leafText: (node) => noteLinkLabel(node.attrs.title),
+  toDOM(node) {
+    const attrs: Record<string, string> = {
+      class: 'pm-note-link',
+      'data-note-link-title': node.attrs.title,
+    };
+    if (typeof node.attrs.noteId === 'string' && node.attrs.noteId.length > 0) {
+      attrs['data-note-id'] = node.attrs.noteId;
+    }
+    if (
+      typeof node.attrs.pageFrameId === 'string' &&
+      node.attrs.pageFrameId.length > 0
+    ) {
+      attrs['data-page-frame-id'] = node.attrs.pageFrameId;
+    }
+    return ['span', attrs, noteLinkLabel(node.attrs.title)];
+  },
+  parseDOM: [
+    {
+      tag: 'span[data-note-link-title]',
+      getAttrs(dom) {
+        const el = dom as HTMLElement;
+        return {
+          title: el.getAttribute('data-note-link-title') ?? '',
+          noteId: el.getAttribute('data-note-id') || null,
+          pageFrameId: el.getAttribute('data-page-frame-id') || null,
+        };
+      },
+    },
+  ],
 };
 
 const mention: NodeSpec = {
@@ -418,43 +510,6 @@ const textColor: MarkSpec = {
   ],
 };
 
-const noteLink: MarkSpec = {
-  attrs: {
-    title: {},
-    noteId: { default: null },
-    pageFrameId: { default: null },
-  },
-  inclusive: false,
-  toDOM(mark) {
-    const attrs: Record<string, string> = {
-      'data-note-link-title': mark.attrs.title,
-    };
-    if (typeof mark.attrs.noteId === 'string' && mark.attrs.noteId.length > 0) {
-      attrs['data-note-id'] = mark.attrs.noteId;
-    }
-    if (
-      typeof mark.attrs.pageFrameId === 'string' &&
-      mark.attrs.pageFrameId.length > 0
-    ) {
-      attrs['data-page-frame-id'] = mark.attrs.pageFrameId;
-    }
-    return ['span', attrs, 0];
-  },
-  parseDOM: [
-    {
-      tag: 'span[data-note-link-title]',
-      getAttrs(dom) {
-        const el = dom as HTMLElement;
-        return {
-          title: el.getAttribute('data-note-link-title') ?? '',
-          noteId: el.getAttribute('data-note-id') || null,
-          pageFrameId: el.getAttribute('data-page-frame-id') || null,
-        };
-      },
-    },
-  ],
-};
-
 const link: MarkSpec = {
   attrs: { href: {}, title: { default: null } },
   inclusive: false,
@@ -509,10 +564,12 @@ export const schema = new Schema({
     hardBreak,
     codeBlock,
     mathBlock,
+    mathInline,
     horizontalRule,
     figure,
     pageBreak,
     mention,
+    noteLink,
     ...tableSpecs,
     table,
     text: { group: 'inline' },
@@ -526,7 +583,6 @@ export const schema = new Schema({
     fontFamily,
     fontSize,
     textColor,
-    noteLink,
     link,
   },
 });

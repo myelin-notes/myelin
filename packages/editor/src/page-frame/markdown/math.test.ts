@@ -1,34 +1,33 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import { describe, expect, it } from 'vitest';
-import { parseInlineMarkdown } from '../pm/markdown/parse-inline';
 import { schema } from '../pm/schema';
 import { parseMarkdownToDoc } from './parser';
 import { serializeDocToMarkdown } from './serializer';
 
 describe('markdown math round-trip', () => {
-  it('parses a $$ fenced block into a mathBlock node', () => {
+  it('parses a $$ fenced block into a mathBlock holding just the LaTeX', () => {
     const doc = parseMarkdownToDoc('$$\n\\frac{a}{b}\n$$', schema);
     expect(doc.toJSON()).toEqual({
       type: 'doc',
       content: [
         {
           type: 'mathBlock',
-          content: [{ type: 'text', text: '$$\n\\frac{a}{b}\n$$' }],
+          content: [{ type: 'text', text: '\\frac{a}{b}' }],
         },
       ],
     });
   });
 
-  it('canonicalizes single-line block math into the fenced form', () => {
+  it('reads single-line block math', () => {
     const doc = parseMarkdownToDoc('$$x^2$$', schema);
     expect(doc.firstChild?.type.name).toBe('mathBlock');
-    expect(doc.firstChild?.textContent).toBe('$$\nx^2\n$$');
+    expect(doc.firstChild?.textContent).toBe('x^2');
   });
 
   it('closes an unterminated $$ fence at the end of input', () => {
     const doc = parseMarkdownToDoc('$$\nx', schema);
     expect(doc.firstChild?.type.name).toBe('mathBlock');
-    expect(doc.firstChild?.textContent).toBe('$$\nx\n$$');
+    expect(doc.firstChild?.textContent).toBe('x');
   });
 
   it('round-trips multi-line block math', () => {
@@ -44,66 +43,38 @@ describe('markdown math round-trip', () => {
     expect(doc.child(1).type.name).toBe('mathBlock');
   });
 
-  it('preserves backslashes in inline math when serializing', () => {
-    const doc = parseMarkdownToDoc('Euler: $e^{i\\pi} = -1$ holds', schema);
-    expect(serializeDocToMarkdown(doc)).toBe('Euler: $e^{i\\pi} = -1$ holds\n');
-  });
-
-  it('still escapes markdown characters outside inline math', () => {
-    const doc = parseMarkdownToDoc('a \\* b and $x \\cdot y$', schema);
-    expect(doc.textContent).toBe('a * b and $x \\cdot y$');
-    expect(serializeDocToMarkdown(doc)).toBe('a \\* b and $x \\cdot y$\n');
-  });
-
-  it('round-trips inline math next to currency text', () => {
-    const md = 'costs $100 and $x^2$ total';
+  it('reads inline math into a node and writes it back with its backslashes', () => {
+    const md = 'Euler: $e^{i\\pi} = -1$ holds';
     const doc = parseMarkdownToDoc(md, schema);
+    const formulas = nodesOfType(doc, 'mathInline');
+    expect(formulas.map((node) => node.textContent)).toEqual([
+      'e^{i\\pi} = -1',
+    ]);
     expect(serializeDocToMarkdown(doc)).toBe(`${md}\n`);
+  });
+
+  it('escapes a literal dollar so it never reloads as math', () => {
+    const doc = parseMarkdownToDoc('costs $100 and $x^2$ total', schema);
+    expect(nodesOfType(doc, 'mathInline')).toHaveLength(1);
+    const md = serializeDocToMarkdown(doc);
+    expect(md).toBe('costs \\$100 and $x^2$ total\n');
+    expect(parseMarkdownToDoc(md, schema).toJSON()).toEqual(doc.toJSON());
   });
 
   it('gives an inline code span precedence over a math candidate', () => {
     // `$a `b` c$` — the backtick code span wins, so the `$...$` is NOT math.
-    const md = 'x $a `b` c$ y';
-    const doc = parseMarkdownToDoc(md, schema);
-    // The doc must contain a code mark for "b" (not literal math text).
-    let hasCode = false;
-    doc.descendants((node) => {
-      if (node.isText && node.marks.some((m) => m.type.name === 'code')) {
-        hasCode = true;
-      }
-    });
-    expect(hasCode).toBe(true);
-    // And the round-trip must be stable (no backtick escaping).
-    expect(serializeDocToMarkdown(doc)).toBe(`${md}\n`);
+    const doc = parseMarkdownToDoc('x $a `b` c$ y', schema);
+    expect(nodesOfType(doc, 'mathInline')).toHaveLength(0);
+    expect(markNames(doc)).toContain('code');
+    const md = serializeDocToMarkdown(doc);
+    expect(parseMarkdownToDoc(md, schema).toJSON()).toEqual(doc.toJSON());
   });
 
-  it('keeps escaped dollars out of live math (\\$a\\$ is not math)', () => {
-    // The escape is honored: the doc text keeps the backslashes so the
-    // live-preview parser does not treat `$a$` as math.
+  it('reads escaped dollars as literal text', () => {
     const doc = parseMarkdownToDoc('\\$a\\$', schema);
-    expect(doc.textContent).toBe('\\$a\\$');
-    expect(
-      parseInlineMarkdown(doc.textContent).ranges.some(
-        (range) => range.kind === 'math',
-      ),
-    ).toBe(false);
-  });
-
-  it('reaches a stable fixed point for escaped dollars across saves', () => {
-    // The serializer doubles backslashes and cannot emit a bare `\$`, so the literal text drifts once
-    // on first save. What must hold is that further saves are stable and the dollars never become math.
-    for (const md of ['\\$a\\$', '\\$5']) {
-      const once = serializeDocToMarkdown(parseMarkdownToDoc(md, schema));
-      const twice = serializeDocToMarkdown(parseMarkdownToDoc(once, schema));
-      const thrice = serializeDocToMarkdown(parseMarkdownToDoc(twice, schema));
-      expect(twice).toBe(once);
-      expect(thrice).toBe(once);
-      expect(
-        parseInlineMarkdown(
-          parseMarkdownToDoc(once, schema).textContent,
-        ).ranges.some((range) => range.kind === 'math'),
-      ).toBe(false);
-    }
+    expect(doc.textContent).toBe('$a$');
+    expect(nodesOfType(doc, 'mathInline')).toHaveLength(0);
+    expect(serializeDocToMarkdown(doc)).toBe('\\$a\\$\n');
   });
 });
 
@@ -147,4 +118,14 @@ function markNames(doc: PMNode): string[] {
     return true;
   });
   return names;
+}
+
+function nodesOfType(doc: PMNode, type: string): PMNode[] {
+  const nodes: PMNode[] = [];
+  doc.descendants((node) => {
+    if (node.type.name === type) {
+      nodes.push(node);
+    }
+  });
+  return nodes;
 }

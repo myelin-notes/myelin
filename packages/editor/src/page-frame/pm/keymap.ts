@@ -33,15 +33,14 @@ import type { EditorView } from 'prosemirror-view';
 import { redo, undo } from 'y-prosemirror';
 import { isApplePlatform } from '@myelin/shared/os';
 import { type Action, comboToPMKey, registry } from '../../keybinds';
-import { parseCalloutMarker } from '../callouts';
+import { enterFenceShortcut } from './code-block/shortcuts';
 import { exitFigureCaption, removeFigureAtCaptionStart } from './figure/plugin';
-import { exitFencedCodeBlock } from './markdown/fence-commands';
 import { expandMarkdownLinkCommand } from './markdown/links';
 import {
   buildTextOffsetMap,
   type TextOffsetMap,
 } from './markdown/text-offset-map';
-import { exitMathBlock, selectAllInMathBlock } from './math/block-commands';
+import { selectAllInMath } from './math/shortcuts';
 import { schema } from './schema';
 import { exitTableOnLastRow, goToNextTableRow } from './table/commands';
 
@@ -110,9 +109,7 @@ function shouldAddCalloutCaretAnchor($cursor: ResolvedPos): boolean {
 
 function isCalloutBlockquote(node: PMNode): boolean {
   return (
-    node.type === schema.nodes.blockquote &&
-    parseCalloutMarker(node.textBetween(0, node.content.size, '\n', '\n')) !==
-      null
+    node.type === schema.nodes.blockquote && node.attrs.calloutType !== null
   );
 }
 
@@ -156,7 +153,8 @@ export const insertNewlineInCallout: Command = (state, dispatch) => {
 
   if (dispatch) {
     const text = shouldAddCalloutCaretAnchor($cursor) ? '\n ' : '\n';
-    const tr = state.tr.insertText(text);
+    // Unmarked, so a new line under the bold title doesn't continue in bold.
+    const tr = state.tr.replaceSelectionWith(schema.text(text), false);
     if (text.endsWith(' ')) {
       tr.setSelection(Selection.near(tr.doc.resolve(tr.selection.from - 1)));
     }
@@ -275,7 +273,7 @@ export const deleteBackwardInCallout: Command = (state, dispatch, view) => {
     const selectionPos = replaceFrom + text.length - 1;
 
     tr.delete(replaceFrom, replaceTo);
-    tr.insertText(text, replaceFrom);
+    tr.insert(replaceFrom, schema.text(text));
     tr.setSelection(TextSelection.create(tr.doc, selectionPos));
     dispatch(tr.scrollIntoView());
     setDomTextSelection(view, selectionPos, 1);
@@ -300,14 +298,11 @@ function collectCalloutCaretAnchorDeletes(
   pos: number,
   head: number,
 ): DeleteRange[] {
-  if (node.type !== schema.nodes.blockquote) {
+  if (!isCalloutBlockquote(node)) {
     return [];
   }
 
   const { posAt, text } = buildTextOffsetMap(node, pos);
-  if (!parseCalloutMarker(text)) {
-    return [];
-  }
 
   const deletes: DeleteRange[] = [];
   let lineStart = 0;
@@ -470,12 +465,11 @@ export function buildKeymap(s: Schema) {
     [`${mod}-z`]: undo,
     [`${mod}-shift-z`]: redo,
     ...(isApplePlatform ? {} : { [`${mod}-y`]: redo }),
-    [`${mod}-a`]: chainCommands(selectAllInMathBlock, selectAllPageFrame),
+    [`${mod}-a`]: chainCommands(selectAllInMath, selectAllPageFrame),
 
     Enter: chainCommands(
       exitFigureCaption,
-      exitFencedCodeBlock,
-      exitMathBlock,
+      enterFenceShortcut,
       newlineInCode,
       goToNextTableRow,
       splitFlatListItem,

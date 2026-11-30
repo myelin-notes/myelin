@@ -1,4 +1,3 @@
-import { markdown } from '@codemirror/lang-markdown';
 import {
   HighlightStyle,
   LanguageDescription,
@@ -9,25 +8,20 @@ import { EditorView } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 
 /**
- * Code-block documents are literal markdown fenced code blocks (the ``` lines are part of the
- * text). Parsing them AS markdown keeps the fences out of the inner language's parse — a bare ```
- * would otherwise open an unterminated template literal in JS/TS — and mounts the right grammar
- * for the interior from the fence info string, lazily via language-data.
- *
- * Fence tokens resolve against language names/aliases (`python`, `js`, `c#`), falling back to file
- * extensions (`py`, `rs`, `htm`, `md`).
+ * Resolves a code block's `language` attr to a grammar, lazily via language-data. Tokens match
+ * language names/aliases (`python`, `js`, `c#`), falling back to file extensions (`py`, `rs`).
  */
-export function codeBlockLanguage(): LanguageSupport {
-  return markdown({
-    addKeymap: false,
-    codeLanguages: (info: string) => {
-      const normalized = info.toLowerCase();
-      return (
-        LanguageDescription.matchLanguageName(languages, normalized, true) ??
-        LanguageDescription.matchFilename(languages, `x.${normalized}`)
-      );
-    },
-  });
+export function loadCodeLanguage(
+  language: string | null,
+): Promise<LanguageSupport | null> {
+  if (!language) {
+    return Promise.resolve(null);
+  }
+  const normalized = language.toLowerCase();
+  const description =
+    LanguageDescription.matchLanguageName(languages, normalized, true) ??
+    LanguageDescription.matchFilename(languages, `x.${normalized}`);
+  return description ? description.load() : Promise.resolve(null);
 }
 
 // Sourced from CSS theme tokens (--syntax-*), so it tracks light/dark automatically — CodeMirror

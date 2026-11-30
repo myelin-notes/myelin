@@ -1,13 +1,14 @@
-import { OPENING_FENCE_TOKEN_RE } from '../markdown/parse-fences';
+import type { Node as PMNode } from 'prosemirror-model';
 
 /**
- * True when a code block's opening fence names mermaid (```mermaid). Such
- * blocks render as diagrams via MermaidBlockNodeView instead of the plain
- * code editor — the node-view factory and both views' update() consult this
- * to pick (and rebuild to) the right view class.
+ * True for a code block whose language is mermaid. Such blocks render as diagrams via
+ * MermaidBlockNodeView instead of the plain code editor; the node-view factory and both views'
+ * update() consult this to pick (and rebuild to) the right view class.
  */
-export function isMermaidBlock(blockText: string): boolean {
-  const firstLine = blockText.split('\n', 1)[0] ?? '';
-  const token = firstLine.match(OPENING_FENCE_TOKEN_RE)?.[1];
-  return token?.toLowerCase() === 'mermaid';
+export function isMermaidBlock(node: PMNode): boolean {
+  return (
+    node.type.name === 'codeBlock' &&
+    typeof node.attrs.language === 'string' &&
+    node.attrs.language.toLowerCase() === 'mermaid'
+  );
 }

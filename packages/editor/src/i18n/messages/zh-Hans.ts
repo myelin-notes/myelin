@@ -1460,6 +1460,12 @@ const zhHans: typeof en = {
     unreachable: '当前无法连接到你的仓库。恢复连接后将自动完成。',
     continueWithoutWaiting: '继续，不再等待',
   },
+  pageFrameMigration: {
+    title: '正在更新笔记',
+    description: '页面框架正在迁移到新的文档格式。此操作只会进行一次。',
+    progress: (completed: number, total: number) =>
+      `${completed} / ${total} 篇笔记`,
+  },
   shutdown: {
     title: '正在保存更改…',
     description: '退出前正在将待同步的更改推送到仓库。',
