@@ -85,7 +85,7 @@ export function McpRuntime() {
       allowDirectWrites: () => allowDirectWrites,
       readPathArgument: () => readRequestFile(payload.requestId),
     });
-    trackEvent('mcp_tool_called', { tool_name: payload.toolName });
+    trackEvent('mcp_tool_invoked', { tool_name: payload.toolName });
     void service
       .callTool(payload.toolName, payload.arguments)
       .then((result) =>

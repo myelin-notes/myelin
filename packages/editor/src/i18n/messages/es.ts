@@ -527,10 +527,9 @@ const es: typeof en = {
       defaultPageLayout: {
         label: 'Diseño de página predeterminado',
         description:
-          'Elige cómo se organizan los documentos nuevos. Columnas solo se aplica a los PDF y Continuo solo a los marcos de página.',
+          'Elige cómo se organiza el contenido de los nuevos marcos de página.',
         options: {
           vertical: 'Páginas',
-          horizontal: 'Columnas',
           continuous: 'Continuo',
         },
       },
@@ -1027,6 +1026,11 @@ const es: typeof en = {
       serif: 'Serif',
       mono: 'Mono',
       custom: 'Personalizada',
+      lineSpacing: 'Interlineado',
+      lineSpacingCompact: 'Compacto',
+      lineSpacingNormal: 'Normal',
+      lineSpacingRelaxed: 'Amplio',
+      lineSpacingDouble: 'Doble',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,
@@ -1526,6 +1530,13 @@ const es: typeof en = {
     unreachable:
       'No se puede acceder a tu repositorio en este momento. Esto terminará por sí solo cuando vuelva a estar disponible.',
     continueWithoutWaiting: 'Continuar sin esperar',
+  },
+  pageFrameMigration: {
+    title: 'Actualizando tus notas',
+    description:
+      'Los marcos de página pasan a un nuevo formato de documento. Esto solo ocurre una vez.',
+    progress: (completed: number, total: number) =>
+      `${completed} de ${total} notas`,
   },
   shutdown: {
     title: 'Guardando cambios…',

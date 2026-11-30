@@ -67,33 +67,28 @@ describe('markdown paste', () => {
       content: [
         {
           type: 'heading',
-          attrs: { level: 1 },
+          attrs: { level: 1, lineSpacing: null },
           content: [{ type: 'text', text: 'Heading' }],
         },
         {
           type: 'bulletListItem',
-          attrs: { indent: 0 },
+          attrs: { indent: 0, lineSpacing: null },
           content: [{ type: 'text', text: 'First', marks: [{ type: 'bold' }] }],
         },
         {
           type: 'checkListItem',
-          attrs: { checked: true, indent: 0 },
+          attrs: { checked: true, indent: 0, lineSpacing: null },
           content: [{ type: 'text', text: 'Checked' }],
         },
         {
           type: 'orderedListItem',
-          attrs: { order: 2, indent: 0 },
+          attrs: { order: 2, indent: 0, lineSpacing: null },
           content: [{ type: 'text', text: 'Second' }],
         },
         {
           type: 'codeBlock',
-          attrs: { blockId: null },
-          content: [
-            {
-              type: 'text',
-              text: ['```ts', 'const value = 1;', '```'].join('\n'),
-            },
-          ],
+          attrs: { language: 'ts', blockId: null },
+          content: [{ type: 'text', text: 'const value = 1;' }],
         },
       ],
     });

@@ -47,11 +47,14 @@ function findNoteLinkAttrs(
   if (!content || typeof content !== 'object') {
     return undefined;
   }
-  const node = content as { marks?: unknown[]; content?: unknown };
-  const mark = node.marks?.find(
-    (m) => (m as { type?: unknown }).type === 'noteLink',
-  ) as { attrs?: Record<string, unknown> } | undefined;
-  return mark?.attrs ?? findNoteLinkAttrs(node.content);
+  const node = content as {
+    type?: unknown;
+    attrs?: Record<string, unknown>;
+    content?: unknown;
+  };
+  return node.type === 'noteLink'
+    ? node.attrs
+    : findNoteLinkAttrs(node.content);
 }
 
 function pageFrameContent(elements: Record<string, unknown>[]): unknown {
@@ -205,6 +208,87 @@ describe('workspace JSON round-trip', () => {
     );
     expect(attrs?.noteId).toBeNull();
     expect(attrs?.pageFrameId).toBeNull();
+  });
+
+  it('converts a page frame exported before format 3 into the current schema', () => {
+    const note: NoteJson = {
+      version: NOTE_JSON_VERSION,
+      name: 'Old export',
+      fileType: 'mcanvas',
+      tags: [],
+      createdAt: 1,
+      modifiedAt: 2,
+      elements: [
+        {
+          type: ElementType.PAGE_FRAME,
+          uuid: 'frame-1',
+          contentFormat: 2,
+          content: {
+            type: 'doc',
+            content: [
+              {
+                type: 'paragraph',
+                attrs: { lineSpacing: null },
+                content: [
+                  { type: 'text', text: 'See ' },
+                  {
+                    type: 'text',
+                    text: '[[Target]]',
+                    marks: [
+                      {
+                        type: 'noteLink',
+                        attrs: {
+                          title: 'Target',
+                          noteId: 'x',
+                          pageFrameId: null,
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                type: 'codeBlock',
+                content: [{ type: 'text', text: '```py\nx = 1\n```' }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const rebuilt = new YDocManager();
+    rebuildNote(rebuilt, note, (title) =>
+      title === 'Target' ? ('target-id' as never) : null,
+    );
+
+    const [frame] = serializeNoteElements(rebuilt);
+    expect(frame.contentFormat).toBe(3);
+    expect(frame.content).toEqual({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          attrs: { lineSpacing: null },
+          content: [
+            { type: 'text', text: 'See ' },
+            {
+              type: 'noteLink',
+              attrs: {
+                title: 'Target',
+                noteId: 'target-id',
+                pageFrameId: null,
+              },
+            },
+          ],
+        },
+        {
+          type: 'codeBlock',
+          attrs: { language: 'py', blockId: null },
+          content: [{ type: 'text', text: 'x = 1' }],
+        },
+      ],
+    });
   });
 
   it('decodes image bytes back to the original Uint8Array', async () => {

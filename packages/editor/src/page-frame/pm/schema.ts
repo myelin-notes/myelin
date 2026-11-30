@@ -1,9 +1,29 @@
-import { type MarkSpec, type NodeSpec, Schema } from 'prosemirror-model';
+import {
+  type MarkSpec,
+  type NodeSpec,
+  type Node as ProseMirrorNode,
+  Schema,
+} from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
 import { ADAPTIVE_INK } from '../../canvas-theme';
+import { calloutLabel } from '../callouts';
+import { LINE_SPACING_ATTRIBUTE, normalizeLineSpacing } from '../line-spacing';
+import { noteLinkLabel } from '../note-link/label';
 
 /** CSS the adaptive-ink hex renders as; see the `textColor` mark. */
 const INK_VAR = 'var(--text-primary)';
+
+// `null` follows the frame's default spacing.
+const lineSpacingAttr = { lineSpacing: { default: null } };
+
+function lineSpacingDOMAttrs(node: ProseMirrorNode): Record<string, string> {
+  const spacing = node.attrs.lineSpacing as string | null;
+  return spacing ? { [LINE_SPACING_ATTRIBUTE]: spacing } : {};
+}
+
+function parseLineSpacing(dom: HTMLElement) {
+  return normalizeLineSpacing(dom.getAttribute(LINE_SPACING_ATTRIBUTE));
+}
 
 const doc: NodeSpec = {
   content: 'block+',
@@ -12,32 +32,40 @@ const doc: NodeSpec = {
 const paragraph: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
-  toDOM() {
-    return ['p', 0];
+  attrs: lineSpacingAttr,
+  toDOM(node) {
+    return ['p', lineSpacingDOMAttrs(node), 0];
   },
-  parseDOM: [{ tag: 'p' }],
+  parseDOM: [
+    {
+      tag: 'p',
+      getAttrs: (dom) => ({ lineSpacing: parseLineSpacing(dom) }),
+    },
+  ],
 };
 
 const heading: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
-  attrs: { level: { default: 1 } },
+  attrs: { level: { default: 1 }, ...lineSpacingAttr },
   defining: true,
   toDOM(node) {
-    return [`h${node.attrs.level}`, 0];
+    return [`h${node.attrs.level}`, lineSpacingDOMAttrs(node), 0];
   },
-  parseDOM: [
-    { tag: 'h1', attrs: { level: 1 } },
-    { tag: 'h2', attrs: { level: 2 } },
-    { tag: 'h3', attrs: { level: 3 } },
-  ],
+  parseDOM: ([1, 2, 3] as const).map((level) => ({
+    tag: `h${level}`,
+    getAttrs: (dom: HTMLElement) => ({
+      level,
+      lineSpacing: parseLineSpacing(dom),
+    }),
+  })),
 };
 
 const bulletListItem: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
   defining: true,
-  attrs: { indent: { default: 0 } },
+  attrs: { indent: { default: 0 }, ...lineSpacingAttr },
   toDOM(node) {
     const indent = node.attrs.indent as number;
     return [
@@ -45,6 +73,7 @@ const bulletListItem: NodeSpec = {
       {
         class: 'bullet-list-item',
         ...(indent > 0 ? { 'data-indent': indent } : {}),
+        ...lineSpacingDOMAttrs(node),
       },
       ['span', 0],
     ];
@@ -54,7 +83,10 @@ const bulletListItem: NodeSpec = {
       tag: 'div.bullet-list-item',
       getAttrs(dom) {
         const el = dom as HTMLElement;
-        return { indent: Number(el.getAttribute('data-indent')) || 0 };
+        return {
+          indent: Number(el.getAttribute('data-indent')) || 0,
+          lineSpacing: parseLineSpacing(el),
+        };
       },
     },
     {
@@ -71,7 +103,7 @@ const orderedListItem: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
   defining: true,
-  attrs: { order: { default: 1 }, indent: { default: 0 } },
+  attrs: { order: { default: 1 }, indent: { default: 0 }, ...lineSpacingAttr },
   toDOM(node) {
     const indent = node.attrs.indent as number;
     return [
@@ -80,6 +112,7 @@ const orderedListItem: NodeSpec = {
         class: 'ordered-list-item',
         'data-order': node.attrs.order,
         ...(indent > 0 ? { 'data-indent': indent } : {}),
+        ...lineSpacingDOMAttrs(node),
       },
       ['span', 0],
     ];
@@ -92,6 +125,7 @@ const orderedListItem: NodeSpec = {
         return {
           order: Number(el.getAttribute('data-order')) || 1,
           indent: Number(el.getAttribute('data-indent')) || 0,
+          lineSpacing: parseLineSpacing(el),
         };
       },
     },
@@ -115,7 +149,11 @@ const checkListItem: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
   defining: true,
-  attrs: { checked: { default: false }, indent: { default: 0 } },
+  attrs: {
+    checked: { default: false },
+    indent: { default: 0 },
+    ...lineSpacingAttr,
+  },
   toDOM(node) {
     const checked = node.attrs.checked === true;
     const indent = node.attrs.indent as number;
@@ -125,6 +163,7 @@ const checkListItem: NodeSpec = {
         class: 'check-list-item',
         'data-checked': checked ? 'true' : 'false',
         ...(indent > 0 ? { 'data-indent': indent } : {}),
+        ...lineSpacingDOMAttrs(node),
       },
       [
         'input',
@@ -146,6 +185,7 @@ const checkListItem: NodeSpec = {
         return {
           checked: el.getAttribute('data-checked') === 'true',
           indent: Number(el.getAttribute('data-indent')) || 0,
+          lineSpacing: parseLineSpacing(el),
         };
       },
     },
@@ -170,10 +210,35 @@ const blockquote: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
   defining: true,
-  toDOM() {
-    return ['blockquote', 0];
+  // `null` for a plain quote; otherwise the callout kind, e.g. `note` or `warning`.
+  attrs: { calloutType: { default: null }, ...lineSpacingAttr },
+  toDOM(node) {
+    const type = node.attrs.calloutType as string | null;
+    return type
+      ? [
+          'blockquote',
+          {
+            class: 'pm-callout',
+            'data-callout-type': type,
+            'data-callout-label': calloutLabel(type),
+            ...lineSpacingDOMAttrs(node),
+          },
+          0,
+        ]
+      : ['blockquote', lineSpacingDOMAttrs(node), 0];
   },
-  parseDOM: [{ tag: 'blockquote' }],
+  parseDOM: [
+    {
+      tag: 'blockquote',
+      getAttrs(dom) {
+        return {
+          calloutType:
+            (dom as HTMLElement).getAttribute('data-callout-type') || null,
+          lineSpacing: parseLineSpacing(dom as HTMLElement),
+        };
+      },
+    },
+  ],
 };
 
 const hardBreak: NodeSpec = {
@@ -193,19 +258,32 @@ const codeBlock: NodeSpec = {
   marks: '',
   code: true,
   defining: true,
-  // Minted lazily on first run; links the block to its canvas output element across reloads.
-  attrs: { blockId: { default: null } },
+  attrs: {
+    // The fence info string as typed (`py`, `typescript`); `null` for plain text.
+    language: { default: null },
+    // Minted lazily on first run; links the block to its canvas output element across reloads.
+    blockId: { default: null },
+  },
   toDOM(node) {
-    return node.attrs.blockId
-      ? ['pre', { 'data-block-id': node.attrs.blockId }, ['code', 0]]
-      : ['pre', ['code', 0]];
+    const attrs: Record<string, string> = {};
+    if (node.attrs.language) {
+      attrs['data-language'] = node.attrs.language;
+    }
+    if (node.attrs.blockId) {
+      attrs['data-block-id'] = node.attrs.blockId;
+    }
+    return ['pre', attrs, ['code', 0]];
   },
   parseDOM: [
     {
       tag: 'pre',
       preserveWhitespace: 'full',
       getAttrs(dom) {
-        return { blockId: (dom as HTMLElement).getAttribute('data-block-id') };
+        const el = dom as HTMLElement;
+        return {
+          language: el.getAttribute('data-language') || null,
+          blockId: el.getAttribute('data-block-id'),
+        };
       },
     },
   ],
@@ -221,6 +299,18 @@ const mathBlock: NodeSpec = {
     return ['div', { class: 'pm-math-block' }, 0];
   },
   parseDOM: [{ tag: 'div.pm-math-block', preserveWhitespace: 'full' }],
+};
+
+const mathInline: NodeSpec = {
+  inline: true,
+  group: 'inline',
+  content: 'text*',
+  marks: '',
+  code: true,
+  toDOM() {
+    return ['span', { class: 'pm-math-inline' }, 0];
+  },
+  parseDOM: [{ tag: 'span.pm-math-inline', preserveWhitespace: 'full' }],
 };
 
 const horizontalRule: NodeSpec = {
@@ -278,6 +368,48 @@ const pageBreak: NodeSpec = {
     return ['div', { class: 'pm-page-break' }];
   },
   parseDOM: [{ tag: 'div.pm-page-break' }],
+};
+
+const noteLink: NodeSpec = {
+  inline: true,
+  group: 'inline',
+  atom: true,
+  attrs: {
+    /** The link target as written: an escaped note path, optionally `#Page Frame`. */
+    title: {},
+    noteId: { default: null },
+    pageFrameId: { default: null },
+  },
+  leafText: (node) => noteLinkLabel(node.attrs.title),
+  toDOM(node) {
+    const attrs: Record<string, string> = {
+      class: 'pm-note-link',
+      'data-note-link-title': node.attrs.title,
+    };
+    if (typeof node.attrs.noteId === 'string' && node.attrs.noteId.length > 0) {
+      attrs['data-note-id'] = node.attrs.noteId;
+    }
+    if (
+      typeof node.attrs.pageFrameId === 'string' &&
+      node.attrs.pageFrameId.length > 0
+    ) {
+      attrs['data-page-frame-id'] = node.attrs.pageFrameId;
+    }
+    return ['span', attrs, noteLinkLabel(node.attrs.title)];
+  },
+  parseDOM: [
+    {
+      tag: 'span[data-note-link-title]',
+      getAttrs(dom) {
+        const el = dom as HTMLElement;
+        return {
+          title: el.getAttribute('data-note-link-title') ?? '',
+          noteId: el.getAttribute('data-note-id') || null,
+          pageFrameId: el.getAttribute('data-page-frame-id') || null,
+        };
+      },
+    },
+  ],
 };
 
 const mention: NodeSpec = {
@@ -418,43 +550,6 @@ const textColor: MarkSpec = {
   ],
 };
 
-const noteLink: MarkSpec = {
-  attrs: {
-    title: {},
-    noteId: { default: null },
-    pageFrameId: { default: null },
-  },
-  inclusive: false,
-  toDOM(mark) {
-    const attrs: Record<string, string> = {
-      'data-note-link-title': mark.attrs.title,
-    };
-    if (typeof mark.attrs.noteId === 'string' && mark.attrs.noteId.length > 0) {
-      attrs['data-note-id'] = mark.attrs.noteId;
-    }
-    if (
-      typeof mark.attrs.pageFrameId === 'string' &&
-      mark.attrs.pageFrameId.length > 0
-    ) {
-      attrs['data-page-frame-id'] = mark.attrs.pageFrameId;
-    }
-    return ['span', attrs, 0];
-  },
-  parseDOM: [
-    {
-      tag: 'span[data-note-link-title]',
-      getAttrs(dom) {
-        const el = dom as HTMLElement;
-        return {
-          title: el.getAttribute('data-note-link-title') ?? '',
-          noteId: el.getAttribute('data-note-id') || null,
-          pageFrameId: el.getAttribute('data-page-frame-id') || null,
-        };
-      },
-    },
-  ],
-};
-
 const link: MarkSpec = {
   attrs: { href: {}, title: { default: null } },
   inclusive: false,
@@ -509,10 +604,12 @@ export const schema = new Schema({
     hardBreak,
     codeBlock,
     mathBlock,
+    mathInline,
     horizontalRule,
     figure,
     pageBreak,
     mention,
+    noteLink,
     ...tableSpecs,
     table,
     text: { group: 'inline' },
@@ -526,7 +623,6 @@ export const schema = new Schema({
     fontFamily,
     fontSize,
     textColor,
-    noteLink,
     link,
   },
 });

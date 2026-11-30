@@ -7,12 +7,15 @@
 import type { Mark, Node as PMNode, Schema } from 'prosemirror-model';
 import { parseCalloutMarker } from '../callouts';
 import { parseFigureSource } from '../pm/figure/parse';
-import { OPENING_FENCE_TOKEN_RE } from '../pm/markdown/parse-fences';
 import { parseInlineMarkdown } from '../pm/markdown/parse-inline';
-import {
-  isMathFenceLine,
-  SINGLE_LINE_MATH_BLOCK_RE,
-} from '../pm/math/parse-math-block';
+
+const MATH_FENCE = '$$';
+const SINGLE_LINE_MATH_BLOCK_RE = /^\$\$(.+)\$\$$/;
+const EMBED_RE = /!\[[^\]\n]*\]\([^)\n]+\)/g;
+
+function isMathFenceLine(text: string): boolean {
+  return text === MATH_FENCE;
+}
 
 export function parseMarkdownToDoc(md: string, schema: Schema): PMNode {
   const blocks = parseBlocks(md.replace(/\r\n/g, '\n'));
@@ -27,6 +30,8 @@ interface BaseToken {
   indent?: number;
   order?: number;
   checked?: boolean;
+  language?: string | null;
+  calloutType?: string | null;
 }
 interface TableRowToken {
   cells: string[];
@@ -187,28 +192,28 @@ function parseBlocks(md: string): BlockToken[] {
     }
 
     if (FENCE_RE.test(trimmed)) {
-      // codeBlock stores fence delimiters as part of its text content (see
-      // fenceMarkdownNormalizationPlugin). The opening fence must satisfy isOpeningFenceLine and the
-      // closing must be exactly "```", or the plugin unwraps the block back to paragraphs.
-      const langMatch = trimmed.match(OPENING_FENCE_TOKEN_RE);
-      const openFence = langMatch?.[1] ? `\`\`\`${langMatch[1]}` : '```';
+      // A longer opening fence lets the code itself hold ``` lines; the closing fence must match it.
+      const fence = trimmed.match(/^`+/)![0];
+      const language = trimmed.slice(fence.length).match(/^[^\s`]*/)![0];
       i++;
       const codeLines: string[] = [];
-      while (i < lines.length && !FENCE_RE.test(lines[i].trim())) {
+      while (i < lines.length && lines[i].trim() !== fence) {
         codeLines.push(lines[i]);
         i++;
       }
       if (i < lines.length) {
         i++; // consume closing fence
       }
-      const text = [openFence, ...codeLines, '```'].join('\n');
-      out.push({ type: 'codeBlock', text });
+      out.push({
+        type: 'codeBlock',
+        language: language || null,
+        text: codeLines.join('\n'),
+      });
       continue;
     }
 
     if (isMathFenceLine(trimmed)) {
-      // Like codeBlock, mathBlock stores its `$$` fence lines as text content. A missing closing fence
-      // consumes to the end and is closed, mirroring code fences.
+      // A missing closing fence consumes to the end, mirroring code fences.
       i++;
       const mathLines: string[] = [];
       while (i < lines.length && !isMathFenceLine(lines[i].trim())) {
@@ -218,21 +223,13 @@ function parseBlocks(md: string): BlockToken[] {
       if (i < lines.length) {
         i++; // consume closing fence
       }
-      out.push({
-        type: 'mathBlock',
-        text: ['$$', ...mathLines, '$$'].join('\n'),
-      });
+      out.push({ type: 'mathBlock', text: mathLines.join('\n') });
       continue;
     }
 
     const singleLineMath = trimmed.match(SINGLE_LINE_MATH_BLOCK_RE);
     if (singleLineMath) {
-      // Canonicalize `$$x$$` into the multi-line form so math blocks keep a
-      // single invariant: first line `$$`, a later line `$$`.
-      out.push({
-        type: 'mathBlock',
-        text: ['$$', singleLineMath[1], '$$'].join('\n'),
-      });
+      out.push({ type: 'mathBlock', text: singleLineMath[1] });
       i++;
       continue;
     }
@@ -308,12 +305,19 @@ function parseBlocks(md: string): BlockToken[] {
         parts.push(m[1]);
         i++;
       }
-      out.push({
-        type: 'blockquote',
-        content: parseCalloutMarker(parts[0])
-          ? parts.join('\n')
-          : parts.join(' '),
-      });
+      const marker = parseCalloutMarker(parts[0]);
+      if (marker) {
+        // A custom title stays as the callout's bold first line.
+        const title = parts[0].slice(marker.titleFrom, marker.titleTo);
+        const body = parts.slice(1);
+        out.push({
+          type: 'blockquote',
+          calloutType: marker.type,
+          content: (title ? [`**${title}**`, ...body] : body).join('\n'),
+        });
+      } else {
+        out.push({ type: 'blockquote', content: parts.join(' ') });
+      }
       continue;
     }
 
@@ -328,10 +332,32 @@ function parseBlocks(md: string): BlockToken[] {
       paraLines.push(next);
       i++;
     }
-    out.push({ type: 'paragraph', content: paraLines.join(' ') });
+    pushParagraphWithEmbeds(out, paraLines.join(' '));
   }
 
   return out;
+}
+
+// Images inside running text become figures after their paragraph, as the editor shows them.
+function pushParagraphWithEmbeds(out: BlockToken[], content: string): void {
+  const figures: BlockToken[] = [];
+  const text = content.replace(EMBED_RE, (match) => {
+    const source = parseFigureSource(match);
+    if (!source) {
+      return match;
+    }
+    figures.push({ type: 'figure', ...source });
+    return '';
+  });
+  if (figures.length === 0) {
+    out.push({ type: 'paragraph', content });
+    return;
+  }
+  const remaining = text.replace(/ {2,}/g, ' ').trim();
+  if (remaining.length > 0) {
+    out.push({ type: 'paragraph', content: remaining });
+  }
+  out.push(...figures);
 }
 
 // -- Inline parser -------------------------------------------------------
@@ -381,13 +407,15 @@ function scanInline(
   let buf = '';
   let i = 0;
 
-  // Derived from the shared inline parser so importer, live-preview decorations, and serializer all
-  // agree on which `$...$` runs are math — inheriting its precedence rules and `\$` escape handling
-  // rather than running a parallel scanner that could disagree.
+  // From the shared inline parser, so the importer inherits its precedence rules and `\$` escape
+  // handling rather than running a parallel scanner that could disagree.
   const mathEndByStart = new Map<number, number>();
+  const noteLinkEndByStart = new Map<number, number>();
   for (const range of parseInlineMarkdown(text).ranges) {
     if (range.kind === 'math') {
       mathEndByStart.set(range.open.from, range.close.to);
+    } else if (range.kind === 'noteLink') {
+      noteLinkEndByStart.set(range.open.from, range.close.to);
     }
   }
 
@@ -402,9 +430,7 @@ function scanInline(
     const ch = text[i];
 
     if (ch === '\\' && i + 1 < text.length) {
-      // Keep the backslash before a `$` so parse-inline's `isEscaped` still treats it as a non-math
-      // dollar. Stripping it turns `\$a\$` into `$a$`, which reloads as live math.
-      buf += text[i + 1] === '$' ? `\\$` : text[i + 1];
+      buf += text[i + 1];
       i += 2;
       continue;
     }
@@ -416,15 +442,14 @@ function scanInline(
       continue;
     }
 
-    // Embed syntax (`![alt](url)`) stays as literal text — a decoration
-    // plugin renders the preview beneath the source.
-    if (ch === '!' && text[i + 1] === '[') {
-      const m = text
-        .slice(i)
-        .match(/^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/);
-      if (m) {
-        buf += m[0];
-        i += m[0].length;
+    if (ch === '[' && text[i + 1] === '[') {
+      const end = noteLinkEndByStart.get(i);
+      if (end !== undefined) {
+        pushText();
+        nodes.push(
+          schema.nodes.noteLink.create({ title: text.slice(i + 2, end - 2) }),
+        );
+        i = end;
         continue;
       }
     }
@@ -476,12 +501,18 @@ function scanInline(
       continue;
     }
 
-    // Inline math stays literal text, backslashes intact — the math preview plugin renders it.
-    // Span boundaries come from the shared inline parser (see mathEndByStart).
+    // LaTeX keeps its backslashes. Span boundaries come from the shared inline parser.
     if (ch === '$') {
       const end = mathEndByStart.get(i);
       if (end !== undefined) {
-        buf += text.slice(i, end);
+        pushText();
+        const latex = text.slice(i + 1, end - 1);
+        nodes.push(
+          schema.nodes.mathInline.create(
+            null,
+            latex ? schema.text(latex) : null,
+          ),
+        );
         i = end;
         continue;
       }
@@ -641,13 +672,13 @@ function blockToNode(block: BlockToken, schema: Schema): PMNode | null {
       );
     case 'blockquote':
       return schema.nodes.blockquote.create(
-        null,
+        { calloutType: block.calloutType ?? null },
         parseInline(block.content ?? '', schema),
       );
     case 'codeBlock': {
       const text = block.text ?? '';
       return schema.nodes.codeBlock.create(
-        null,
+        { language: block.language ?? null },
         text.length > 0 ? [schema.text(text)] : [],
       );
     }

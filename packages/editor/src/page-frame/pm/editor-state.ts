@@ -64,7 +64,6 @@ export class PageFrameEditorState {
         this._yXmlFragment,
         onLayout,
         this._resolveNoteLink,
-        this._resolveMedia,
         getGeometry,
       ),
     });

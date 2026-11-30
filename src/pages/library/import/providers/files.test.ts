@@ -117,7 +117,7 @@ describe('files import provider', () => {
       expect(blocks).toEqual([
         ['heading', 'Analysis'],
         ['paragraph', 'Some notes'],
-        ['codeBlock', '```python\nprint("```")\n```'],
+        ['codeBlock', 'print("```")'],
       ]);
     } finally {
       await session.close();

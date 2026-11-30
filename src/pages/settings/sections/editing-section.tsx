@@ -1,12 +1,14 @@
-import { Columns3, GalleryVertical, Rows3 } from 'lucide-react';
+import { GalleryVertical, Rows3 } from 'lucide-react';
+import {
+  normalizePageFrameLayout,
+  type PageFrameLayout,
+} from '@myelin/editor/elements/page-frame-constants';
 import { useMessages } from '@myelin/editor/i18n';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import { isApplePlatform } from '@myelin/shared/os';
 import { useUserPref } from '@/lib/use-user-pref';
 import { OptionsRow, type OptionsRowOption } from '../components/options-row';
 import { ToggleRow } from '../components/toggle-row';
-
-type DefaultPageLayout = 'vertical' | 'horizontal' | 'continuous';
 
 const MODIFIER_KEY_LABEL = isApplePlatform ? '⌘' : 'Ctrl';
 
@@ -20,21 +22,16 @@ export function EditingSection() {
 
   const layoutOptions =
     strings.settings.pageFrameEditing.defaultPageLayout.options;
-  const layoutRowOptions: ReadonlyArray<OptionsRowOption<DefaultPageLayout>> = [
+  const layoutRowOptions: ReadonlyArray<OptionsRowOption<PageFrameLayout>> = [
     { value: 'vertical', label: layoutOptions.vertical, Icon: Rows3 },
     {
       value: 'continuous',
       label: layoutOptions.continuous,
       Icon: GalleryVertical,
     },
-    {
-      value: 'horizontal',
-      label: layoutOptions.horizontal,
-      Icon: Columns3,
-    },
   ];
 
-  const handleDefaultPageLayout = (layout: DefaultPageLayout) => {
+  const handleDefaultPageLayout = (layout: PageFrameLayout) => {
     UserPrefs.set('defaultPageLayout', layout);
   };
 
@@ -66,7 +63,7 @@ export function EditingSection() {
       </div>
       <div className="space-y-2">
         <OptionsRow
-          value={defaultPageLayout}
+          value={normalizePageFrameLayout(defaultPageLayout)}
           onChange={handleDefaultPageLayout}
           label={strings.settings.pageFrameEditing.defaultPageLayout.label}
           description={

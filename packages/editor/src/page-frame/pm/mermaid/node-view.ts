@@ -2,14 +2,17 @@ import { exitCode } from 'prosemirror-commands';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView, NodeView } from 'prosemirror-view';
 import { redo, undo } from 'y-prosemirror';
-import { parseFenceSource, stripFences } from '../code-block/concat';
 import type {
   CodeBlockEditor,
   CodeBlockEditorBoundaryInput,
 } from '../code-block/editor';
 import {
-  insertTextAfterBlock,
-  shouldMoveInputOutsideBlock,
+  createLanguageField,
+  setLanguageFieldValue,
+} from '../code-block/language-field';
+import {
+  exitBlockDroppingBlankLines,
+  shouldExitOnEnter,
 } from '../nested-editor/boundary-input';
 import type {
   NestedEditorDirection,
@@ -48,13 +51,12 @@ export const MERMAID_SOURCE_PANEL_SELECTOR =
   '.pm-mermaid-block--editing .pm-mermaid-block-source';
 
 /**
- * A ```mermaid code block as a diagram preview plus a floating raw-source editor, mirroring
- * MathBlockNodeView. The node stays an ordinary codeBlock — the node-view factory picks this class
- * from the fence language, and update() returns false when the language changes so ProseMirror
- * rebuilds through the factory (and vice versa in CodeBlockNodeView).
+ * A `mermaid` code block as a diagram preview plus a floating raw-source editor, mirroring the math
+ * node view. The node stays an ordinary codeBlock — the node-view factory picks this class from the
+ * language attr, and update() returns false when the language changes so ProseMirror rebuilds
+ * through the factory (and vice versa in CodeBlockNodeView).
  *
- * Unlike math, the source editor is a per-block CodeBlockEditor created on first edit, reusing the
- * code block's fence-aware grammar and delimiter dimming as-is.
+ * Unlike math, the source editor is a per-block CodeBlockEditor created on first edit.
  */
 export class MermaidBlockNodeView implements NodeView {
   dom: HTMLDivElement;
@@ -63,6 +65,7 @@ export class MermaidBlockNodeView implements NodeView {
   private diagram: HTMLDivElement;
   private diagramRoot: ShadowRoot;
   private source: HTMLDivElement;
+  private languageField: HTMLInputElement;
   private node: PMNode;
   private editor: CodeBlockEditor | null = null;
   private destroyed = false;
@@ -109,6 +112,9 @@ export class MermaidBlockNodeView implements NodeView {
 
     this.source = document.createElement('div');
     this.source.className = 'pm-mermaid-block-source';
+    this.languageField = createLanguageField(this.view, this.getPos);
+    setLanguageFieldValue(this.languageField, node.attrs.language ?? '');
+    this.source.appendChild(this.languageField);
 
     this.dom.append(this.preview, this.source);
 
@@ -129,7 +135,7 @@ export class MermaidBlockNodeView implements NodeView {
     if (node.type !== this.node.type) {
       return false;
     }
-    if (!isMermaidBlock(node.textContent)) {
+    if (!isMermaidBlock(node)) {
       // Language changed — rebuild through the factory as a plain code block.
       return false;
     }
@@ -147,9 +153,6 @@ export class MermaidBlockNodeView implements NodeView {
             this.updating = false;
           }
         }
-        this.editor.setDelimiterLines(
-          parseFenceSource(node.textContent).delimiterLines,
-        );
       }
     }
     return true;
@@ -229,10 +232,8 @@ export class MermaidBlockNodeView implements NodeView {
             },
           },
           initialValue: this.node.textContent,
+          language: null,
         });
-        this.editor.setDelimiterLines(
-          parseFenceSource(this.node.textContent).delimiterLines,
-        );
         this.syncSelectionFromView();
       })
       .catch((error) => {
@@ -306,25 +307,13 @@ export class MermaidBlockNodeView implements NodeView {
   }
 
   private handleBoundaryInput(event: CodeBlockEditorBoundaryInput): void {
-    if (
-      !this.editor ||
-      !shouldMoveInputOutsideBlock(
-        this.editor,
-        parseFenceSource(this.node.textContent).closingFenceLine,
-        event,
-      )
-    ) {
+    if (!this.editor || !shouldExitOnEnter(this.editor, event)) {
       return;
     }
 
     event.preventDefault();
     event.stopPropagation();
-    insertTextAfterBlock(
-      this.view,
-      this.getPos,
-      this.node,
-      event.key === 'Enter' ? '' : event.key,
-    );
+    exitBlockDroppingBlankLines(this.view, this.getPos, this.node);
   }
 
   private scheduleRender(): void {
@@ -341,7 +330,7 @@ export class MermaidBlockNodeView implements NodeView {
 
   private async renderPreview(): Promise<void> {
     const seq = ++this.renderSeq;
-    const source = stripFences(this.node.textContent).trim();
+    const source = this.node.textContent.trim();
 
     if (source.length === 0) {
       this.hasDiagram = false;

@@ -54,7 +54,7 @@ const CODE_BLOCK_SELECTOR = '.pm-code-block';
 // form, so none of these survive as harvested text runs.
 const RASTERIZED_SELECTOR = [
   CODE_BLOCK_SELECTOR,
-  '.pm-math-inline',
+  '.pm-math-inline-render',
   '.pm-math-block-render',
   '.pm-embed-host',
   MERMAID_DIAGRAM_SELECTOR,
@@ -179,9 +179,11 @@ function buildOffscreenClone(source: PageFramePdfSource): {
   });
   // An inline box's rect omits the KaTeX struts that hang past it (limits, denominators), so the
   // raster would clip them. inline-block keeps the same line metrics but grows to contain them.
-  clone.querySelectorAll<HTMLElement>('.pm-math-inline').forEach((el) => {
-    el.style.display = 'inline-block';
-  });
+  clone
+    .querySelectorAll<HTMLElement>('.pm-math-inline-render')
+    .forEach((el) => {
+      el.style.display = 'inline-block';
+    });
   // Table +/- handles are editing chrome whose glyphs would otherwise harvest as text.
   clone.querySelectorAll('.pm-table-node__handles').forEach((el) => {
     el.remove();

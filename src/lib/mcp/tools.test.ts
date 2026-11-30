@@ -210,7 +210,7 @@ describe('MCP tool service', () => {
           targetName: 'MCP Target',
           targetPath: ['MCP Target'],
           targetExists: true,
-          snippet: 'See [[MCP Target]] for context.',
+          snippet: 'See MCP Target for context.',
         },
       ],
     });

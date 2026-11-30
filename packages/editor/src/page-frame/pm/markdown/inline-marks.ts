@@ -1,7 +1,6 @@
 import { InputRule, inputRules } from 'prosemirror-inputrules';
 import type { MarkType, Node as PMNode, Schema } from 'prosemirror-model';
 import type { Plugin } from 'prosemirror-state';
-import type { Transform } from 'prosemirror-transform';
 import { parseInlineMarkdown } from './parse-inline';
 import { buildTextOffsetMap } from './text-offset-map';
 import {
@@ -24,17 +23,20 @@ function markTypeFor(
   return name ? schema.marks[name] : null;
 }
 
-// Inline code is literal: its `*` and backticks must not pair with delimiters outside it. Text and
-// inline atoms are one character per position, so `text` indices are content offsets.
+// Inline code is literal: its `*` and backticks must not pair with delimiters outside it. `text` has
+// one character per text character or inline node, as buildTextOffsetMap builds it.
 function maskInlineCode(node: PMNode, text: string, schema: Schema): string {
   let masked = text;
-  node.forEach((child, offset) => {
+  let index = 0;
+  node.forEach((child) => {
+    const length = child.isText ? child.nodeSize : 1;
     if (child.isText && schema.marks.code.isInSet(child.marks)) {
       masked =
-        masked.slice(0, offset) +
-        MARKDOWN_ATOM_CHAR.repeat(child.nodeSize) +
-        masked.slice(offset + child.nodeSize);
+        masked.slice(0, index) +
+        MARKDOWN_ATOM_CHAR.repeat(length) +
+        masked.slice(index + length);
     }
+    index += length;
   });
   return masked;
 }
@@ -84,35 +86,4 @@ export function inlineMarkInputRules(schema: Schema): Plugin {
       }),
     ],
   });
-}
-
-/** Rewrites literal `**x**`-style text in one textblock as marks. Ranges apply last to first. */
-export function convertInlineMarkdownInBlock(
-  tr: Transform,
-  node: PMNode,
-  pos: number,
-  schema: Schema,
-): void {
-  const map = buildTextOffsetMap(node, pos);
-  const text = maskInlineCode(node, map.text, schema);
-  const { posAt } = map;
-  if (!/[*`]/.test(text)) {
-    return;
-  }
-  const ranges = parseInlineMarkdown(text)
-    .ranges.filter((range) => MARK_BY_KIND[range.kind])
-    .sort((a, b) => b.open.from - a.open.from);
-  for (const range of ranges) {
-    const markType = markTypeFor(range, schema);
-    if (!markType) {
-      continue;
-    }
-    tr.delete(posAt[range.close.from], posAt[range.close.to]);
-    tr.addMark(
-      posAt[range.contentFrom],
-      posAt[range.contentTo],
-      markType.create(),
-    );
-    tr.delete(posAt[range.open.from], posAt[range.open.to]);
-  }
 }

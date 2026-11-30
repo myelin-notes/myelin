@@ -5,6 +5,7 @@ import {
   type Transaction,
 } from 'prosemirror-state';
 import type { Messages } from '../../../i18n';
+import { withLineSpacing } from '../line-spacing';
 import { MARKDOWN_ATOM_CHAR } from '../markdown/types';
 import {
   createTableNode,
@@ -34,10 +35,8 @@ type SlashInsertAction =
       attrs?: Record<string, number>;
     }
   | {
-      kind: 'fencedBlock';
+      kind: 'emptyBlock';
       nodeType: 'codeBlock' | 'mathBlock';
-      text: string;
-      selectionOffset: number;
     }
   | {
       kind: 'inline';
@@ -234,10 +233,8 @@ const SLASH_INSERT_DEFINITIONS: readonly SlashInsertItemDefinition[] = [
     detail: '```',
     keywords: ['code', 'code block', 'fence', '```'],
     slashAction: {
-      kind: 'fencedBlock',
+      kind: 'emptyBlock',
       nodeType: 'codeBlock',
-      text: '```\n\n```',
-      selectionOffset: 4,
     },
   },
   {
@@ -246,10 +243,8 @@ const SLASH_INSERT_DEFINITIONS: readonly SlashInsertItemDefinition[] = [
     detail: '$$',
     keywords: ['math', 'equation', 'latex', 'formula', '$$'],
     slashAction: {
-      kind: 'fencedBlock',
+      kind: 'emptyBlock',
       nodeType: 'mathBlock',
-      text: '$$\n\n$$',
-      selectionOffset: 3,
     },
   },
   {
@@ -291,7 +286,7 @@ const SLASH_INSERT_DEFINITIONS: readonly SlashInsertItemDefinition[] = [
     slashAction: {
       kind: 'inline',
       open: '[[',
-      close: ']]',
+      close: '',
     },
   },
   {
@@ -425,7 +420,7 @@ export function searchSlashInsertAutocompleteItems(
     if (
       !allowBlockActions &&
       (item.slashAction.kind === 'block' ||
-        item.slashAction.kind === 'fencedBlock' ||
+        item.slashAction.kind === 'emptyBlock' ||
         item.slashAction.kind === 'table' ||
         item.slashAction.kind === 'callout' ||
         item.slashAction.kind === 'pageBreak')
@@ -579,45 +574,33 @@ export function buildSelectSlashInsertAutocompleteTransaction(
     return tr;
   }
 
-  if (slashAction.kind === 'fencedBlock') {
-    const nodeType = schema.nodes[slashAction.nodeType];
-    if (!nodeType) {
-      return null;
-    }
-
+  if (slashAction.kind === 'emptyBlock') {
     const blockPos = state.selection.$from.before();
     const blockNode = state.selection.$from.parent;
-    const fencedBlock = nodeType.create(null, schema.text(slashAction.text));
     const tr = state.tr.replaceWith(
       blockPos,
       blockPos + blockNode.nodeSize,
-      fencedBlock,
+      schema.nodes[slashAction.nodeType].create(),
     );
-    tr.setSelection(
-      TextSelection.create(tr.doc, blockPos + 1 + slashAction.selectionOffset),
-    );
+    tr.setSelection(TextSelection.create(tr.doc, blockPos + 1));
     return tr;
   }
 
   if (slashAction.kind === 'callout') {
-    const blockquoteType = schema.nodes.blockquote;
-    if (!blockquoteType) {
-      return null;
-    }
-
     const blockPos = state.selection.$from.before();
     const tr = state.tr.delete(
       activeRequest.replaceRange.from,
       activeRequest.replaceRange.to,
     );
     const mappedBlockPos = tr.mapping.map(blockPos, -1);
-    const marker = `[!${slashAction.type}] `;
-
-    tr.setNodeMarkup(mappedBlockPos, blockquoteType);
-    tr.insertText(marker, mappedBlockPos + 1);
-    tr.setSelection(
-      TextSelection.create(tr.doc, mappedBlockPos + 1 + marker.length),
+    tr.setNodeMarkup(
+      mappedBlockPos,
+      schema.nodes.blockquote,
+      withLineSpacing(state.selection.$from.parent, schema.nodes.blockquote, {
+        calloutType: slashAction.type,
+      }),
     );
+    tr.setSelection(TextSelection.create(tr.doc, mappedBlockPos + 1));
     return tr;
   }
 
@@ -633,7 +616,11 @@ export function buildSelectSlashInsertAutocompleteTransaction(
   );
   const mappedBlockPos = tr.mapping.map(blockPos, -1);
 
-  tr.setNodeMarkup(mappedBlockPos, nodeType, slashAction.attrs ?? null);
+  tr.setNodeMarkup(
+    mappedBlockPos,
+    nodeType,
+    withLineSpacing(state.selection.$from.parent, nodeType, slashAction.attrs),
+  );
   tr.setSelection(TextSelection.create(tr.doc, mappedBlockPos + 1));
   return tr;
 }

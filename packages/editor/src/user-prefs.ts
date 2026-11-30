@@ -59,10 +59,9 @@ const PREFS = {
     'page-frame-edit-fit-whole-page',
     true,
   ),
-  defaultPageLayout: pref<'vertical' | 'horizontal' | 'continuous'>(
-    'default-page-layout',
-    'vertical',
-  ),
+  defaultPageLayout: pref<
+    import('./elements/page-frame-constants').PageFrameLayout
+  >('default-page-layout', 'vertical'),
   inputMode: pref<import('./input-mode').InputMode>('input-mode', 'touch'),
   penBarrelButtonImmediate: pref<boolean>('pen-barrel-button-immediate', false),
   toolbarSide: pref<'left' | 'right'>('toolbar-side', 'left'),

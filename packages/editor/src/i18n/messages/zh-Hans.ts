@@ -496,11 +496,9 @@ const zhHans: typeof en = {
       eyebrow: '文档视图',
       defaultPageLayout: {
         label: '默认页面布局',
-        description:
-          '选择新文档的内容排列方式。分栏仅适用于 PDF，连续仅适用于页面框。',
+        description: '选择新页面框的内容排列方式。',
         options: {
           vertical: '页面',
-          horizontal: '分栏',
           continuous: '连续',
         },
       },
@@ -976,6 +974,11 @@ const zhHans: typeof en = {
       serif: '衬线',
       mono: '等宽',
       custom: '自定义',
+      lineSpacing: '行距',
+      lineSpacingCompact: '紧凑',
+      lineSpacingNormal: '正常',
+      lineSpacingRelaxed: '宽松',
+      lineSpacingDouble: '双倍',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,
@@ -1459,6 +1462,12 @@ const zhHans: typeof en = {
     finishing: '正在完成上传…',
     unreachable: '当前无法连接到你的仓库。恢复连接后将自动完成。',
     continueWithoutWaiting: '继续，不再等待',
+  },
+  pageFrameMigration: {
+    title: '正在更新笔记',
+    description: '页面框架正在迁移到新的文档格式。此操作只会进行一次。',
+    progress: (completed: number, total: number) =>
+      `${completed} / ${total} 篇笔记`,
   },
   shutdown: {
     title: '正在保存更改…',

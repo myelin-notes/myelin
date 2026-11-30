@@ -20,7 +20,7 @@ function buildEditingDecorations(state: EditorState): DecorationSet {
   }
 
   const block = $from.parent;
-  if (block.type.name !== 'codeBlock' || !isMermaidBlock(block.textContent)) {
+  if (!isMermaidBlock(block)) {
     return DecorationSet.empty;
   }
 

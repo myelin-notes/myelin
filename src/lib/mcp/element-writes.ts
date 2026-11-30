@@ -9,7 +9,6 @@ import {
   isBackgroundElement,
 } from '@myelin/editor/elements/element-type';
 import { LATEX_FONT_SIZE_BASE } from '@myelin/editor/elements/latex/element';
-import type { PageLayout } from '@myelin/editor/elements/page-frame-constants';
 import { PdfDocumentModel } from '@myelin/editor/elements/pdf/document-model';
 import { StrokeElement } from '@myelin/editor/elements/stroke-element';
 import {
@@ -171,12 +170,11 @@ export function insertPdf(
     bytes: Uint8Array;
     fileName: string;
     pageSizes: PdfPageSize[];
-    pageLayout: PageLayout;
     x: number;
     y: number;
   },
 ): Y.Map<unknown> {
-  const model = new PdfDocumentModel(input.pageLayout);
+  const model = new PdfDocumentModel();
   model.setBytes(input.bytes);
   model.setFileName(input.fileName);
   model.setPageSizes(input.pageSizes);

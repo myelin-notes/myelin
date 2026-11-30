@@ -3,10 +3,26 @@ import type { EnsureCodeOutputCard } from '../../elements/code-output/bridge';
 import { CodeBlockNodeView } from './code-block/node-view';
 import type { ResolveMediaSrc } from './embed/renderer';
 import { FigureNodeView } from './figure/node-view';
-import { MathBlockNodeView } from './math/block-node-view';
+import { MathNodeView } from './math/node-view';
 import { isMermaidBlock } from './mermaid/detect';
 import { MermaidBlockNodeView } from './mermaid/node-view';
 import { PageFrameTableNodeView } from './table/node-view';
+
+function stablePos(
+  name: string,
+  getPos: (() => number | undefined) | boolean,
+): () => number {
+  if (typeof getPos !== 'function') {
+    throw new Error(`${name} node view requires a stable getPos`);
+  }
+  return () => {
+    const pos = getPos();
+    if (typeof pos !== 'number') {
+      throw new Error(`${name} node view position is unavailable`);
+    }
+    return pos;
+  };
+}
 
 export function buildNodeViews(
   ensureCodeOutputCard?: EnsureCodeOutputCard,
@@ -14,16 +30,15 @@ export function buildNodeViews(
 ): Record<string, NodeViewConstructor> {
   return {
     mathBlock(node, view, getPos) {
-      if (typeof getPos !== 'function') {
-        throw new Error('mathBlock node view requires a stable getPos');
-      }
-      return new MathBlockNodeView(node, view, () => {
-        const pos = getPos();
-        if (typeof pos !== 'number') {
-          throw new Error('mathBlock node view position is unavailable');
-        }
-        return pos;
-      });
+      return new MathNodeView(node, view, stablePos('mathBlock', getPos), true);
+    },
+    mathInline(node, view, getPos) {
+      return new MathNodeView(
+        node,
+        view,
+        stablePos('mathInline', getPos),
+        false,
+      );
     },
     codeBlock(node, view, getPos) {
       if (typeof getPos !== 'function') {
@@ -36,10 +51,9 @@ export function buildNodeViews(
         }
         return value;
       };
-      // Mermaid fences render as diagrams; both views' update() returns
-      // false when the fence language crosses this boundary, so ProseMirror
-      // rebuilds through here with the right class.
-      return isMermaidBlock(node.textContent)
+      // Mermaid blocks render as diagrams; both views' update() returns false when the language
+      // crosses this boundary, so ProseMirror rebuilds through here with the right class.
+      return isMermaidBlock(node)
         ? new MermaidBlockNodeView(node, view, pos)
         : new CodeBlockNodeView(node, view, pos, ensureCodeOutputCard);
     },

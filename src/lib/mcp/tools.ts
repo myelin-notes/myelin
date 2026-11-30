@@ -5,7 +5,6 @@ import {
   DEFAULT_MARKDOWN_IMPORT_FRAME_OFFSET,
   writeMarkdownToPageFrameFragment,
 } from '@myelin/editor/page-frame/markdown/import';
-import { migrateLegacyPageFrameContent } from '@myelin/editor/page-frame/markdown/legacy-content';
 import { getPdfPageSizes, type PdfPageSize } from '@myelin/editor/pdf-renderer';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import type { YDocManager } from '@myelin/editor/ydoc-manager';
@@ -1854,7 +1853,6 @@ export class McpToolService {
         throw new Error(`Element is not a page frame: ${pageFrameId}`);
       }
       const fragment = session.ydoc.getXmlFragment(pageFrameId);
-      migrateLegacyPageFrameContent(yMap, fragment);
       await writeMarkdownToPageFrameFragment(markdown, fragment, {
         repository: this.options.repository,
       });
@@ -2006,7 +2004,6 @@ export class McpToolService {
         bytes,
         fileName: fileNameOf(path),
         pageSizes,
-        pageLayout: UserPrefs.get('defaultPageLayout'),
         x,
         y,
       });

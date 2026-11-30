@@ -4,6 +4,10 @@ import * as Y from 'yjs';
 import { restoreCanvasStyleOverride } from '@myelin/editor/canvas-style';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import { parseNoteLinkTarget } from '@myelin/editor/note/link-target';
+import {
+  CONTENT_FORMAT_KEY,
+  PAGE_FRAME_CONTENT_FORMAT,
+} from '@myelin/editor/page-frame/content-format';
 import { schema } from '@myelin/editor/page-frame/pm/schema';
 import { YDocManager } from '@myelin/editor/ydoc-manager';
 import { Logger } from '@myelin/shared/logger';
@@ -15,6 +19,8 @@ import {
   type NativeRepository,
   type VFSNodeId,
 } from '@/lib/sync';
+import { schemaV2 } from '@/lib/sync/page-frame-migration/schema-v2';
+import { migrateDoc } from '@/lib/sync/page-frame-migration/transform';
 import { MAX_PEN_PRESETS } from '@/lib/sync/repo/config';
 import { normalizeCustomColor } from '@/lib/sync/repo/shared';
 import {
@@ -113,8 +119,8 @@ function decodeJsonValue(value: unknown): unknown {
 export type NoteIdResolver = (title: string) => VFSNodeId | null;
 
 /**
- * Rewrite the `noteId` on every note-link mark in a page frame's ProseMirror JSON to the id of the
- * same-named note in *this* import.
+ * Rewrite the `noteId` on every note link in a page frame's ProseMirror JSON to the id of the
+ * same-named note in *this* import. Links are nodes, or marks in exports older than format 3.
  *
  * Exported ids are meaningless in the destination workspace, so baked-in ids would dangle: the
  * graph drops links whose target id is unknown, and the editor treats a set id as authoritative.
@@ -136,23 +142,21 @@ function remapNoteLinkIds(
   }
 
   const node = content as { marks?: unknown; content?: unknown };
-  if (Array.isArray(node.marks)) {
-    for (const mark of node.marks) {
-      if (!mark || typeof mark !== 'object') {
-        continue;
-      }
-      const { type, attrs } = mark as {
-        type?: unknown;
-        attrs?: Record<string, unknown>;
-      };
-      if (type !== 'noteLink' || !attrs || typeof attrs.title !== 'string') {
-        continue;
-      }
-      const noteId = resolveNoteId(attrs.title);
-      attrs.noteId = noteId;
-      if (noteId === null) {
-        attrs.pageFrameId = null;
-      }
+  for (const link of [node, ...(Array.isArray(node.marks) ? node.marks : [])]) {
+    if (!link || typeof link !== 'object') {
+      continue;
+    }
+    const { type, attrs } = link as {
+      type?: unknown;
+      attrs?: Record<string, unknown>;
+    };
+    if (type !== 'noteLink' || !attrs || typeof attrs.title !== 'string') {
+      continue;
+    }
+    const noteId = resolveNoteId(attrs.title);
+    attrs.noteId = noteId;
+    if (noteId === null) {
+      attrs.pageFrameId = null;
     }
   }
 
@@ -186,17 +190,25 @@ export function rebuildNote(
     }
 
     const props = decodeJsonValue(rest) as Record<string, unknown>;
-    ydoc.createElementMap(type, uuid, props);
+    const yMap = ydoc.createElementMap(type, uuid, props);
 
     // Page-frame text lives in the XmlFragment keyed by uuid, mirroring export.
     if (type === ElementType.PAGE_FRAME && content) {
       if (resolveNoteId) {
         remapNoteLinkIds(content, resolveNoteId);
       }
-      const doc = PMNode.fromJSON(schema, content);
       const fragment = ydoc.getXmlFragment(uuid);
+      const format = props[CONTENT_FORMAT_KEY];
+      const doc =
+        typeof format === 'number' && format >= PAGE_FRAME_CONTENT_FORMAT
+          ? PMNode.fromJSON(schema, content)
+          : migrateDoc(
+              PMNode.fromJSON(schemaV2, content),
+              typeof format === 'number' ? format : 1,
+            );
       ydoc.transact(() => {
         prosemirrorToYXmlFragment(doc, fragment);
+        yMap.set(CONTENT_FORMAT_KEY, PAGE_FRAME_CONTENT_FORMAT);
       });
     }
   }

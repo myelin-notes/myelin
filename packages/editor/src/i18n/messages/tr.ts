@@ -514,10 +514,9 @@ const tr: typeof en = {
       defaultPageLayout: {
         label: 'Varsayılan sayfa düzeni',
         description:
-          'Yeni belgelerin içeriği nasıl düzenleyeceğini seçin. Sütunlar yalnızca PDF’lere, Kesintisiz yalnızca sayfa çerçevelerine uygulanır.',
+          'Yeni sayfa çerçevelerinin içeriği nasıl düzenleyeceğini seçin.',
         options: {
           vertical: 'Sayfalar',
-          horizontal: 'Sütunlar',
           continuous: 'Kesintisiz',
         },
       },
@@ -1015,6 +1014,11 @@ const tr: typeof en = {
       serif: 'Serif',
       mono: 'Mono',
       custom: 'Özel',
+      lineSpacing: 'Satır aralığı',
+      lineSpacingCompact: 'Sıkı',
+      lineSpacingNormal: 'Normal',
+      lineSpacingRelaxed: 'Geniş',
+      lineSpacingDouble: 'Çift',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,
@@ -1511,6 +1515,13 @@ const tr: typeof en = {
     unreachable:
       'Deponuza şu anda ulaşılamıyor. Yeniden erişilebilir olduğunda bu işlem kendiliğinden tamamlanacak.',
     continueWithoutWaiting: 'Beklemeden devam et',
+  },
+  pageFrameMigration: {
+    title: 'Notlarınız güncelleniyor',
+    description:
+      'Sayfa çerçeveleri yeni bir belge biçimine geçiyor. Bu yalnızca bir kez olur.',
+    progress: (completed: number, total: number) =>
+      `${completed} / ${total} not`,
   },
   shutdown: {
     title: 'Değişiklikler kaydediliyor…',

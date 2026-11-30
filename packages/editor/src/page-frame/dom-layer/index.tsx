@@ -29,6 +29,7 @@ import {
   removeStyleIfPresent,
   setStyleIfChanged,
 } from '../../utils/style-cache';
+import { LINE_SPACING_ATTRIBUTE } from '../line-spacing';
 import type {
   NoteLinkPreview,
   NoteLinkPreviewTarget,
@@ -48,7 +49,7 @@ import {
   NOTE_LINK_SELECTOR,
   type NoteLinkOpenRequestDetail,
 } from '../pm/markdown/note-links';
-import { positionMathBlockSources } from '../pm/math/block-node-view';
+import { positionMathSources } from '../pm/math/node-view';
 import { PAGE_GEOMETRY_ATTRIBUTE } from '../pm/pagination/invalidation-controller';
 import {
   getPageFramePmScreenRectForNestedCaret,
@@ -228,6 +229,9 @@ function syncEditorLayout(refs: FrameRefs, pageLayout: PageFrameLayout): void {
   const geometry = `${contentHeight}:${frame.pageMargin}`;
   if (contentDiv.getAttribute(PAGE_GEOMETRY_ATTRIBUTE) !== geometry) {
     contentDiv.setAttribute(PAGE_GEOMETRY_ATTRIBUTE, geometry);
+  }
+  if (contentDiv.getAttribute(LINE_SPACING_ATTRIBUTE) !== frame.lineSpacing) {
+    contentDiv.setAttribute(LINE_SPACING_ATTRIBUTE, frame.lineSpacing);
   }
   setStyleIfChanged(contentDiv, 'padding', `${frame.pageMargin}px`);
   setStyleIfChanged(contentDiv, '--pm-content-height', `${contentHeight}px`);
@@ -624,7 +628,7 @@ export function PageFrameDomLayer({
             // re-clamp now that it's visible. No-op when nothing is editing.
             const editorDom = refs.frame.pmEditor?.view?.dom;
             if (editorDom instanceof HTMLElement) {
-              positionMathBlockSources(editorDom);
+              positionMathSources(editorDom);
             }
           }
         }

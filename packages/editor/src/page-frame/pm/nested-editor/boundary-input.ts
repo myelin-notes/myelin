@@ -5,8 +5,7 @@ import type { NestedEditorSelection } from './editor';
 
 interface BoundaryEditor {
   getSelection: () => NestedEditorSelection;
-  getCursorPosition: () => { column: number; lineNumber: number };
-  getLineMaxColumn: (lineNumber: number) => number | null;
+  getValue: () => string;
 }
 
 interface BoundaryInputEvent {
@@ -15,74 +14,56 @@ interface BoundaryInputEvent {
   isComposing: boolean;
   key: string;
   metaKey: boolean;
+  shiftKey: boolean;
 }
 
-// True when the selection is empty, the cursor sits at the end of `closingFenceLine`, no
-// modifiers/composition are active, and the key is Enter or a single printable character.
-export function shouldMoveInputOutsideBlock(
+const TRAILING_BLANK_LINES = '\n\n';
+
+/**
+ * True for a plain Enter with the caret at the end of the source, after two blank lines: the third
+ * Enter in a row leaves the block, as in most rich-text editors.
+ */
+export function shouldExitOnEnter(
   editor: BoundaryEditor,
-  closingFenceLine: number | null,
   event: BoundaryInputEvent,
 ): boolean {
-  if (!editor.getSelection().empty) {
-    return false;
-  }
-
-  if (closingFenceLine == null) {
-    return false;
-  }
-
-  const position = editor.getCursorPosition();
-  const lineMaxColumn = editor.getLineMaxColumn(closingFenceLine);
-  if (lineMaxColumn == null) {
-    return false;
-  }
   if (
-    position.lineNumber !== closingFenceLine ||
-    position.column !== lineMaxColumn
+    event.key !== 'Enter' ||
+    event.isComposing ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
   ) {
     return false;
   }
-
-  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
-    return false;
-  }
-
-  if (event.key === 'Enter') {
-    return true;
-  }
-
-  return event.key.length === 1;
+  const selection = editor.getSelection();
+  const value = editor.getValue();
+  return (
+    selection.empty &&
+    selection.to === value.length &&
+    value.endsWith(TRAILING_BLANK_LINES)
+  );
 }
 
-// Reuses the following paragraph when there is one, otherwise creates it, then hands focus back
-// to the ProseMirror view.
-export function insertTextAfterBlock(
+// Drops the blank lines that triggered the exit, then moves the caret into the following paragraph,
+// creating one when the block is last.
+export function exitBlockDroppingBlankLines(
   view: EditorView,
   getPos: () => number,
   node: PMNode,
-  text: string,
 ): void {
-  const insertPos = getPos() + node.nodeSize;
+  const blockEnd = getPos() + node.nodeSize - 1;
+  let tr = view.state.tr.delete(
+    blockEnd - TRAILING_BLANK_LINES.length,
+    blockEnd,
+  );
+  const insertPos = tr.mapping.map(getPos() + node.nodeSize);
   const paragraphType = view.state.schema.nodes.paragraph;
-  let tr = view.state.tr;
-  const nextNode = tr.doc.resolve(insertPos).nodeAfter;
-
-  if (nextNode?.type !== paragraphType) {
-    const paragraph = paragraphType.createAndFill();
-    if (!paragraph) {
-      return;
-    }
-    tr = tr.insert(insertPos, paragraph);
+  if (tr.doc.resolve(insertPos).nodeAfter?.type !== paragraphType) {
+    tr = tr.insert(insertPos, paragraphType.create());
   }
-
-  let selectionPos = insertPos + 1;
-  if (text.length > 0) {
-    tr = tr.insertText(text, selectionPos, selectionPos);
-    selectionPos += text.length;
-  }
-
-  tr = tr.setSelection(TextSelection.create(tr.doc, selectionPos));
+  tr = tr.setSelection(TextSelection.create(tr.doc, insertPos + 1));
   view.dispatch(tr.scrollIntoView());
   view.focus();
 }

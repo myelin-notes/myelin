@@ -5,6 +5,11 @@ import {
 } from '@myelin/editor/elements/page-frame-constants';
 import type { PageFrameElement } from '@myelin/editor/elements/page-frame-element';
 import { useMessages } from '@myelin/editor/i18n';
+import {
+  LINE_SPACING_LABEL_KEYS,
+  LINE_SPACINGS,
+  type LineSpacing,
+} from '@myelin/editor/page-frame/line-spacing';
 import { cn } from '@myelin/editor/utils';
 import { Switch } from '@myelin/ui';
 import { Button } from '@myelin/ui/button';
@@ -26,16 +31,19 @@ const PX_PER_INCH = 96;
 
 export function PageSetupDialog({ frame, onClose }: PageSetupDialogProps) {
   const strings = useMessages().canvas.frame;
+  const formatting = useMessages().canvas.textFormatting;
   const common = useMessages().common;
   const [preset, setPreset] = useState<PagePreset | null>(null);
   const [marginIn, setMarginIn] = useState('');
   const [showPageNumbers, setShowPageNumbers] = useState(false);
+  const [lineSpacing, setLineSpacing] = useState<LineSpacing>('normal');
 
   useEffect(() => {
     if (frame) {
       setPreset(frame.pagePreset);
       setMarginIn(String(frame.pageMargin / PX_PER_INCH));
       setShowPageNumbers(frame.showPageNumbers);
+      setLineSpacing(frame.lineSpacing);
     }
   }, [frame]);
 
@@ -50,6 +58,7 @@ export function PageSetupDialog({ frame, onClose }: PageSetupDialogProps) {
     frame.setPagePreset(preset);
     frame.setPageMargin(margin);
     frame.setShowPageNumbers(showPageNumbers);
+    frame.setLineSpacing(lineSpacing);
     onClose();
   };
 
@@ -84,24 +93,11 @@ export function PageSetupDialog({ frame, onClose }: PageSetupDialogProps) {
             <span className="font-medium text-[0.7rem] text-muted-foreground uppercase tracking-wider">
               {strings.pageSize}
             </span>
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface p-1">
-              {presets.map((p) => (
-                <button
-                  key={p.id ?? 'custom'}
-                  type="button"
-                  aria-pressed={preset === p.id}
-                  onClick={() => setPreset(p.id)}
-                  className={cn(
-                    'cursor-pointer rounded-md px-3 py-1.5 font-medium text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                    preset === p.id
-                      ? 'bg-card text-foreground shadow-2xs'
-                      : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              options={presets}
+              value={preset}
+              onChange={setPreset}
+            />
             {preset === null && (
               <span className="text-muted-foreground text-xs">
                 {strings.customSizeHint}
@@ -132,19 +128,35 @@ export function PageSetupDialog({ frame, onClose }: PageSetupDialogProps) {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-4">
-            <label
-              htmlFor="page-setup-numbers"
-              className="cursor-pointer font-medium text-sm"
-            >
-              {strings.pageNumbers}
-            </label>
-            <Switch
-              id="page-setup-numbers"
-              checked={showPageNumbers}
-              onCheckedChange={setShowPageNumbers}
+          <div className="flex flex-col gap-2">
+            <span className="font-medium text-[0.7rem] text-muted-foreground uppercase tracking-wider">
+              {formatting.lineSpacing}
+            </span>
+            <SegmentedControl
+              options={LINE_SPACINGS.map((id) => ({
+                id,
+                label: formatting[LINE_SPACING_LABEL_KEYS[id]],
+              }))}
+              value={lineSpacing}
+              onChange={setLineSpacing}
             />
           </div>
+
+          {frame?.pageLayout !== 'continuous' && (
+            <div className="flex items-center justify-between gap-4">
+              <label
+                htmlFor="page-setup-numbers"
+                className="cursor-pointer font-medium text-sm"
+              >
+                {strings.pageNumbers}
+              </label>
+              <Switch
+                id="page-setup-numbers"
+                checked={showPageNumbers}
+                onCheckedChange={setShowPageNumbers}
+              />
+            </div>
+          )}
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
@@ -157,5 +169,43 @@ export function PageSetupDialog({ frame, onClose }: PageSetupDialogProps) {
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+interface SegmentedControlProps<T> {
+  options: { id: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}
+
+function SegmentedControl<T>({
+  options,
+  value,
+  onChange,
+}: SegmentedControlProps<T>) {
+  return (
+    <div
+      className="grid gap-1 rounded-lg bg-surface p-1"
+      style={{
+        gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
+      }}
+    >
+      {options.map((option) => (
+        <button
+          key={String(option.id)}
+          type="button"
+          aria-pressed={value === option.id}
+          onClick={() => onChange(option.id)}
+          className={cn(
+            'cursor-pointer rounded-md px-3 py-1.5 font-medium text-sm outline-none transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            value === option.id
+              ? 'bg-card text-foreground shadow-2xs'
+              : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
   );
 }

@@ -4,9 +4,21 @@ import { schema } from '../pm/schema';
 import { parseMarkdownToDoc } from './parser';
 import { serializeDocToMarkdown } from './serializer';
 
-// Mirrors the in-editor state after a user types inline math in a table cell: the doc holds raw
-// LaTeX (e.g. `$e^{i\pi}$`) and the math-preview plugin renders it. Saving must not corrupt it.
-function tableDoc(cellText: string): PMNode {
+function math(latex: string): PMNode {
+  return schema.nodes.mathInline.create(null, schema.text(latex));
+}
+
+function cellFormulas(doc: PMNode): string[] {
+  const formulas: string[] = [];
+  doc.descendants((node) => {
+    if (node.type.name === 'mathInline') {
+      formulas.push(node.textContent);
+    }
+  });
+  return formulas;
+}
+
+function tableDoc(cellContent: string | PMNode): PMNode {
   return schema.nodes.doc.create(null, [
     schema.nodes.table.create(null, [
       schema.nodes.table_row.create(null, [
@@ -22,7 +34,12 @@ function tableDoc(cellText: string): PMNode {
       schema.nodes.table_row.create(null, [
         schema.nodes.table_cell.create(
           null,
-          schema.nodes.paragraph.create(null, schema.text(cellText)),
+          schema.nodes.paragraph.create(
+            null,
+            typeof cellContent === 'string'
+              ? schema.text(cellContent)
+              : cellContent,
+          ),
         ),
         schema.nodes.table_cell.create(
           null,
@@ -35,22 +52,21 @@ function tableDoc(cellText: string): PMNode {
 
 describe('markdown table inline-math serialization', () => {
   it('does not double-escape LaTeX backslashes in a table cell', () => {
-    const md = serializeDocToMarkdown(tableDoc('$e^{i\\pi}$'));
+    const md = serializeDocToMarkdown(tableDoc(math('e^{i\\pi}')));
     // The backslash must stay single — `\\pi` would corrupt the formula.
     expect(md).toContain('$e^{i\\pi}$');
     expect(md).not.toContain('\\\\pi');
   });
 
   it('escapes a pipe inside cell math so the row does not split', () => {
-    const md = serializeDocToMarkdown(tableDoc('$a|b$'));
+    const md = serializeDocToMarkdown(tableDoc(math('a|b')));
     // Pipe is escaped so re-parse keeps it inside the cell.
     expect(md).toContain('$a\\|b$');
     // Cell content stays in a single body row (header + divider + 1 body row).
     expect(md.trim().split('\n')).toHaveLength(3);
 
-    // Round-trip: the escaped `\|` survives back into the cell as a literal `|`.
-    const reparsed = parseMarkdownToDoc(md, schema);
-    expect(reparsed.textContent).toContain('$a|b$');
+    // Round-trip: the escaped `\|` survives back into the formula as a literal `|`.
+    expect(cellFormulas(parseMarkdownToDoc(md, schema))).toEqual(['a|b']);
   });
 
   it('escapes pipes in plain cell text without doubling backslashes', () => {
@@ -62,13 +78,13 @@ describe('markdown table inline-math serialization', () => {
   });
 
   it('round-trips cell math with its LaTeX backslashes intact', () => {
-    const once = serializeDocToMarkdown(tableDoc('$e^{i\\pi}$'));
+    const once = serializeDocToMarkdown(tableDoc(math('e^{i\\pi}')));
     expect(once).toContain('$e^{i\\pi}$');
 
     // `splitTableRow` only unescapes `\|`; other `\X` sequences (LaTeX backslashes) pass through to
     // parseInline, so re-parsing preserves the formula and the round-trip is stable.
     const reparsed = parseMarkdownToDoc(once, schema);
-    expect(reparsed.textContent).toContain('$e^{i\\pi}$');
+    expect(cellFormulas(reparsed)).toEqual(['e^{i\\pi}']);
     expect(serializeDocToMarkdown(reparsed)).toBe(once);
   });
 

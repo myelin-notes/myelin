@@ -8,8 +8,10 @@ import {
 } from 'react';
 import {
   Bold,
+  Check,
   ChevronDown,
   Italic,
+  ListChevronsUpDown,
   Strikethrough,
   Type,
   Underline,
@@ -32,6 +34,16 @@ import {
   uniformSelectionMarkAttrs,
 } from '../../prosemirror/selection-marks';
 import { PEN_COLORS } from '../../tools/pen-tool';
+import {
+  DEFAULT_LINE_SPACING,
+  LINE_SPACING_ATTRIBUTE,
+  LINE_SPACING_LABEL_KEYS,
+  LINE_SPACINGS,
+  type LineSpacing,
+  normalizeLineSpacing,
+} from '../line-spacing';
+import { PM_EDITOR_CLASS } from './constants';
+import { selectionLineSpacing, setSelectionLineSpacing } from './line-spacing';
 import { schema } from './schema';
 import { getPageFramePmScreenRectForPos } from './screen-rect';
 
@@ -93,6 +105,16 @@ function setAttributedMark(
   }
   view.dispatch(tr);
   view.focus();
+}
+
+function documentLineSpacing(view: EditorView): LineSpacing {
+  return (
+    normalizeLineSpacing(
+      view.dom
+        .closest(`.${PM_EDITOR_CLASS}`)
+        ?.getAttribute(LINE_SPACING_ATTRIBUTE),
+    ) ?? DEFAULT_LINE_SPACING
+  );
 }
 
 // Anchored on the editor's own frame DOM so it tracks the page frame's zoom/scale regardless of
@@ -158,7 +180,9 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [style, setStyle] = useState<CSSProperties>({});
-  const [openMenu, setOpenMenu] = useState<'font' | 'color' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'font' | 'color' | 'spacing' | null>(
+    null,
+  );
   const [swatchMenuOpen, setSwatchMenuOpen] = useState(false);
   // Tracked marks re-computed on every PM update so button states stay in sync.
   const [active, setActive] = useState<Set<string>>(new Set());
@@ -169,12 +193,16 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
     null,
   );
   const [fontSizePt, setFontSizePt] = useState(12);
+  const [lineSpacing, setLineSpacing] = useState<LineSpacing | null>(null);
   // Selection range the toolbar was last placed for. Restyling text (size, bold, font) shifts the
   // selection's rect; re-placing on that would move the button out from under repeated clicks.
   const placedForRef = useRef<string | null>(null);
+  // Hidden while a drag-select is in progress: shown mid-drag, it sits above the selection and
+  // swallows the pointer on an upward drag.
+  const pointerSelectingRef = useRef(false);
 
   const sync = useEffectEvent(() => {
-    const rect = selectionScreenRect(view);
+    const rect = pointerSelectingRef.current ? null : selectionScreenRect(view);
     if (!rect) {
       placedForRef.current = null;
       setVisible(false);
@@ -204,6 +232,7 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
     setColorAttrs((current) =>
       attrsEqual(current, nextColorAttrs) ? current : nextColorAttrs,
     );
+    setLineSpacing(selectionLineSpacing(view.state, documentLineSpacing(view)));
 
     // Without a uniform size mark, show the size of the text at the selection start.
     const sizeMark = uniformSelectionMarkAttrs(
@@ -266,6 +295,8 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
       return;
     }
     if (view.dom.contains(target)) {
+      pointerSelectingRef.current = true;
+      sync();
       return;
     }
     placedForRef.current = null;
@@ -338,9 +369,27 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
     const onPointerDown = (event: PointerEvent) => {
       handleDocumentPointerDown(event);
     };
+    let raf = 0;
+    // Deferred a frame so PM has read the drag's final DOM selection before we measure it.
+    const onPointerUp = () => {
+      if (!pointerSelectingRef.current) {
+        return;
+      }
+      pointerSelectingRef.current = false;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        sync();
+      });
+    };
     document.addEventListener('pointerdown', onPointerDown, true);
-    return () =>
+    document.addEventListener('pointerup', onPointerUp, true);
+    document.addEventListener('pointercancel', onPointerUp, true);
+    return () => {
+      cancelAnimationFrame(raf);
       document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('pointerup', onPointerUp, true);
+      document.removeEventListener('pointercancel', onPointerUp, true);
+    };
   }, []);
 
   if (!visible) {
@@ -373,6 +422,14 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
       schema.marks.textColor,
       currentColor === value ? null : { color: value },
     );
+    setOpenMenu(null);
+  };
+
+  const onPickLineSpacing = (spacing: LineSpacing) => {
+    view.dispatch(
+      setSelectionLineSpacing(view.state, spacing, documentLineSpacing(view)),
+    );
+    view.focus();
     setOpenMenu(null);
   };
 
@@ -503,6 +560,36 @@ export function FloatingToolbar({ view }: FloatingToolbarProps) {
                 />
               )}
             </div>
+          </Popover>
+        )}
+      </div>
+
+      <div className="relative">
+        <ToolbarButton
+          label={strings.lineSpacing}
+          active={openMenu === 'spacing'}
+          onClick={() => setOpenMenu(openMenu === 'spacing' ? null : 'spacing')}
+        >
+          <ListChevronsUpDown className="size-4" />
+        </ToolbarButton>
+        {openMenu === 'spacing' && (
+          <Popover>
+            {LINE_SPACINGS.map((spacing) => (
+              <button
+                key={spacing}
+                type="button"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => onPickLineSpacing(spacing)}
+                className={`flex w-full cursor-pointer items-center justify-between rounded-md border-none bg-transparent px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-hover-tint ${
+                  spacing === lineSpacing
+                    ? 'text-text-primary'
+                    : 'text-text-secondary'
+                }`}
+              >
+                {strings[LINE_SPACING_LABEL_KEYS[spacing]]}
+                {spacing === lineSpacing && <Check className="size-3.5" />}
+              </button>
+            ))}
           </Popover>
         )}
       </div>

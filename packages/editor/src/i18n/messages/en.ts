@@ -518,11 +518,9 @@ const en = {
       eyebrow: 'Document View',
       defaultPageLayout: {
         label: 'Default page layout',
-        description:
-          'Choose how new documents arrange content. Columns applies to PDFs only, and Continuous to page frames only.',
+        description: 'Choose how new page frames arrange content.',
         options: {
           vertical: 'Pages',
-          horizontal: 'Columns',
           continuous: 'Continuous',
         },
       },
@@ -1015,6 +1013,11 @@ const en = {
       serif: 'Serif',
       mono: 'Mono',
       custom: 'Custom',
+      lineSpacing: 'Line spacing',
+      lineSpacingCompact: 'Compact',
+      lineSpacingNormal: 'Normal',
+      lineSpacingRelaxed: 'Relaxed',
+      lineSpacingDouble: 'Double',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,
@@ -1514,6 +1517,13 @@ const en = {
     unreachable:
       'Your repository can’t be reached right now. This will finish by itself once it’s back.',
     continueWithoutWaiting: 'Continue without waiting',
+  },
+  pageFrameMigration: {
+    title: 'Updating your notes',
+    description:
+      'Page frames are moving to a new document format. This only happens once.',
+    progress: (completed: number, total: number) =>
+      `${completed} of ${total} notes`,
   },
   shutdown: {
     title: 'Saving changes…',

@@ -100,4 +100,17 @@ describe('block prefix input rules', () => {
       expect(block.attrs.order).toBe(Number.parseInt(prefix, 10));
     }
   });
+
+  it('turns a quote into a callout when its marker is typed', () => {
+    const block = typeSpace('blockquote', '[!Warning]');
+    expect(block.type.name).toBe('blockquote');
+    expect(block.attrs.calloutType).toBe('warning');
+    expect(block.textContent).toBe('');
+  });
+
+  it('leaves a callout marker in a paragraph as text', () => {
+    const block = typeSpace('paragraph', '[!note]');
+    expect(block.type.name).toBe('paragraph');
+    expect(block.textContent).toBe('[!note] ');
+  });
 });

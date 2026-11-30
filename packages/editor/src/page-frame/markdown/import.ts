@@ -14,18 +14,18 @@ import {
 import type { VFSNodeId } from '../../sync/types';
 import type { YDocManager } from '../../ydoc-manager';
 import {
+  CONTENT_FORMAT_KEY,
+  PAGE_FRAME_CONTENT_FORMAT,
+} from '../content-format';
+import {
   type NoteLinkRefResolveSource,
   resolveNoteLinkRefByTitle,
 } from '../note-link/resolution';
 import {
-  normalizeAndResolveNoteLinksDoc,
   type ResolveNoteLink,
+  resolveNoteLinksInDoc,
 } from '../pm/markdown/note-links';
 import { schema } from '../pm/schema';
-import {
-  CONTENT_FORMAT_KEY,
-  PAGE_FRAME_CONTENT_FORMAT,
-} from './legacy-content';
 import { parseMarkdownToDoc } from './parser';
 import { serializeBlock } from './serializer';
 
@@ -52,7 +52,7 @@ async function buildMarkdownPageFrameDoc(
 ): Promise<PMNode> {
   const doc = parseMarkdownToDoc(markdown, schema);
   const resolveNoteLink = pickResolveNoteLink(options);
-  return normalizeAndResolveNoteLinksDoc(doc, schema, resolveNoteLink);
+  return resolveNoteLinksInDoc(doc, schema, resolveNoteLink);
 }
 
 function pickResolveNoteLink(
@@ -90,21 +90,27 @@ export function preserveUnchangedBlocks(current: PMNode, next: PMNode): PMNode {
   return next.copy(Fragment.fromArray(blocks));
 }
 
-// Positions in `current` and `merged` holding the same reused node, in order: the blocks the
-// rewrite leaves alone.
-function keptBlockPairs(current: PMNode, merged: PMNode): [number, number][] {
+type SameBlock = (current: PMNode, next: PMNode) => boolean;
+
+// Positions in `current` and `merged` holding the same block, in order: the blocks the rewrite
+// leaves alone.
+function keptBlockPairs(
+  current: PMNode,
+  merged: PMNode,
+  same: SameBlock,
+): [number, number][] {
   const a = current.content.content;
   const b = merged.content.content;
   // Common ends first, so a typical one-region edit never builds the O(n·m) table.
   let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) {
+  while (start < a.length && start < b.length && same(a[start], b[start])) {
     start++;
   }
   let end = 0;
   while (
     end < a.length - start &&
     end < b.length - start &&
-    a[a.length - 1 - end] === b[b.length - 1 - end]
+    same(a[a.length - 1 - end], b[b.length - 1 - end])
   ) {
     end++;
   }
@@ -113,13 +119,12 @@ function keptBlockPairs(current: PMNode, merged: PMNode): [number, number][] {
   const lengths = new Uint32Array((n + 1) * (m + 1));
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      lengths[i * (m + 1) + j] =
-        a[start + i] === b[start + j]
-          ? lengths[(i + 1) * (m + 1) + j + 1] + 1
-          : Math.max(
-              lengths[(i + 1) * (m + 1) + j],
-              lengths[i * (m + 1) + j + 1],
-            );
+      lengths[i * (m + 1) + j] = same(a[start + i], b[start + j])
+        ? lengths[(i + 1) * (m + 1) + j + 1] + 1
+        : Math.max(
+            lengths[(i + 1) * (m + 1) + j],
+            lengths[i * (m + 1) + j + 1],
+          );
     }
   }
   const pairs: [number, number][] = [];
@@ -127,7 +132,7 @@ function keptBlockPairs(current: PMNode, merged: PMNode): [number, number][] {
     pairs.push([i, i]);
   }
   for (let i = 0, j = 0; i < n && j < m; ) {
-    if (a[start + i] === b[start + j]) {
+    if (same(a[start + i], b[start + j])) {
       pairs.push([start + i, start + j]);
       i++;
       j++;
@@ -143,9 +148,6 @@ function keptBlockPairs(current: PMNode, merged: PMNode): [number, number][] {
   return pairs;
 }
 
-// y-prosemirror only keeps the unchanged runs at the two ends of a document; blocks between two
-// edited regions are overwritten in place, which moves any ink anchored to them onto other text.
-// Applying one region at a time keeps every unchanged block inside one of those end runs.
 function replacePageFrameFragmentDoc(
   fragment: Y.XmlFragment,
   doc: PMNode,
@@ -155,13 +157,32 @@ function replacePageFrameFragmentDoc(
     return;
   }
   const current = yXmlFragmentToProseMirrorRootNode(fragment, schema);
-  const merged = preserveUnchangedBlocks(current, doc);
+  writeChangedBlocks(
+    fragment,
+    current,
+    preserveUnchangedBlocks(current, doc),
+    (a, b) => a === b,
+  );
+}
+
+/**
+ * Rewrites `fragment` (holding `current`) to `merged`, touching only blocks `same` doesn't pair up.
+ * y-prosemirror only keeps the unchanged runs at the two ends of a document; blocks between two
+ * edited regions are overwritten in place, which moves any ink anchored to them onto other text.
+ * Applying one region at a time keeps every unchanged block inside one of those end runs.
+ */
+export function writeChangedBlocks(
+  fragment: Y.XmlFragment,
+  current: PMNode,
+  merged: PMNode,
+  same: SameBlock,
+): void {
   const working = [...current.content.content];
   let shift = 0;
   let oldStart = 0;
   let newStart = 0;
   const regionEnds: [number, number][] = [
-    ...keptBlockPairs(current, merged),
+    ...keptBlockPairs(current, merged, same),
     [current.childCount, merged.childCount],
   ];
   for (const [oldEnd, newEnd] of regionEnds) {

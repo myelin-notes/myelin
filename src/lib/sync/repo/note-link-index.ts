@@ -30,44 +30,28 @@ function truncateSnippet(text: string): string {
 // so the snippet is not centered on any individual link's position.
 function getBlockSnippet(node: PMNode): string {
   return truncateSnippet(
-    normalizeSnippet(node.textBetween(0, node.content.size, ' ', ' ')),
+    normalizeSnippet(
+      node.textBetween(
+        0,
+        node.content.size,
+        ' ',
+        (leaf) => leaf.type.spec.leafText?.(leaf) ?? ' ',
+      ),
+    ),
   );
 }
 
-function getLinkKey(link: StoredNoteLink): string {
-  return `${link.targetId ?? ''}\0${link.pageFrameId ?? ''}\0${link.title}`;
-}
-
 function collectBlockLinks(node: PMNode, links: StoredNoteLink[]): void {
-  const noteLinkType = schema.marks.noteLink;
-  if (!noteLinkType) {
-    return;
-  }
-
   const snippet = getBlockSnippet(node);
-  let previousLinkKey: string | null = null;
-
   node.forEach((child) => {
-    if (!child.isText) {
-      previousLinkKey = null;
+    if (child.type !== schema.nodes.noteLink) {
       return;
     }
-
-    const noteLinkMark = child.marks.find((mark) => mark.type === noteLinkType);
-    if (!noteLinkMark) {
-      previousLinkKey = null;
-      return;
-    }
-
-    const title = noteLinkMark.attrs.title;
+    const { title, noteId, pageFrameId } = child.attrs;
     if (typeof title !== 'string' || title.length === 0) {
-      previousLinkKey = null;
       return;
     }
-
-    const noteId = noteLinkMark.attrs.noteId;
-    const pageFrameId = noteLinkMark.attrs.pageFrameId;
-    const link: StoredNoteLink = {
+    links.push({
       targetId:
         typeof noteId === 'string' && noteId.length > 0
           ? (noteId as VFSNodeId)
@@ -78,12 +62,7 @@ function collectBlockLinks(node: PMNode, links: StoredNoteLink[]): void {
           : null,
       title,
       snippet,
-    };
-    const linkKey = getLinkKey(link);
-    if (linkKey !== previousLinkKey) {
-      links.push(link);
-    }
-    previousLinkKey = linkKey;
+    });
   });
 }
 

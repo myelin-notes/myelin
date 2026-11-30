@@ -1145,7 +1145,7 @@ it('imports Obsidian notes and PDFs before publishing their manifest', async () 
     session.ydoc.getXmlFragment(frame.get('uuid') as string),
     schema,
   );
-  expect(content.textContent).toBe('See [[Beta]].');
+  expect(content.textContent).toBe('See Beta.');
   expect(JSON.stringify(content.toJSON())).toContain(beta.id);
   await session.close();
   const pdfDoc = new YDocManager();

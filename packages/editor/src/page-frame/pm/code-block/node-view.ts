@@ -11,8 +11,8 @@ import {
 import { PM_EDITOR_CLASS } from '../constants';
 import { isMermaidBlock } from '../mermaid/detect';
 import {
-  insertTextAfterBlock,
-  shouldMoveInputOutsideBlock,
+  exitBlockDroppingBlankLines,
+  shouldExitOnEnter,
 } from '../nested-editor/boundary-input';
 import type {
   NestedEditorDirection,
@@ -24,13 +24,9 @@ import {
   forwardNestedSelectionUpdate,
 } from '../nested-editor/pm-sync';
 import { PAGE_GEOMETRY_ATTRIBUTE } from '../pagination/invalidation-controller';
-import {
-  collectRunSource,
-  type FenceSource,
-  parseBlockLanguage,
-  parseFenceSource,
-} from './concat';
+import { blockRunLanguage, collectRunSource } from './concat';
 import type { CodeBlockEditor, CodeBlockEditorBoundaryInput } from './editor';
+import { createLanguageField, setLanguageFieldValue } from './language-field';
 import { CodeBlockRunView } from './run-view';
 import {
   type CodeBlockExternalSelection,
@@ -42,6 +38,7 @@ export class CodeBlockNodeView implements NodeView {
   public readonly dom: HTMLDivElement;
 
   private readonly editorEl: HTMLDivElement;
+  private readonly languageField: HTMLInputElement;
   private readonly runView: CodeBlockRunView;
   private editor: CodeBlockEditor | null = null;
   private layoutObserver: MutationObserver | null = null;
@@ -116,6 +113,10 @@ export class CodeBlockNodeView implements NodeView {
     this.dom.addEventListener('mousemove', this.handleCodeBlockMouseMove, true);
     this.view.dom.addEventListener('mousedown', this.handleViewMouseDown, true);
 
+    this.languageField = createLanguageField(this.view, this.getPos);
+    setLanguageFieldValue(this.languageField, this.node.attrs.language ?? '');
+    this.dom.appendChild(this.languageField);
+
     this.editorEl = document.createElement('div');
     this.editorEl.className = 'pm-code-block__editor';
     this.dom.appendChild(this.editorEl);
@@ -128,7 +129,7 @@ export class CodeBlockNodeView implements NodeView {
       ensureCodeOutputCard,
     });
     this.dom.appendChild(this.runView.button);
-    this.runView.setLanguage(parseBlockLanguage(this.node.textContent));
+    this.runView.setLanguage(blockRunLanguage(this.node));
     this.syncBlockId();
 
     // The .pm-page-capped max-height tracks data-page-layout and the page geometry, which the
@@ -150,28 +151,34 @@ export class CodeBlockNodeView implements NodeView {
     if (node.type !== this.node.type) {
       return false;
     }
-    if (isMermaidBlock(node.textContent)) {
+    if (isMermaidBlock(node)) {
       // Language changed to mermaid — rebuild through the node-view factory
       // as a diagram (MermaidBlockNodeView).
       return false;
     }
 
     this.node = node;
-    this.runView.setLanguage(parseBlockLanguage(node.textContent));
+    this.runView.setLanguage(blockRunLanguage(node));
     this.syncBlockId();
+    const language = node.attrs.language ?? '';
+    if (
+      this.languageField.value !== language &&
+      document.activeElement !== this.languageField
+    ) {
+      setLanguageFieldValue(this.languageField, language);
+    }
 
     if (!this.editor) {
       return true;
     }
 
-    const source = parseFenceSource(node.textContent);
+    this.editor.setLanguage(node.attrs.language);
     if (this.editor.getValue() !== node.textContent) {
       this.updating = true;
       this.editor.setValue(node.textContent);
       this.updating = false;
     }
 
-    this.syncPresentation(source);
     this.syncHeight();
     return true;
   }
@@ -242,6 +249,7 @@ export class CodeBlockNodeView implements NodeView {
         onUndo: () => undo(this.view.state, this.view.dispatch),
       },
       initialValue: this.node.textContent,
+      language: this.node.attrs.language,
     });
 
     if (this.destroyed) {
@@ -250,13 +258,12 @@ export class CodeBlockNodeView implements NodeView {
     }
 
     this.editor = editor;
-    const latestSource = parseFenceSource(this.node.textContent);
+    this.editor.setLanguage(this.node.attrs.language);
     if (this.editor.getValue() !== this.node.textContent) {
       this.updating = true;
       this.editor.setValue(this.node.textContent);
       this.updating = false;
     }
-    this.syncPresentation(latestSource);
     this.syncHeight();
     this.syncSelectionFromView();
     this.syncExternalSelectionFromView();
@@ -314,25 +321,36 @@ export class CodeBlockNodeView implements NodeView {
   }
 
   private handleBoundaryKeyDown(event: CodeBlockEditorBoundaryInput): void {
-    if (
-      !this.editor ||
-      !shouldMoveInputOutsideBlock(
-        this.editor,
-        parseFenceSource(this.node.textContent).closingFenceLine,
-        event,
-      )
-    ) {
+    if (!this.editor) {
+      return;
+    }
+    if (event.key === 'Backspace' && this.editor.getValue() === '') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.replaceWithParagraph();
+      return;
+    }
+    if (!shouldExitOnEnter(this.editor, event)) {
       return;
     }
 
     event.preventDefault();
     event.stopPropagation();
-    insertTextAfterBlock(
-      this.view,
-      this.getPos,
-      this.node,
-      event.key === 'Enter' ? '' : event.key,
+    exitBlockDroppingBlankLines(this.view, this.getPos, this.node);
+  }
+
+  // Backspace in an empty block turns it back into the paragraph it was typed from.
+  private replaceWithParagraph(): void {
+    const pos = this.getPos();
+    const tr = this.view.state.tr.replaceWith(
+      pos,
+      pos + this.node.nodeSize,
+      this.view.state.schema.nodes.paragraph.create(),
     );
+    this.view.dispatch(
+      tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView(),
+    );
+    this.view.focus();
   }
 
   private maybeEscape(
@@ -351,14 +369,6 @@ export class CodeBlockNodeView implements NodeView {
     if (exitCode(this.view.state, this.view.dispatch)) {
       this.view.focus();
     }
-  }
-
-  private syncPresentation(source: FenceSource): void {
-    if (!this.editor) {
-      return;
-    }
-
-    this.editor.setDelimiterLines(source.delimiterLines);
   }
 
   private syncSelectionFromView(): void {

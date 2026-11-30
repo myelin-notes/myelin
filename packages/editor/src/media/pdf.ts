@@ -1,7 +1,6 @@
 import type { DrawableCanvas } from '../drawable-canvas';
 import { PdfElement } from '../elements/pdf';
 import { getPdfPageSizes } from '../pdf-renderer';
-import { UserPrefs } from '../user-prefs';
 import { getDevicePixelRatio } from '../utils';
 import type { MediaImportOptions } from './index';
 
@@ -12,9 +11,7 @@ export async function pdfImportHandler(
 ) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const pageSizes = await getPdfPageSizes(bytes);
-  const pdf = canvas.addElement(
-    (uuid) => new PdfElement(uuid, UserPrefs.get('defaultPageLayout')),
-  );
+  const pdf = canvas.addElement((uuid) => new PdfElement(uuid));
   const fileName = blob instanceof File ? blob.name : '';
   pdf.setInitialPdfData(bytes, fileName, pageSizes);
 

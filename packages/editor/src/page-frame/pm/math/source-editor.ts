@@ -10,7 +10,6 @@ import {
   type NestedEditorKeyCallbacks,
   nestedEditorKeyBindings,
 } from '../nested-editor/editor';
-import { parseMathMarkdown, stripMathDelimiters } from './parse-math-block';
 import { mathParseError } from './render';
 
 /**
@@ -76,43 +75,32 @@ const mathSourceEditorTheme = EditorView.theme({
   },
 });
 
-// The error's position is an offset into the stripped source (content lines joined by `\n`), so
-// walk the content lines to map it back to a document offset.
 function mathDiagnostics(view: EditorView): Diagnostic[] {
   const text = view.state.doc.toString();
-  const error = mathParseError(stripMathDelimiters(text));
+  const error = mathParseError(text);
   if (!error) {
     return [];
   }
-
-  const content = parseMathMarkdown(text).lines.filter(
-    (line) => line.kind === 'content',
-  );
-
   // katex's types declare position/length as required, but ParseError leaves them undefined when
-  // thrown without a token/lexer. Underline the whole stripped range rather than emit a NaN range.
+  // thrown without a token/lexer. Underline the whole source rather than emit a NaN range.
   if (error.position === undefined) {
-    const from = content[0]?.from ?? 0;
-    const to = content[content.length - 1]?.to ?? text.length;
-    return [{ from, to, severity: 'error', message: error.rawMessage }];
+    return [
+      {
+        from: 0,
+        to: text.length,
+        severity: 'error',
+        message: error.rawMessage,
+      },
+    ];
   }
-
-  let from = content[content.length - 1]?.to ?? 0;
-  let remaining = error.position;
-  for (const line of content) {
-    if (remaining <= line.text.length) {
-      from = line.from + remaining;
-      break;
-    }
-    remaining -= line.text.length + 1;
-  }
+  const from = Math.min(error.position, text.length);
   const to = Math.min(from + Math.max(error.length ?? 1, 1), text.length);
   return [{ from, to, severity: 'error', message: error.rawMessage }];
 }
 
 /**
- * The floating LaTeX source editor for math blocks. One instance is shared by all blocks and
- * re-parented into the active block's panel; `owner` is the node view borrowing it. Keys and
+ * The floating LaTeX source editor for math nodes. One instance is shared by all of them and
+ * re-parented into the active node's panel; `owner` is the node view borrowing it. Keys and
  * update events dispatch to the owner, which forwards into ProseMirror — the PM document stays
  * the source of truth, like CodeBlockEditor.
  */
@@ -124,13 +112,12 @@ export class MathSourceEditor extends NestedEditor {
     // route them through a ref (built before super, so no `this` access).
     const ownerRef: MathSourceEditorOwnerRef = { current: null };
     const mathBindings: KeyBinding[] = [
-      // Enter on the closing fence line exits the block (owner decides);
-      // anywhere else falls through to the default newline.
+      // Enter at the end of the source finishes the formula (owner decides); anywhere else falls
+      // through to the default newline.
       { key: 'Enter', run: () => ownerRef.current?.onEnter() ?? false },
-      // Select only the LaTeX between the fences; falls through to the
-      // default whole-document selectAll when the owner declines.
+      // Falls through to the default whole-document selectAll when the owner declines.
       { key: 'Mod-a', run: () => ownerRef.current?.onSelectAll() ?? false },
-      // Backspace once the source is empty removes the block itself.
+      // Backspace once the source is empty removes the formula itself.
       {
         key: 'Backspace',
         run: (view) =>
@@ -195,8 +182,8 @@ export class MathSourceEditor extends NestedEditor {
 
 let sharedEditor: Promise<MathSourceEditor> | null = null;
 
-// At most one math block is editing at a time — the preview plugin only marks a block editing
-// while the selection is inside it — so every block shares one CodeMirror instance.
+// At most one math node is editing at a time — the preview plugin only marks one editing while the
+// selection is inside it — so they all share one CodeMirror instance.
 export function getSharedMathSourceEditor(): Promise<MathSourceEditor> {
   // Don't cache a rejection: clear the slot so the next caller retries instead of re-awaiting the
   // same failed promise for the lifetime of the app.

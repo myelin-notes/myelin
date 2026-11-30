@@ -80,7 +80,7 @@ describe('markdown canvas import', () => {
     expect(doc.textContent).toBe('Imported NoteHello library import.');
     expect(doc.toJSON().content?.[0]).toEqual({
       type: 'heading',
-      attrs: { level: 1 },
+      attrs: { level: 1, lineSpacing: null },
       content: [{ type: 'text', text: 'Imported Note' }],
     });
   });
@@ -141,36 +141,25 @@ describe('markdown canvas import', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {
-              type: 'text',
-              text: '[[Alpha Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Alpha Note',
-                    noteId: 'note-1',
-                    pageFrameId: null,
-                  },
-                },
-              ],
+              type: 'noteLink',
+              attrs: {
+                title: 'Alpha Note',
+                noteId: 'note-1',
+                pageFrameId: null,
+              },
             },
             { type: 'text', text: ' and ' },
             {
-              type: 'text',
-              text: '[[Missing Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Missing Note',
-                    noteId: null,
-                    pageFrameId: null,
-                  },
-                },
-              ],
+              type: 'noteLink',
+              attrs: {
+                title: 'Missing Note',
+                noteId: null,
+                pageFrameId: null,
+              },
             },
             { type: 'text', text: '.' },
           ],

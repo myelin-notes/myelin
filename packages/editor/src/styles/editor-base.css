@@ -20,6 +20,15 @@
   -webkit-nbsp-mode: space;
 }
 
+/* From prosemirror-view's stylesheet, which isn't imported: Tailwind preflight's `img { display: block }`
+   otherwise drops the separator PM puts after a trailing inline node (e.g. inline math) onto its own line,
+   and the caret after that node renders there too. */
+.pm-editor .ProseMirror img.ProseMirror-separator {
+  display: inline !important;
+  border: none !important;
+  margin: 0 !important;
+}
+
 /* The doubled .ProseMirror outranks later block rules with equal specificity
    (.pm-math-block, .pm-code-block, pre, h1…) that set their own margins —
    otherwise a first block's margin-top collapses through the ProseMirror root
@@ -64,11 +73,49 @@
    length, so inline children that change font must set their own (see .pm-md-inline-code). */
 .pm-editor .ProseMirror p,
 .pm-editor .ProseMirror blockquote,
-.pm-editor .ProseMirror .pm-math-block,
 .pm-editor .ProseMirror .bullet-list-item,
 .pm-editor .ProseMirror .ordered-list-item,
 .pm-editor .ProseMirror .check-list-item {
+  line-height: var(--pm-line-height, 22px);
+}
+
+.pm-editor .ProseMirror .pm-math-block {
   line-height: 26px;
+}
+
+/* Set on .pm-editor for the frame default and on a block for its override; the custom properties
+   inherit, so the nearest one wins. Whole px only, for the reason above. Compact is 1× the font size;
+   headings already sit near that at Normal, so they can't go tighter without clipping. */
+.pm-editor[data-line-spacing='compact'],
+.pm-editor .ProseMirror [data-line-spacing='compact'] {
+  --pm-line-height: 16px;
+  --pm-h1-line-height: 38px;
+  --pm-h2-line-height: 29px;
+  --pm-h3-line-height: 23px;
+}
+
+.pm-editor[data-line-spacing='normal'],
+.pm-editor .ProseMirror [data-line-spacing='normal'] {
+  --pm-line-height: 22px;
+  --pm-h1-line-height: 38px;
+  --pm-h2-line-height: 29px;
+  --pm-h3-line-height: 23px;
+}
+
+.pm-editor[data-line-spacing='relaxed'],
+.pm-editor .ProseMirror [data-line-spacing='relaxed'] {
+  --pm-line-height: 26px;
+  --pm-h1-line-height: 42px;
+  --pm-h2-line-height: 32px;
+  --pm-h3-line-height: 25px;
+}
+
+.pm-editor[data-line-spacing='double'],
+.pm-editor .ProseMirror [data-line-spacing='double'] {
+  --pm-line-height: 32px;
+  --pm-h1-line-height: 52px;
+  --pm-h2-line-height: 40px;
+  --pm-h3-line-height: 31px;
 }
 
 .pm-editor .ProseMirror .bullet-list-item,
@@ -138,17 +185,17 @@
 
 .pm-editor .ProseMirror h1 {
   font-size: 2.35em;
-  line-height: 42px;
+  line-height: var(--pm-h1-line-height, 38px);
 }
 
 .pm-editor .ProseMirror h2 {
   font-size: 1.8em;
-  line-height: 32px;
+  line-height: var(--pm-h2-line-height, 29px);
 }
 
 .pm-editor .ProseMirror h3 {
   font-size: 1.4em;
-  line-height: 25px;
+  line-height: var(--pm-h3-line-height, 23px);
 }
 
 .pm-editor .ProseMirror blockquote {
@@ -257,13 +304,10 @@
   --pm-callout-rgb: 158 158 158;
 }
 
-.pm-editor .ProseMirror blockquote.pm-callout .pm-callout-marker {
-  color: rgb(var(--pm-callout-rgb) / 0.55);
-  font-weight: 520;
-}
-
-/* Mixing toward the text color keeps the title legible on both light and dark pages. */
-.pm-editor .ProseMirror blockquote.pm-callout .pm-callout-title {
+/* Mixing toward the text color keeps the label legible on both light and dark pages. */
+.pm-editor .ProseMirror blockquote.pm-callout::before {
+  content: attr(data-callout-label);
+  display: block;
   color: color-mix(in srgb, rgb(var(--pm-callout-rgb)) 75%, var(--text-primary));
   font-weight: 650;
 }

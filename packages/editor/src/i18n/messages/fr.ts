@@ -533,10 +533,9 @@ const fr: typeof en = {
       defaultPageLayout: {
         label: 'Mise en page par défaut',
         description:
-          'Choisissez la disposition des nouveaux documents. Colonnes ne s’applique qu’aux PDF, et Continu qu’aux cadres de page.',
+          'Choisissez la disposition du contenu des nouveaux cadres de page.',
         options: {
           vertical: 'Pages',
-          horizontal: 'Colonnes',
           continuous: 'Continu',
         },
       },
@@ -1036,6 +1035,11 @@ const fr: typeof en = {
       serif: 'Serif',
       mono: 'Mono',
       custom: 'Personnalisée',
+      lineSpacing: 'Interligne',
+      lineSpacingCompact: 'Compact',
+      lineSpacingNormal: 'Normal',
+      lineSpacingRelaxed: 'Aéré',
+      lineSpacingDouble: 'Double',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,
@@ -1540,6 +1544,13 @@ const fr: typeof en = {
     unreachable:
       'Votre dépôt est inaccessible pour le moment. L’opération se terminera d’elle-même dès qu’il sera de nouveau disponible.',
     continueWithoutWaiting: 'Continuer sans attendre',
+  },
+  pageFrameMigration: {
+    title: 'Mise à jour de vos notes',
+    description:
+      'Les cadres de page passent à un nouveau format de document. Cela n’arrive qu’une fois.',
+    progress: (completed: number, total: number) =>
+      `${completed} sur ${total} notes`,
   },
   shutdown: {
     title: 'Enregistrement des modifications…',

@@ -53,7 +53,14 @@ describe('findActiveNoteLinkAutocomplete', () => {
     const openFrom = 1 + 'See '.length;
     const title = 'Alpha Note';
     const head = 1 + 'See [[Alpha'.length;
-    const state = createState(markdown, head);
+    // Literal text, as left by typing `[[]]` and then filling in the title.
+    const doc = schema.nodes.doc.create(null, [
+      schema.nodes.paragraph.create(null, schema.text(markdown)),
+    ]);
+    const base = EditorState.create({ schema, doc });
+    const state = base.apply(
+      base.tr.setSelection(TextSelection.create(base.doc, head)),
+    );
 
     expect(findActiveNoteLinkAutocomplete(state)).toEqual({
       query: title,
@@ -95,21 +102,16 @@ describe('buildSelectNoteLinkAutocompleteTransaction', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {
-              type: 'text',
-              text: '[[Alpha Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Alpha Note',
-                    noteId: 'note-2',
-                    pageFrameId: null,
-                  },
-                },
-              ],
+              type: 'noteLink',
+              attrs: {
+                title: 'Alpha Note',
+                noteId: 'note-2',
+                pageFrameId: null,
+              },
             },
           ],
         },
@@ -153,21 +155,16 @@ describe('buildSelectNoteLinkAutocompleteTransaction', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {
-              type: 'text',
-              text: '[[Projects/Alpha Note]]',
-              marks: [
-                {
-                  type: 'noteLink',
-                  attrs: {
-                    title: 'Projects/Alpha Note',
-                    noteId: 'note-2',
-                    pageFrameId: null,
-                  },
-                },
-              ],
+              type: 'noteLink',
+              attrs: {
+                title: 'Projects/Alpha Note',
+                noteId: 'note-2',
+                pageFrameId: null,
+              },
             },
           ],
         },

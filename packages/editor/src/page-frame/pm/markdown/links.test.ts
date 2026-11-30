@@ -38,6 +38,7 @@ describe('linkMarkdownPlugin', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             {
               type: 'text',
@@ -91,6 +92,7 @@ describe('linkMarkdownPlugin', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             {
               type: 'text',
@@ -206,6 +208,7 @@ describe('expandMarkdownLinkCommand', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             {
               type: 'text',
