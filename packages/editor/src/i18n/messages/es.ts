@@ -527,10 +527,9 @@ const es: typeof en = {
       defaultPageLayout: {
         label: 'Diseño de página predeterminado',
         description:
-          'Elige cómo se organizan los documentos nuevos. Columnas solo se aplica a los PDF y Continuo solo a los marcos de página.',
+          'Elige cómo se organiza el contenido de los nuevos marcos de página.',
         options: {
           vertical: 'Páginas',
-          horizontal: 'Columnas',
           continuous: 'Continuo',
         },
       },

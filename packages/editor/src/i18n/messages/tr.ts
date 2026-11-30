@@ -514,10 +514,9 @@ const tr: typeof en = {
       defaultPageLayout: {
         label: 'Varsayılan sayfa düzeni',
         description:
-          'Yeni belgelerin içeriği nasıl düzenleyeceğini seçin. Sütunlar yalnızca PDF’lere, Kesintisiz yalnızca sayfa çerçevelerine uygulanır.',
+          'Yeni sayfa çerçevelerinin içeriği nasıl düzenleyeceğini seçin.',
         options: {
           vertical: 'Sayfalar',
-          horizontal: 'Sütunlar',
           continuous: 'Kesintisiz',
         },
       },

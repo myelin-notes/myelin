@@ -533,10 +533,9 @@ const fr: typeof en = {
       defaultPageLayout: {
         label: 'Mise en page par défaut',
         description:
-          'Choisissez la disposition des nouveaux documents. Colonnes ne s’applique qu’aux PDF, et Continu qu’aux cadres de page.',
+          'Choisissez la disposition du contenu des nouveaux cadres de page.',
         options: {
           vertical: 'Pages',
-          horizontal: 'Colonnes',
           continuous: 'Continu',
         },
       },

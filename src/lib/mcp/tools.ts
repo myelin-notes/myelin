@@ -1917,7 +1917,6 @@ export class McpToolService {
         bytes,
         fileName: fileNameOf(path),
         pageSizes,
-        pageLayout: UserPrefs.get('defaultPageLayout'),
         x,
         y,
       });

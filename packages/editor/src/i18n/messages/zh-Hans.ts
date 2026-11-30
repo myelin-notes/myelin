@@ -496,11 +496,9 @@ const zhHans: typeof en = {
       eyebrow: '文档视图',
       defaultPageLayout: {
         label: '默认页面布局',
-        description:
-          '选择新文档的内容排列方式。分栏仅适用于 PDF，连续仅适用于页面框。',
+        description: '选择新页面框的内容排列方式。',
         options: {
           vertical: '页面',
-          horizontal: '分栏',
           continuous: '连续',
         },
       },

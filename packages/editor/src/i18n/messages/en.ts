@@ -518,11 +518,9 @@ const en = {
       eyebrow: 'Document View',
       defaultPageLayout: {
         label: 'Default page layout',
-        description:
-          'Choose how new documents arrange content. Columns applies to PDFs only, and Continuous to page frames only.',
+        description: 'Choose how new page frames arrange content.',
         options: {
           vertical: 'Pages',
-          horizontal: 'Columns',
           continuous: 'Continuous',
         },
       },
