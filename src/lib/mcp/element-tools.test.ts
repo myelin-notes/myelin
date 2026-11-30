@@ -1,4 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  initProseMirrorDoc,
+  relativePositionToAbsolutePosition,
+} from 'y-prosemirror';
+import * as Y from 'yjs';
+import type { PageFrameAnchor } from '@myelin/editor/elements/anchorable-element';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import {
   docFromJson,
@@ -6,12 +12,19 @@ import {
   textSchema,
 } from '@myelin/editor/elements/text/rich-text';
 import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
+import { resolveLibraryMediaNode } from '@myelin/editor/page-frame/media-path/resolution';
+import { schema as pageFrameSchema } from '@myelin/editor/page-frame/pm/schema';
 import { getPdfPageSizes } from '@myelin/editor/pdf-renderer';
 import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { getRepositoryTestStorage } from '@/test/repository-test-utils';
 import { TestRepository } from '@/test/test-repository';
 import { findElementMap, loadMcpNote } from './read-model';
 import { McpToolService } from './tools';
-import type { McpElementWriteResult, McpStrokesCreated } from './types';
+import type {
+  McpElementWriteResult,
+  McpFileImport,
+  McpStrokesCreated,
+} from './types';
 
 vi.mock('@myelin/editor/pdf-renderer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@myelin/editor/pdf-renderer')>()),
@@ -76,8 +89,10 @@ describe('MCP element write tools', () => {
       'create_latex',
       'create_image',
       'create_pdf',
+      'import_file',
       'create_strokes',
       'update_element',
+      'anchor_elements',
       'delete_elements',
     ]) {
       await expect(
@@ -338,6 +353,43 @@ describe('MCP element write tools', () => {
     });
   });
 
+  it('imports a file into a folder and returns an embed path that resolves to it', async () => {
+    const { repository } = await createNote();
+    const folderId = await repository.createFolder('My Pics', null);
+    await repository.createFile('cat.png', 'png', folderId, new Uint8Array());
+    await getRepositoryTestStorage().writeFile(
+      '/Users/me/cat.png',
+      new Uint8Array([7, 8, 9]),
+    );
+
+    const imported = (await writer(repository).callTool('import_file', {
+      path: '/Users/me/cat.png',
+      parentId: folderId,
+    })) as McpFileImport;
+
+    expect(imported.markdown).toBe('![](/My Pics/cat.png 1)');
+    const resolved = await resolveLibraryMediaNode(
+      repository,
+      '/My Pics/cat.png 1',
+    );
+    expect(resolved?.id).toBe(imported.file.id);
+    expect(await repository.readFileBytes(imported.file.id)).toEqual(
+      new Uint8Array([7, 8, 9]),
+    );
+  });
+
+  it('rejects unsupported file types without importing them', async () => {
+    const { repository } = await createNote();
+    const importFile = vi.spyOn(repository, 'importFile');
+
+    await expect(
+      writer(repository).callTool('import_file', {
+        path: '/Users/me/notes.docx',
+      }),
+    ).rejects.toThrow('Not a file type Myelin can import');
+    expect(importFile).not.toHaveBeenCalled();
+  });
+
   it('embeds a PDF read from the path under its file name', async () => {
     const { repository, noteId } = await createNote();
     vi.mocked(getPdfPageSizes).mockResolvedValueOnce([
@@ -362,5 +414,129 @@ describe('MCP element write tools', () => {
         bounds: { x: -700, y: 0, width: 612 },
       },
     });
+  });
+  it('anchors elements to the start of the page frame block holding the text, keeping their layout', async () => {
+    const { repository, noteId } = await createNote();
+    const session = await repository.openSession(noteId);
+    const frameId = await addMarkdownPageFrameToYDoc(
+      session.ydoc,
+      'Intro\n\nSecond paragraph\n\nThird',
+      {},
+    );
+    findElementMap(session.ydoc, frameId).set('offsetX', 1000);
+    await session.save();
+    await session.close();
+    const service = writer(repository);
+    const first = (await service.callTool('create_canvas_text', {
+      noteId,
+      text: 'A',
+      x: 1100,
+      y: 50,
+    })) as McpElementWriteResult;
+    const second = (await service.callTool('create_canvas_text', {
+      noteId,
+      text: 'B',
+      x: 1200,
+      y: 80,
+    })) as McpElementWriteResult;
+
+    await service.callTool('anchor_elements', {
+      noteId,
+      targetId: frameId,
+      elementIds: [first.element.id, second.element.id],
+      text: 'Second',
+    });
+
+    const { ydoc } = await loadMcpNote(repository, noteId);
+    const fragment = ydoc.getXmlFragment(frameId);
+    const { doc, mapping } = initProseMirrorDoc(fragment, pageFrameSchema);
+    const anchors = [first, second].map(
+      (created) =>
+        findElementMap(ydoc, created.element.id).get(
+          'pageAnchor',
+        ) as PageFrameAnchor,
+    );
+    for (const anchor of anchors) {
+      const pos = relativePositionToAbsolutePosition(
+        ydoc.doc,
+        fragment,
+        Y.decodeRelativePosition(Uint8Array.from(anchor.position)),
+        mapping,
+      );
+      expect(doc.resolve(pos!).parent.textContent).toBe('Second paragraph');
+    }
+    expect(anchors).toMatchObject([
+      { frameId, x: 100, y: 0, spaceBefore: 0 },
+      { frameId, x: 200, y: 30, spaceBefore: 30 },
+    ]);
+  });
+
+  it("pins an element to the PDF page under it in the PDF's unscaled units", async () => {
+    const { repository, noteId } = await createNote();
+    vi.mocked(getPdfPageSizes).mockResolvedValueOnce([
+      { w: 600, h: 800 },
+      { w: 600, h: 800 },
+    ]);
+    const service = writer(repository, async () => new Uint8Array([1]));
+    const pdf = (await service.callTool('create_pdf', {
+      noteId,
+      path: '/Users/me/paper.pdf',
+      x: 0,
+      y: 0,
+    })) as McpElementWriteResult;
+    await service.callTool('update_element', {
+      noteId,
+      elementId: pdf.element.id,
+      width: 300,
+    });
+    // At half scale page 2 starts at y = (800 + 40) / 2.
+    const label = (await service.callTool('create_canvas_text', {
+      noteId,
+      text: 'Note',
+      x: 50,
+      y: 520,
+    })) as McpElementWriteResult;
+
+    await service.callTool('anchor_elements', {
+      noteId,
+      targetId: pdf.element.id,
+      elementIds: [label.element.id],
+    });
+
+    const yMap = await storedElement(repository, noteId, label.element.id);
+    expect(yMap.get('pageAnchor')).toEqual({
+      kind: 'pdf',
+      frameId: pdf.element.id,
+      page: 1,
+      x: 100,
+      y: 200,
+      scaleX: 2,
+      scaleY: 2,
+    });
+  });
+
+  it('rejects anchoring to an element that is not a page frame or PDF', async () => {
+    const { repository, noteId } = await createNote();
+    const service = writer(repository);
+    const created: McpElementWriteResult[] = [];
+    for (const text of ['A', 'B']) {
+      created.push(
+        (await service.callTool('create_canvas_text', {
+          noteId,
+          text,
+          x: 0,
+          y: 0,
+        })) as McpElementWriteResult,
+      );
+    }
+    const [a, b] = created;
+
+    await expect(
+      service.callTool('anchor_elements', {
+        noteId,
+        targetId: a.element.id,
+        elementIds: [b.element.id],
+      }),
+    ).rejects.toThrow('is not a page frame or PDF');
   });
 });

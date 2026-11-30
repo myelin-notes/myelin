@@ -258,6 +258,12 @@ export interface McpFolderListItem extends McpNodeListItemBase {
 
 export type McpNodeListItem = McpFileListItem | McpFolderListItem;
 
+export interface McpFileImport {
+  file: McpFileListItem;
+  /** `![](/library/path)` embed for page frame Markdown; `null` for files that cannot be embedded. */
+  markdown: string | null;
+}
+
 export interface McpDirectoryListing {
   folder: McpFolderListItem | null;
   folders: McpFolderListItem[];
