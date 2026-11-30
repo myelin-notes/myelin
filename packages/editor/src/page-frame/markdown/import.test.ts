@@ -80,7 +80,7 @@ describe('markdown canvas import', () => {
     expect(doc.textContent).toBe('Imported NoteHello library import.');
     expect(doc.toJSON().content?.[0]).toEqual({
       type: 'heading',
-      attrs: { level: 1 },
+      attrs: { level: 1, lineSpacing: null },
       content: [{ type: 'text', text: 'Imported Note' }],
     });
   });
@@ -141,6 +141,7 @@ describe('markdown canvas import', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {

@@ -43,7 +43,7 @@ describe('insertNewlineInCallout', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'info' },
+          attrs: { calloutType: 'info', lineSpacing: null },
           content: [
             { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
@@ -91,7 +91,7 @@ describe('insertNewlineInCallout', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'info' },
+          attrs: { calloutType: 'info', lineSpacing: null },
           content: [
             { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
@@ -132,14 +132,14 @@ describe('insertNewlineInCallout', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'info' },
+          attrs: { calloutType: 'info', lineSpacing: null },
           content: [
             { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
             { type: 'text', text: 'Body' },
           ],
         },
-        { type: 'paragraph' },
+        { type: 'paragraph', attrs: { lineSpacing: null } },
       ],
     });
     expect(state.selection.$head.parent.type).toBe(schema.nodes.paragraph);
@@ -181,7 +181,7 @@ describe('deleteBackwardInCallout', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'info' },
+          attrs: { calloutType: 'info', lineSpacing: null },
           content: [
             { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'text', text: '\n ' },
@@ -215,7 +215,7 @@ describe('deleteBackwardInCallout', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'info' },
+          attrs: { calloutType: 'info', lineSpacing: null },
           content: [{ type: 'text', text: 'Info', marks: [{ type: 'bold' }] }],
         },
       ],

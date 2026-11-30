@@ -1027,6 +1027,11 @@ const es: typeof en = {
       serif: 'Serif',
       mono: 'Mono',
       custom: 'Personalizada',
+      lineSpacing: 'Interlineado',
+      lineSpacingCompact: 'Compacto',
+      lineSpacingNormal: 'Normal',
+      lineSpacingRelaxed: 'Amplio',
+      lineSpacingDouble: 'Doble',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,

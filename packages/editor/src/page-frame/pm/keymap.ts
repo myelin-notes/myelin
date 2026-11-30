@@ -8,7 +8,7 @@ import {
   newlineInCode,
   selectNodeBackward,
   selectNodeForward,
-  splitBlock,
+  splitBlockAs,
   toggleMark,
 } from 'prosemirror-commands';
 import { undoInputRule } from 'prosemirror-inputrules';
@@ -35,6 +35,7 @@ import { isApplePlatform } from '@myelin/shared/os';
 import { type Action, comboToPMKey, registry } from '../../keybinds';
 import { enterFenceShortcut } from './code-block/shortcuts';
 import { exitFigureCaption, removeFigureAtCaptionStart } from './figure/plugin';
+import { withLineSpacing } from './line-spacing';
 import { expandMarkdownLinkCommand } from './markdown/links';
 import {
   buildTextOffsetMap,
@@ -73,6 +74,7 @@ const splitFlatListItem: Command = (state, dispatch) => {
         $cursor.before(),
         $cursor.after(),
         schema.nodes.paragraph,
+        withLineSpacing(node, schema.nodes.paragraph),
       );
       dispatch(tr);
     }
@@ -86,7 +88,9 @@ const splitFlatListItem: Command = (state, dispatch) => {
         : node.type === schema.nodes.checkListItem
           ? { checked: false, indent }
           : { indent };
-    const tr = state.tr.split($cursor.pos, 1, [{ type: node.type, attrs }]);
+    const tr = state.tr.split($cursor.pos, 1, [
+      { type: node.type, attrs: withLineSpacing(node, node.type, attrs) },
+    ]);
     dispatch(tr);
   }
   return true;
@@ -437,11 +441,26 @@ const clearBlockFormatting: Command = (state, dispatch) => {
   }
   if (dispatch) {
     const tr = state.tr;
-    tr.setBlockType($cursor.before(), $cursor.after(), schema.nodes.paragraph);
+    tr.setBlockType(
+      $cursor.before(),
+      $cursor.after(),
+      schema.nodes.paragraph,
+      withLineSpacing(node, schema.nodes.paragraph),
+    );
     dispatch(tr);
   }
   return true;
 };
+
+// splitBlock starts the block after an end-of-line split with default attrs, dropping the override.
+const splitBlockKeepingSpacing = splitBlockAs((node, atEnd) =>
+  atEnd && node.attrs.lineSpacing
+    ? {
+        type: schema.nodes.paragraph,
+        attrs: { lineSpacing: node.attrs.lineSpacing },
+      }
+    : null,
+);
 
 const selectAllPageFrame: Command = (state, dispatch) => {
   dispatch?.(state.tr.setSelection(new AllSelection(state.doc)));
@@ -475,7 +494,7 @@ export function buildKeymap(s: Schema) {
       splitFlatListItem,
       insertNewlineInCallout,
       liftEmptyBlock,
-      splitBlock,
+      splitBlockKeepingSpacing,
     ),
     Backspace: chainCommands(
       removeFigureAtCaptionStart,

@@ -1015,6 +1015,11 @@ const tr: typeof en = {
       serif: 'Serif',
       mono: 'Mono',
       custom: 'Özel',
+      lineSpacing: 'Satır aralığı',
+      lineSpacingCompact: 'Sıkı',
+      lineSpacingNormal: 'Normal',
+      lineSpacingRelaxed: 'Geniş',
+      lineSpacingDouble: 'Çift',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,

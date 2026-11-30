@@ -184,7 +184,7 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
       content: [
         {
           type: 'heading',
-          attrs: { level: 1 },
+          attrs: { level: 1, lineSpacing: null },
         },
       ],
     });
@@ -216,7 +216,7 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'note' },
+          attrs: { calloutType: 'note', lineSpacing: null },
         },
       ],
     });
@@ -273,6 +273,7 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [{ type: 'text', text: '[]()' }],
         },
       ],
@@ -308,6 +309,7 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [{ type: 'text', text: expected }],
         },
       ],

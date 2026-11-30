@@ -228,6 +228,7 @@ describe('workspace JSON round-trip', () => {
             content: [
               {
                 type: 'paragraph',
+                attrs: { lineSpacing: null },
                 content: [
                   { type: 'text', text: 'See ' },
                   {
@@ -268,6 +269,7 @@ describe('workspace JSON round-trip', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {

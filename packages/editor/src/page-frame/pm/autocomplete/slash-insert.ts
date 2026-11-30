@@ -5,6 +5,7 @@ import {
   type Transaction,
 } from 'prosemirror-state';
 import type { Messages } from '../../../i18n';
+import { withLineSpacing } from '../line-spacing';
 import { MARKDOWN_ATOM_CHAR } from '../markdown/types';
 import {
   createTableNode,
@@ -592,9 +593,13 @@ export function buildSelectSlashInsertAutocompleteTransaction(
       activeRequest.replaceRange.to,
     );
     const mappedBlockPos = tr.mapping.map(blockPos, -1);
-    tr.setNodeMarkup(mappedBlockPos, schema.nodes.blockquote, {
-      calloutType: slashAction.type,
-    });
+    tr.setNodeMarkup(
+      mappedBlockPos,
+      schema.nodes.blockquote,
+      withLineSpacing(state.selection.$from.parent, schema.nodes.blockquote, {
+        calloutType: slashAction.type,
+      }),
+    );
     tr.setSelection(TextSelection.create(tr.doc, mappedBlockPos + 1));
     return tr;
   }
@@ -611,7 +616,11 @@ export function buildSelectSlashInsertAutocompleteTransaction(
   );
   const mappedBlockPos = tr.mapping.map(blockPos, -1);
 
-  tr.setNodeMarkup(mappedBlockPos, nodeType, slashAction.attrs ?? null);
+  tr.setNodeMarkup(
+    mappedBlockPos,
+    nodeType,
+    withLineSpacing(state.selection.$from.parent, nodeType, slashAction.attrs),
+  );
   tr.setSelection(TextSelection.create(tr.doc, mappedBlockPos + 1));
   return tr;
 }

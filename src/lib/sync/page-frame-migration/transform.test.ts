@@ -84,7 +84,7 @@ describe('migrateDoc', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'warning' },
+          attrs: { calloutType: 'warning', lineSpacing: null },
           content: [
             { type: 'text', text: 'Careful', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
@@ -102,7 +102,7 @@ describe('migrateDoc', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'note' },
+          attrs: { calloutType: 'note', lineSpacing: null },
           content: [{ type: 'text', text: 'Body' }],
         },
       ],
@@ -116,7 +116,7 @@ describe('migrateDoc', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: null },
+          attrs: { calloutType: null, lineSpacing: null },
           content: [{ type: 'text', text: 'Just a quote' }],
         },
       ],
@@ -131,6 +131,7 @@ describe('migrateDoc', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'Price $5, area ' },
             {
@@ -158,6 +159,7 @@ describe('migrateDoc', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {
@@ -182,6 +184,7 @@ describe('migrateDoc', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [{ type: 'text', text: 'Look:  and more' }],
         },
         {
@@ -204,6 +207,7 @@ describe('migrateDoc', () => {
     const paragraph = result.firstChild?.firstChild?.firstChild?.firstChild;
     expect(paragraph?.toJSON()).toEqual({
       type: 'paragraph',
+      attrs: { lineSpacing: null },
       content: [
         { type: 'mathInline', content: [{ type: 'text', text: 'x' }] },
         { type: 'text', text: ' ![a](b.png)' },
@@ -217,6 +221,7 @@ describe('migrateDoc', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'a ' },
             { type: 'text', text: 'b', marks: [{ type: 'bold' }] },

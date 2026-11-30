@@ -22,6 +22,11 @@ import {
   CONTENT_FORMAT_KEY,
   PAGE_FRAME_CONTENT_FORMAT,
 } from '../page-frame/content-format';
+import {
+  DEFAULT_LINE_SPACING,
+  type LineSpacing,
+  normalizeLineSpacing,
+} from '../page-frame/line-spacing';
 import { serializeDocToMarkdownChunked } from '../page-frame/markdown/serializer';
 import {
   harvestPageFramePdf,
@@ -106,6 +111,7 @@ export class PageFrameElement
   // `null` is a free-form page: frames from before paper sizes, or ones dragged to a custom width.
   private _pagePreset: PagePreset | null = null;
   private _showPageNumbers = false;
+  private _lineSpacing: LineSpacing = DEFAULT_LINE_SPACING;
   private _displayName: string;
   private _pageLayout: PageFrameLayout;
   private _editing = false;
@@ -231,6 +237,7 @@ export class PageFrameElement
       pageMargin: this._pageMargin,
       pagePreset: this._pagePreset,
       showPageNumbers: this._showPageNumbers,
+      lineSpacing: this._lineSpacing,
       [CONTENT_FORMAT_KEY]: PAGE_FRAME_CONTENT_FORMAT,
     };
   }
@@ -274,6 +281,9 @@ export class PageFrameElement
       showPageNumbers: (v) => {
         this._showPageNumbers = v === true;
       },
+      lineSpacing: (v) => {
+        this._lineSpacing = normalizeLineSpacing(v) ?? DEFAULT_LINE_SPACING;
+      },
     });
   }
 
@@ -294,6 +304,10 @@ export class PageFrameElement
   }
   public get showPageNumbers(): boolean {
     return this._showPageNumbers;
+  }
+  /** Default for blocks without their own override. */
+  public get lineSpacing(): LineSpacing {
+    return this._lineSpacing;
   }
   public get pageGeometry(): PageGeometry {
     return {
@@ -363,6 +377,14 @@ export class PageFrameElement
   public setShowPageNumbers(show: boolean): void {
     this._showPageNumbers = show;
     this.syncToYMap({ showPageNumbers: show });
+    this.onRedrawNeeded?.();
+  }
+  public setLineSpacing(spacing: LineSpacing): void {
+    if (spacing === this._lineSpacing) {
+      return;
+    }
+    this._lineSpacing = spacing;
+    this.syncToYMap({ lineSpacing: spacing });
     this.onRedrawNeeded?.();
   }
   public get numPages(): number {
@@ -581,17 +603,13 @@ export class PageFrameElement
         checked: this._pageLayout === 'continuous',
         onSelect: () => this.setPageLayout('continuous'),
       },
-      ...(this._pageLayout === 'vertical'
-        ? [
-            {
-              id: 'page-setup',
-              label: strings.pageSetup,
-              icon: PageSetupIcon,
-              separatorBefore: true,
-              onSelect: () => this._uiServices?.openPageSetupDialog(this),
-            },
-          ]
-        : []),
+      {
+        id: 'page-setup',
+        label: strings.pageSetup,
+        icon: PageSetupIcon,
+        separatorBefore: true,
+        onSelect: () => this._uiServices?.openPageSetupDialog(this),
+      },
       {
         id: 'export',
         label: strings.export,

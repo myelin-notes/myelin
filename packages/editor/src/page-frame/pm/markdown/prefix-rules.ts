@@ -1,6 +1,7 @@
 import { InputRule, inputRules } from 'prosemirror-inputrules';
 import type { Attrs, NodeType, Schema } from 'prosemirror-model';
 import type { Plugin } from 'prosemirror-state';
+import { withLineSpacing } from '../line-spacing';
 import type { BlockPrefixMatch } from './types';
 
 function paragraphTypeInputRule(
@@ -20,7 +21,9 @@ function paragraphTypeInputRule(
     }
     return state.tr
       .delete(start, end)
-      .setBlockType(start, start, type, getAttrs?.(match));
+      .setBlockType(start, start, type, (node) =>
+        withLineSpacing(node, type, getAttrs?.(match)),
+      );
   });
 }
 
@@ -60,6 +63,7 @@ export function buildPrefixMarkdownRules(schema: Schema) {
         return state.tr
           .delete(start, end)
           .setNodeMarkup($from.before(), undefined, {
+            ...$from.parent.attrs,
             calloutType: match[1].toLowerCase(),
           });
       },
@@ -73,12 +77,14 @@ export function buildPrefixMarkdownRules(schema: Schema) {
       ) {
         return null;
       }
-      return state.tr
-        .delete(start, end)
-        .setNodeMarkup($from.before(), schema.nodes.checkListItem, {
+      return state.tr.delete(start, end).setNodeMarkup(
+        $from.before(),
+        schema.nodes.checkListItem,
+        withLineSpacing(node, schema.nodes.checkListItem, {
           checked: match[1].toLowerCase() === 'x',
           indent: node.attrs.indent ?? 0,
-        });
+        }),
+      );
     }),
   ];
 }

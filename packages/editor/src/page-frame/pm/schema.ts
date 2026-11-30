@@ -1,11 +1,29 @@
-import { type MarkSpec, type NodeSpec, Schema } from 'prosemirror-model';
+import {
+  type MarkSpec,
+  type NodeSpec,
+  type Node as ProseMirrorNode,
+  Schema,
+} from 'prosemirror-model';
 import { tableNodes } from 'prosemirror-tables';
 import { ADAPTIVE_INK } from '../../canvas-theme';
 import { calloutLabel } from '../callouts';
+import { LINE_SPACING_ATTRIBUTE, normalizeLineSpacing } from '../line-spacing';
 import { noteLinkLabel } from '../note-link/label';
 
 /** CSS the adaptive-ink hex renders as; see the `textColor` mark. */
 const INK_VAR = 'var(--text-primary)';
+
+// `null` follows the frame's default spacing.
+const lineSpacingAttr = { lineSpacing: { default: null } };
+
+function lineSpacingDOMAttrs(node: ProseMirrorNode): Record<string, string> {
+  const spacing = node.attrs.lineSpacing as string | null;
+  return spacing ? { [LINE_SPACING_ATTRIBUTE]: spacing } : {};
+}
+
+function parseLineSpacing(dom: HTMLElement) {
+  return normalizeLineSpacing(dom.getAttribute(LINE_SPACING_ATTRIBUTE));
+}
 
 const doc: NodeSpec = {
   content: 'block+',
@@ -14,32 +32,40 @@ const doc: NodeSpec = {
 const paragraph: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
-  toDOM() {
-    return ['p', 0];
+  attrs: lineSpacingAttr,
+  toDOM(node) {
+    return ['p', lineSpacingDOMAttrs(node), 0];
   },
-  parseDOM: [{ tag: 'p' }],
+  parseDOM: [
+    {
+      tag: 'p',
+      getAttrs: (dom) => ({ lineSpacing: parseLineSpacing(dom) }),
+    },
+  ],
 };
 
 const heading: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
-  attrs: { level: { default: 1 } },
+  attrs: { level: { default: 1 }, ...lineSpacingAttr },
   defining: true,
   toDOM(node) {
-    return [`h${node.attrs.level}`, 0];
+    return [`h${node.attrs.level}`, lineSpacingDOMAttrs(node), 0];
   },
-  parseDOM: [
-    { tag: 'h1', attrs: { level: 1 } },
-    { tag: 'h2', attrs: { level: 2 } },
-    { tag: 'h3', attrs: { level: 3 } },
-  ],
+  parseDOM: ([1, 2, 3] as const).map((level) => ({
+    tag: `h${level}`,
+    getAttrs: (dom: HTMLElement) => ({
+      level,
+      lineSpacing: parseLineSpacing(dom),
+    }),
+  })),
 };
 
 const bulletListItem: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
   defining: true,
-  attrs: { indent: { default: 0 } },
+  attrs: { indent: { default: 0 }, ...lineSpacingAttr },
   toDOM(node) {
     const indent = node.attrs.indent as number;
     return [
@@ -47,6 +73,7 @@ const bulletListItem: NodeSpec = {
       {
         class: 'bullet-list-item',
         ...(indent > 0 ? { 'data-indent': indent } : {}),
+        ...lineSpacingDOMAttrs(node),
       },
       ['span', 0],
     ];
@@ -56,7 +83,10 @@ const bulletListItem: NodeSpec = {
       tag: 'div.bullet-list-item',
       getAttrs(dom) {
         const el = dom as HTMLElement;
-        return { indent: Number(el.getAttribute('data-indent')) || 0 };
+        return {
+          indent: Number(el.getAttribute('data-indent')) || 0,
+          lineSpacing: parseLineSpacing(el),
+        };
       },
     },
     {
@@ -73,7 +103,7 @@ const orderedListItem: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
   defining: true,
-  attrs: { order: { default: 1 }, indent: { default: 0 } },
+  attrs: { order: { default: 1 }, indent: { default: 0 }, ...lineSpacingAttr },
   toDOM(node) {
     const indent = node.attrs.indent as number;
     return [
@@ -82,6 +112,7 @@ const orderedListItem: NodeSpec = {
         class: 'ordered-list-item',
         'data-order': node.attrs.order,
         ...(indent > 0 ? { 'data-indent': indent } : {}),
+        ...lineSpacingDOMAttrs(node),
       },
       ['span', 0],
     ];
@@ -94,6 +125,7 @@ const orderedListItem: NodeSpec = {
         return {
           order: Number(el.getAttribute('data-order')) || 1,
           indent: Number(el.getAttribute('data-indent')) || 0,
+          lineSpacing: parseLineSpacing(el),
         };
       },
     },
@@ -117,7 +149,11 @@ const checkListItem: NodeSpec = {
   content: 'inline*',
   group: 'block textblock',
   defining: true,
-  attrs: { checked: { default: false }, indent: { default: 0 } },
+  attrs: {
+    checked: { default: false },
+    indent: { default: 0 },
+    ...lineSpacingAttr,
+  },
   toDOM(node) {
     const checked = node.attrs.checked === true;
     const indent = node.attrs.indent as number;
@@ -127,6 +163,7 @@ const checkListItem: NodeSpec = {
         class: 'check-list-item',
         'data-checked': checked ? 'true' : 'false',
         ...(indent > 0 ? { 'data-indent': indent } : {}),
+        ...lineSpacingDOMAttrs(node),
       },
       [
         'input',
@@ -148,6 +185,7 @@ const checkListItem: NodeSpec = {
         return {
           checked: el.getAttribute('data-checked') === 'true',
           indent: Number(el.getAttribute('data-indent')) || 0,
+          lineSpacing: parseLineSpacing(el),
         };
       },
     },
@@ -173,7 +211,7 @@ const blockquote: NodeSpec = {
   group: 'block textblock',
   defining: true,
   // `null` for a plain quote; otherwise the callout kind, e.g. `note` or `warning`.
-  attrs: { calloutType: { default: null } },
+  attrs: { calloutType: { default: null }, ...lineSpacingAttr },
   toDOM(node) {
     const type = node.attrs.calloutType as string | null;
     return type
@@ -183,10 +221,11 @@ const blockquote: NodeSpec = {
             class: 'pm-callout',
             'data-callout-type': type,
             'data-callout-label': calloutLabel(type),
+            ...lineSpacingDOMAttrs(node),
           },
           0,
         ]
-      : ['blockquote', 0];
+      : ['blockquote', lineSpacingDOMAttrs(node), 0];
   },
   parseDOM: [
     {
@@ -195,6 +234,7 @@ const blockquote: NodeSpec = {
         return {
           calloutType:
             (dom as HTMLElement).getAttribute('data-callout-type') || null,
+          lineSpacing: parseLineSpacing(dom as HTMLElement),
         };
       },
     },

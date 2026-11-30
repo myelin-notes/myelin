@@ -976,6 +976,11 @@ const zhHans: typeof en = {
       serif: '衬线',
       mono: '等宽',
       custom: '自定义',
+      lineSpacing: '行距',
+      lineSpacingCompact: '紧凑',
+      lineSpacingNormal: '正常',
+      lineSpacingRelaxed: '宽松',
+      lineSpacingDouble: '双倍',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,

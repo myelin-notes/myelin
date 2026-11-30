@@ -1036,6 +1036,11 @@ const fr: typeof en = {
       serif: 'Serif',
       mono: 'Mono',
       custom: 'Personnalisée',
+      lineSpacing: 'Interligne',
+      lineSpacingCompact: 'Compact',
+      lineSpacingNormal: 'Normal',
+      lineSpacingRelaxed: 'Aéré',
+      lineSpacingDouble: 'Double',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,

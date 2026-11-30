@@ -74,6 +74,7 @@ describe('math shortcuts', () => {
       .firstChild!;
     expect(paragraph.toJSON()).toEqual({
       type: 'paragraph',
+      attrs: { lineSpacing: null },
       content: [
         { type: 'text', text: 'area ' },
         {

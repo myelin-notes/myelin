@@ -29,6 +29,7 @@ import {
   removeStyleIfPresent,
   setStyleIfChanged,
 } from '../../utils/style-cache';
+import { LINE_SPACING_ATTRIBUTE } from '../line-spacing';
 import type {
   NoteLinkPreview,
   NoteLinkPreviewTarget,
@@ -228,6 +229,9 @@ function syncEditorLayout(refs: FrameRefs, pageLayout: PageFrameLayout): void {
   const geometry = `${contentHeight}:${frame.pageMargin}`;
   if (contentDiv.getAttribute(PAGE_GEOMETRY_ATTRIBUTE) !== geometry) {
     contentDiv.setAttribute(PAGE_GEOMETRY_ATTRIBUTE, geometry);
+  }
+  if (contentDiv.getAttribute(LINE_SPACING_ATTRIBUTE) !== frame.lineSpacing) {
+    contentDiv.setAttribute(LINE_SPACING_ATTRIBUTE, frame.lineSpacing);
   }
   setStyleIfChanged(contentDiv, 'padding', `${frame.pageMargin}px`);
   setStyleIfChanged(contentDiv, '--pm-content-height', `${contentHeight}px`);

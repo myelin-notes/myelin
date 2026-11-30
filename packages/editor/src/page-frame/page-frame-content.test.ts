@@ -62,7 +62,7 @@ describe('page-frame content shape', () => {
       content: [
         {
           type: 'blockquote',
-          attrs: { calloutType: 'info' },
+          attrs: { calloutType: 'info', lineSpacing: null },
           content: [
             { type: 'text', text: 'Info', marks: [{ type: 'bold' }] },
             { type: 'hardBreak' },
@@ -119,6 +119,7 @@ describe('page-frame content shape', () => {
     expect(paragraphJson).toEqual(
       expect.objectContaining({
         type: 'paragraph',
+        attrs: { lineSpacing: null },
         content: expect.arrayContaining([
           { type: 'text', text: 'Hello ' },
           { type: 'text', text: 'bold', marks: [{ type: 'bold' }] },
@@ -158,22 +159,22 @@ describe('page-frame content shape', () => {
       content: [
         {
           type: 'checkListItem',
-          attrs: { checked: false, indent: 0 },
+          attrs: { checked: false, indent: 0, lineSpacing: null },
           content: [{ type: 'text', text: 'open item' }],
         },
         {
           type: 'checkListItem',
-          attrs: { checked: true, indent: 0 },
+          attrs: { checked: true, indent: 0, lineSpacing: null },
           content: [{ type: 'text', text: 'done item' }],
         },
         {
           type: 'checkListItem',
-          attrs: { checked: true, indent: 1 },
+          attrs: { checked: true, indent: 1, lineSpacing: null },
           content: [{ type: 'text', text: 'nested done' }],
         },
         {
           type: 'checkListItem',
-          attrs: { checked: false, indent: 0 },
+          attrs: { checked: false, indent: 0, lineSpacing: null },
         },
       ],
     });
@@ -212,6 +213,7 @@ describe('page-frame content shape', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {
@@ -250,6 +252,7 @@ describe('page-frame content shape', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             {
               type: 'text',
@@ -278,6 +281,7 @@ describe('page-frame content shape', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             {
               type: 'text',

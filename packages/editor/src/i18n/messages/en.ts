@@ -1015,6 +1015,11 @@ const en = {
       serif: 'Serif',
       mono: 'Mono',
       custom: 'Custom',
+      lineSpacing: 'Line spacing',
+      lineSpacingCompact: 'Compact',
+      lineSpacingNormal: 'Normal',
+      lineSpacingRelaxed: 'Relaxed',
+      lineSpacingDouble: 'Double',
     },
     statusBar: {
       fps: (fps: number) => `${fps} fps`,

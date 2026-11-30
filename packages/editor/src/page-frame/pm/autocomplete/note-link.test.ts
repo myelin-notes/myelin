@@ -102,6 +102,7 @@ describe('buildSelectNoteLinkAutocompleteTransaction', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {
@@ -154,6 +155,7 @@ describe('buildSelectNoteLinkAutocompleteTransaction', () => {
       content: [
         {
           type: 'paragraph',
+          attrs: { lineSpacing: null },
           content: [
             { type: 'text', text: 'See ' },
             {
