@@ -74,25 +74,32 @@
   top: 6px;
   right: 32px;
   z-index: 1;
-  width: 9em;
+  box-sizing: content-box;
+  max-width: 16ch;
   height: 20px;
   padding: 0 6px;
   border: none;
   border-radius: var(--radius-md, 6px);
-  background: transparent;
-  color: var(--text-muted);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
   font: inherit;
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 11px;
-  text-align: right;
   outline: none;
+  cursor: text;
+}
+
+.pm-editor .ProseMirror .pm-code-block__language::placeholder {
+  color: var(--text-muted);
 }
 
 .pm-editor .ProseMirror .pm-code-block__language:hover,
 .pm-editor .ProseMirror .pm-code-block__language:focus {
-  background: var(--bg-surface);
   color: var(--text-primary);
-  text-align: left;
+}
+
+.pm-editor .ProseMirror .pm-code-block__language:focus {
+  box-shadow: 0 0 0 1px var(--border-divider);
 }
 
 .pm-editor .ProseMirror .pm-mermaid-block-source .pm-code-block__language {

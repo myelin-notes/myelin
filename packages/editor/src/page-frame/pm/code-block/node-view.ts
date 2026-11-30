@@ -26,7 +26,7 @@ import {
 import { PAGE_GEOMETRY_ATTRIBUTE } from '../pagination/invalidation-controller';
 import { blockRunLanguage, collectRunSource } from './concat';
 import type { CodeBlockEditor, CodeBlockEditorBoundaryInput } from './editor';
-import { createLanguageField } from './language-field';
+import { createLanguageField, setLanguageFieldValue } from './language-field';
 import { CodeBlockRunView } from './run-view';
 import {
   type CodeBlockExternalSelection,
@@ -114,7 +114,7 @@ export class CodeBlockNodeView implements NodeView {
     this.view.dom.addEventListener('mousedown', this.handleViewMouseDown, true);
 
     this.languageField = createLanguageField(this.view, this.getPos);
-    this.languageField.value = this.node.attrs.language ?? '';
+    setLanguageFieldValue(this.languageField, this.node.attrs.language ?? '');
     this.dom.appendChild(this.languageField);
 
     this.editorEl = document.createElement('div');
@@ -165,7 +165,7 @@ export class CodeBlockNodeView implements NodeView {
       this.languageField.value !== language &&
       document.activeElement !== this.languageField
     ) {
-      this.languageField.value = language;
+      setLanguageFieldValue(this.languageField, language);
     }
 
     if (!this.editor) {
@@ -321,13 +321,36 @@ export class CodeBlockNodeView implements NodeView {
   }
 
   private handleBoundaryKeyDown(event: CodeBlockEditorBoundaryInput): void {
-    if (!this.editor || !shouldExitOnEnter(this.editor, event)) {
+    if (!this.editor) {
+      return;
+    }
+    if (event.key === 'Backspace' && this.editor.getValue() === '') {
+      event.preventDefault();
+      event.stopPropagation();
+      this.replaceWithParagraph();
+      return;
+    }
+    if (!shouldExitOnEnter(this.editor, event)) {
       return;
     }
 
     event.preventDefault();
     event.stopPropagation();
     exitBlockDroppingBlankLines(this.view, this.getPos, this.node);
+  }
+
+  // Backspace in an empty block turns it back into the paragraph it was typed from.
+  private replaceWithParagraph(): void {
+    const pos = this.getPos();
+    const tr = this.view.state.tr.replaceWith(
+      pos,
+      pos + this.node.nodeSize,
+      this.view.state.schema.nodes.paragraph.create(),
+    );
+    this.view.dispatch(
+      tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView(),
+    );
+    this.view.focus();
   }
 
   private maybeEscape(

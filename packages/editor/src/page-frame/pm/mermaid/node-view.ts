@@ -6,7 +6,10 @@ import type {
   CodeBlockEditor,
   CodeBlockEditorBoundaryInput,
 } from '../code-block/editor';
-import { createLanguageField } from '../code-block/language-field';
+import {
+  createLanguageField,
+  setLanguageFieldValue,
+} from '../code-block/language-field';
 import {
   exitBlockDroppingBlankLines,
   shouldExitOnEnter,
@@ -110,7 +113,7 @@ export class MermaidBlockNodeView implements NodeView {
     this.source = document.createElement('div');
     this.source.className = 'pm-mermaid-block-source';
     this.languageField = createLanguageField(this.view, this.getPos);
-    this.languageField.value = node.attrs.language ?? '';
+    setLanguageFieldValue(this.languageField, node.attrs.language ?? '');
     this.source.appendChild(this.languageField);
 
     this.dom.append(this.preview, this.source);
