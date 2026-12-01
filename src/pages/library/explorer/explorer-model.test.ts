@@ -320,4 +320,15 @@ describe('ExplorerModel', () => {
       ).map((node) => node.id),
     ).toEqual(['folder-a', 'folder-b', 'file']);
   });
+
+  it('sorts numbers in names by value', () => {
+    const names = ['Lecture 11', 'Lecture 2', 'Lecture 1', 'Lecture 3'];
+    const nodes = names.map((name) => file(name, name, null));
+    expect(
+      sortExplorerNodes(nodes, 'name-asc').map((node) => node.name),
+    ).toEqual(['Lecture 1', 'Lecture 2', 'Lecture 3', 'Lecture 11']);
+    expect(
+      sortExplorerNodes(nodes, 'name-desc').map((node) => node.name),
+    ).toEqual(['Lecture 11', 'Lecture 3', 'Lecture 2', 'Lecture 1']);
+  });
 });

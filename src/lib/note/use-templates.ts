@@ -6,6 +6,7 @@ import {
   type VFSFileNode,
   type VFSNodeId,
 } from '@/lib/sync';
+import { compareNames } from '@/pages/library/explorer/explorer-model';
 
 const logger = new Logger('Templates');
 
@@ -31,7 +32,7 @@ export function useTemplates(): TemplatesState {
         const root = await repository.getTemplatesRoot();
         const templates = root
           ? (await repository.listDirectory(root.id))[1].sort((a, b) =>
-              a.name.localeCompare(b.name),
+              compareNames(a.name, b.name),
             )
           : [];
         if (!cancelled) {

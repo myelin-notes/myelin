@@ -107,6 +107,13 @@ export async function resolveExplorerSetupState(
     : 'setup-required';
 }
 
+const nameCollator = new Intl.Collator(undefined, { numeric: true });
+
+/** Natural name order: "Lecture 2" sorts before "Lecture 11". */
+export function compareNames(left: string, right: string): number {
+  return nameCollator.compare(left, right);
+}
+
 export function compareExplorerNodes(
   left: VFSNode,
   right: VFSNode,
@@ -120,9 +127,9 @@ export function compareExplorerNodes(
   }
   switch (sortMode) {
     case 'name-asc':
-      return left.name.localeCompare(right.name);
+      return compareNames(left.name, right.name);
     case 'name-desc':
-      return right.name.localeCompare(left.name);
+      return compareNames(right.name, left.name);
     case 'modified':
       return right.modifiedAt - left.modifiedAt;
     case 'created':
