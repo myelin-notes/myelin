@@ -363,6 +363,39 @@ describe('SelectTool', () => {
     expect(frame.offset).toEqual({ x: 0, y: 0 });
   });
 
+  it.each([
+    'pen',
+    'touch',
+  ])('selects a shape by %s marquee but not by tapping or dragging it', (pointerType) => {
+    const { shape } = makeShape();
+    const start = { x: 50, y: 30 };
+    const { canvas } = makeCanvas([shape], start);
+    const tool = new SelectTool(() => catalogs.en);
+    const event = { pointerType } as PointerEvent;
+
+    tool.start(canvas, event);
+    tool.finish(canvas, event);
+    expect(shape.isSelected).toBe(false);
+
+    tool.start(canvas, event);
+    tool.update(canvas, event, { x: 200, y: 200 });
+    tool.finish(canvas, event);
+    expect(shape.isSelected).toBe(true);
+    expect(shape.offset).toEqual({ x: 0, y: 0 });
+  });
+
+  it('selects a shape by mouse click', () => {
+    const { shape } = makeShape();
+    const { canvas } = makeCanvas([shape], { x: 50, y: 30 });
+    const tool = new SelectTool(() => catalogs.en);
+    const event = { pointerType: 'mouse' } as PointerEvent;
+
+    tool.start(canvas, event);
+    tool.finish(canvas, event);
+
+    expect(shape.isSelected).toBe(true);
+  });
+
   it('selects an ordinary element as soon as the marquee overlaps it', () => {
     const { image } = makeImageElement('image', 100, 100);
     const start = { x: 90, y: 90 };

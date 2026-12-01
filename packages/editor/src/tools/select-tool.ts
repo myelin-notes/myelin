@@ -264,9 +264,19 @@ export class SelectTool implements ITool {
     }
 
     // 3. Hit-test elements (topmost first), cycle on repeated clicks
+    // Pen and touch reach ink only by marquee or lasso, like notes apps: a stray tap among
+    // handwriting would otherwise select a stroke.
+    const inkTapThrough =
+      event.pointerType === 'pen' || event.pointerType === 'touch';
     const hits: DrawableElement[] = [];
     for (let i = canvas.elements.length - 1; i >= 0; i--) {
       const e = canvas.elements[i];
+      if (
+        inkTapThrough &&
+        (e.type === ElementType.STROKE || e.type === ElementType.SHAPE)
+      ) {
+        continue;
+      }
       if (e.containsPoint(point)) {
         hits.push(e);
       }
