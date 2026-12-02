@@ -34,6 +34,7 @@ import {
 import { importStoragePath } from '@/pages/library/import/files';
 import { anchorElements } from './anchor-writes';
 import { roundBounds } from './bounds';
+import { CODE_RUNNER_GUIDE } from './code-runner-guide';
 import {
   DEFAULT_STROKE_COLOR,
   DEFAULT_STROKE_SIZE,
@@ -324,7 +325,7 @@ const PARENT_FOLDER_PROPERTY = {
 const MARKDOWN_PROPERTY = {
   type: 'string',
   description:
-    'Page frame body as Markdown. Supported: ATX headings, paragraphs, "- " and "1. " lists (indent nested items by two spaces), "- [ ]" / "- [x]" tasks, blockquotes and "> [!note]" callouts, fenced code blocks, "$$" math blocks and "$...$" inline math, pipe tables, "---" rules, **bold**, *italic*, <u>underline</u>, ~~strikethrough~~, `code`, [links](url), wiki-style "[[Note Title]]" or "[[Note Title#Page Frame]]" links to other Myelin notes (resolved against note titles at import time), and "![alt](/Folder/image.png)" on its own line to show a library image or video inline - get that line from import_file. Anything else is imported as plain text.',
+    'Page frame body as Markdown. Supported: ATX headings, paragraphs, "- " and "1. " lists (indent nested items by two spaces), "- [ ]" / "- [x]" tasks, blockquotes and "> [!note]" callouts, fenced code blocks (the user can run these; call read_code_runner_guide before writing code meant to run), "$$" math blocks and "$...$" inline math, pipe tables, "---" rules, **bold**, *italic*, <u>underline</u>, ~~strikethrough~~, `code`, [links](url), wiki-style "[[Note Title]]" or "[[Note Title#Page Frame]]" links to other Myelin notes (resolved against note titles at import time), and "![alt](/Folder/image.png)" on its own line to show a library image or video inline - get that line from import_file. Anything else is imported as plain text.',
 };
 
 function positionProperties(subject: string): Record<string, unknown> {
@@ -561,6 +562,12 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     description:
       'Read everything textual in one note at once: the same inventory as read_note, plus the complete Markdown of every page frame and the full text of every canvas text and LaTeX element. Images and strokes contribute no text, and PDF text is left to read_pdf; none of them add content here. Prefer read_note plus a targeted reader when the note is large, since this response is not paginated or truncated and can be very long.',
     inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
+  },
+  {
+    name: 'read_code_runner_guide',
+    description:
+      'Return how the user runs fenced code blocks in Myelin: supported languages, how Python output is displayed, and which plotting and interactive libraries work. Call it before writing code meant to run, especially charts, widgets, or anything interactive.',
+    inputSchema: textSchema({}),
   },
   {
     name: 'create_page_frame',
@@ -1268,6 +1275,7 @@ export class McpToolService {
       read_strokes: (input) => this.readStrokes(input),
       read_note_full: (input) => this.readNoteFull(input),
       screenshot_canvas: (input) => this.screenshotCanvas(input),
+      read_code_runner_guide: async () => ({ guide: CODE_RUNNER_GUIDE }),
       create_page_frame: (input) => this.createPageFrame(input),
       replace_page_frame_markdown: (input) =>
         this.replacePageFrameMarkdown(input),
