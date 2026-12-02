@@ -19,6 +19,7 @@ use yrs::{Any, Array, Doc, Map, Out, ReadTxn, Transact};
 pub enum FlagEdit {
     Remove,
     SetType { flag_type_id: String },
+    Rename { label: String },
 }
 
 fn apply(doc: &Doc, ids: &HashSet<String>, edit: &FlagEdit) -> usize {
@@ -46,6 +47,9 @@ fn apply(doc: &Doc, ids: &HashSet<String>, edit: &FlagEdit) -> usize {
             FlagEdit::Remove => elements.remove(&mut txn, *index),
             FlagEdit::SetType { flag_type_id } => {
                 element.insert(&mut txn, "flagTypeId", flag_type_id.as_str());
+            }
+            FlagEdit::Rename { label } => {
+                element.insert(&mut txn, "label", label.as_str());
             }
         }
     }

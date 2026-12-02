@@ -1137,6 +1137,7 @@ const en = {
       todo: 'To-do',
       review: 'Review',
       newFlag: 'New flag',
+      addType: 'Add flag type',
       edit: 'Edit flag',
       remove: 'Delete flag',
       name: 'Flag name',

@@ -1014,25 +1014,20 @@ export class NativeRepository implements Repository {
       repoId: noteContentIndex.repoIdFor(this),
       sources,
     });
-    return flags.map(({ nodeId, id, label, flagTypeId }) => {
+    return flags.flatMap(({ nodeId, id, label, flagTypeId }) => {
       const note = manifest.nodes[nodeId];
-      const folderPath: string[] = [];
+      if (note?.type !== 'file') {
+        return [];
+      }
+      const folders: VFSFolderNode[] = [];
       for (
-        let folder = note && manifest.nodes[note.parentId ?? ''];
-        folder;
+        let folder = manifest.nodes[note.parentId ?? ''];
+        folder?.type === 'folder';
         folder = manifest.nodes[folder.parentId ?? '']
       ) {
-        folderPath.unshift(folder.name);
+        folders.unshift(folder);
       }
-      return {
-        noteId: nodeId,
-        noteName: note?.name ?? '',
-        folderPath,
-        noteModifiedAt: note?.modifiedAt ?? 0,
-        id,
-        label,
-        flagTypeId,
-      };
+      return [{ noteId: nodeId, note, folders, id, label, flagTypeId }];
     });
   }
 

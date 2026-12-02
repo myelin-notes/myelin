@@ -30,21 +30,15 @@ const logger = new Logger('FlagTypeOptions');
 const rowButtonClass =
   'flex pointer-coarse:size-8 size-6 shrink-0 cursor-pointer items-center justify-center rounded-md border-none bg-transparent text-text-muted transition-colors hover:text-text-primary';
 
-export function FlagTypeOptions({
-  option,
-}: {
-  option: Extract<ToolOption, { type: 'flag' }>;
-}) {
+export function useFlagTypeActions(onFlagsRemoved?: () => void) {
   const strings = useMessages();
   const labels = strings.canvas.flagTypes;
   const repository = useRepository();
   const { types, setTypes } = useFlagTypes();
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<{
     type: FlagType;
     flags: NoteFlag[];
   } | null>(null);
-  const active = resolveFlagType(types, option.value);
 
   const save = (next: FlagType[]) => {
     setTypes(next).catch((error) => {
@@ -55,6 +49,19 @@ export function FlagTypeOptions({
     save(
       types.map((type) => (type.id === id ? { ...type, ...changes } : type)),
     );
+  // `null` when the plan limit sent the user to the upgrade prompt instead.
+  const add = (): string | null => {
+    if (types.length >= planLimit('flagTypes')) {
+      promptUpgrade('limits');
+      return null;
+    }
+    const used = new Set(types.map((type) => type.color));
+    const color =
+      FLAG_COLORS.find((candidate) => !used.has(candidate)) ?? FLAG_COLORS[0];
+    const id = crypto.randomUUID();
+    save([...types, { id, name: labels.newFlag, color }]);
+    return id;
+  };
   // Flags of a deleted type would silently resolve to the first remaining type, so they go too.
   const remove = (type: FlagType) => {
     repository.listFlags().then(
@@ -80,7 +87,10 @@ export function FlagTypeOptions({
     const { type, flags } = pendingRemoval;
     setPendingRemoval(null);
     repository.editFlags(flags, { action: 'remove' }).then(
-      () => save(types.filter((candidate) => candidate.id !== type.id)),
+      () => {
+        save(types.filter((candidate) => candidate.id !== type.id));
+        onFlagsRemoved?.();
+      },
       (error) => {
         logger.error('Failed to delete flags of a removed type', error);
         toast.error(strings.flagsPage.editFailed, {
@@ -89,6 +99,59 @@ export function FlagTypeOptions({
       },
     );
   };
+
+  const removalDialog = (
+    <AlertDialog
+      open={pendingRemoval !== null}
+      onOpenChange={(open) => {
+        if (!open) {
+          setPendingRemoval(null);
+        }
+      }}
+    >
+      <AlertDialogContent>
+        {pendingRemoval && (
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {labels.removeTitle(pendingRemoval.type.name)}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {labels.removeDescription(pendingRemoval.flags.length)}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel>{strings.common.cancel}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={confirmRemoval}>
+            {labels.removeConfirm}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
+  return {
+    types,
+    canAdd: types.length < PLAN_LIMITS.pro.flagTypes,
+    canRemove: types.length > 1,
+    add,
+    update,
+    remove,
+    confirmingRemoval: pendingRemoval !== null,
+    removalDialog,
+  };
+}
+
+export function FlagTypeOptions({
+  option,
+}: {
+  option: Extract<ToolOption, { type: 'flag' }>;
+}) {
+  const labels = useMessages().canvas.flagTypes;
+  const { types, canAdd, canRemove, add, update, remove, removalDialog } =
+    useFlagTypeActions();
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const active = resolveFlagType(types, option.value);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -133,7 +196,7 @@ export function FlagTypeOptions({
               >
                 <Pencil className="size-3" />
               </button>
-              {types.length > 1 && (
+              {canRemove && (
                 <button
                   type="button"
                   onClick={() => remove(type)}
@@ -148,22 +211,15 @@ export function FlagTypeOptions({
           ),
         )}
       </div>
-      {types.length < PLAN_LIMITS.pro.flagTypes && (
+      {canAdd && (
         <button
           type="button"
           onClick={() => {
-            if (types.length >= planLimit('flagTypes')) {
-              promptUpgrade('limits');
-              return;
+            const id = add();
+            if (id) {
+              option.set(id);
+              setEditingId(id);
             }
-            const used = new Set(types.map((type) => type.color));
-            const color =
-              FLAG_COLORS.find((candidate) => !used.has(candidate)) ??
-              FLAG_COLORS[0];
-            const id = crypto.randomUUID();
-            save([...types, { id, name: labels.newFlag, color }]);
-            option.set(id);
-            setEditingId(id);
           }}
           className="flex pointer-coarse:min-h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border-none bg-muted px-2.5 py-1.5 font-medium text-text-secondary text-xs transition-colors hover:bg-card-active hover:text-text-primary"
         >
@@ -171,33 +227,7 @@ export function FlagTypeOptions({
           {labels.newFlag}
         </button>
       )}
-      <AlertDialog
-        open={pendingRemoval !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPendingRemoval(null);
-          }
-        }}
-      >
-        <AlertDialogContent>
-          {pendingRemoval && (
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {labels.removeTitle(pendingRemoval.type.name)}
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {labels.removeDescription(pendingRemoval.flags.length)}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel>{strings.common.cancel}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={confirmRemoval}>
-              {labels.removeConfirm}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {removalDialog}
     </div>
   );
 }

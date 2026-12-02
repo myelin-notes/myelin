@@ -1,4 +1,8 @@
-import type { VFSNodeId } from '@myelin/editor/sync/repo/types';
+import type {
+  VFSFileNode,
+  VFSFolderNode,
+  VFSNodeId,
+} from '@myelin/editor/sync/repo/types';
 
 export * from '@myelin/editor/sync/repo/types';
 
@@ -9,10 +13,9 @@ export interface NoteIndexItem {
 
 export interface NoteFlag {
   noteId: VFSNodeId;
-  noteName: string;
-  /** Names of the folders above the note, outermost first. */
-  folderPath: string[];
-  noteModifiedAt: number;
+  note: VFSFileNode;
+  /** Folders above the note, outermost first. */
+  folders: VFSFolderNode[];
   id: string;
   /** Empty when the flag was placed away from any PDF page or page frame. */
   label: string;
@@ -22,7 +25,8 @@ export interface NoteFlag {
 
 export type FlagEdit =
   | { action: 'remove' }
-  | { action: 'set-type'; flagTypeId: string };
+  | { action: 'set-type'; flagTypeId: string }
+  | { action: 'rename'; label: string };
 
 export interface RenameReferencesRequest {
   sourceIds: readonly VFSNodeId[];

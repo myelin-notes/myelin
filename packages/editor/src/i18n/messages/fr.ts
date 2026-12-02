@@ -1161,6 +1161,7 @@ const fr: typeof en = {
       todo: 'À faire',
       review: 'À revoir',
       newFlag: 'Nouveau drapeau',
+      addType: 'Ajouter un type de drapeau',
       edit: 'Modifier le drapeau',
       remove: 'Supprimer le drapeau',
       name: 'Nom du drapeau',
