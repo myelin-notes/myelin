@@ -2157,7 +2157,7 @@ async fn native_imports_store_bytes_before_publishing() {
     assert_eq!(read(&engine, "import").await, bytes);
 }
 
-fn flag_summary(doc: &yrs::Doc) -> Vec<(String, f64, String)> {
+fn flag_summary(doc: &yrs::Doc) -> Vec<(String, f64, String, String)> {
     let txn = doc.transact();
     txn.get_array("elements")
         .unwrap()
@@ -2173,7 +2173,7 @@ fn flag_summary(doc: &yrs::Doc) -> Vec<(String, f64, String)> {
             let Some(Out::Any(Any::Number(kind))) = element.get(&txn, "type") else {
                 return None;
             };
-            Some((field("uuid"), kind, field("flagTypeId")))
+            Some((field("uuid"), kind, field("flagTypeId"), field("label")))
         })
         .collect()
 }
@@ -2214,16 +2214,38 @@ async fn native_flag_edits_reach_the_saved_file_and_open_editors() {
         })
         .await
         .unwrap();
+    let (_, renamed) = engine
+        .operate(RepositoryOperation::EditFlags {
+            flag_ids: HashMap::from([("note".into(), HashSet::from(["c".into()]))]),
+            edit: flags::FlagEdit::Rename {
+                label: "Renamed".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let flag = |uuid: &str, kind, flag_type: &str, label: &str| {
+        (
+            uuid.to_owned(),
+            kind,
+            flag_type.to_owned(),
+            label.to_owned(),
+        )
+    };
     let expected = vec![
-        ("a".to_owned(), 1.0, "todo".to_owned()),
-        ("b".to_owned(), 9.0, "review".to_owned()),
-        ("c".to_owned(), 9.0, "todo".to_owned()),
+        flag("a", 1.0, "todo", ""),
+        flag("b", 9.0, "review", ""),
+        flag("c", 9.0, "todo", "Renamed"),
     ];
     // Flag listings read this file without the journal, so the edit must not wait in a delta.
     let saved = fs::read(directory.0.join("data/files/note.myelin")).unwrap();
     assert_eq!(flag_summary(&document::decode(&saved).unwrap()), expected);
     let open_editor = document::decode(&bytes).unwrap();
-    for change in removed.documents.iter().chain(&retyped.documents) {
+    for change in removed
+        .documents
+        .iter()
+        .chain(&retyped.documents)
+        .chain(&renamed.documents)
+    {
         document::apply(&open_editor, &change.bytes).unwrap();
     }
     assert_eq!(flag_summary(&open_editor), expected);

@@ -44,6 +44,7 @@ import { useTabController } from '@/lib/tabs/context';
 import type { ExplorerSortMode } from '@/pages/library/explorer/explorer-model';
 import { FolderGlyph } from '@/pages/library/explorer/templates-folder';
 import { setFlagsFilter, useFlagsFilter } from './filter';
+import { FlagRow } from './flag-row';
 import { buildFlagTree, type FlagEntry, type FlagTreeItem } from './flag-tree';
 import { FlagTypePopover } from './flag-type-popover';
 
@@ -90,7 +91,7 @@ export function FlagsPage() {
   const [editingAnchor, setEditingAnchor] = useState<HTMLElement | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<NoteFlag[] | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: dataVersion and reloadKey are change triggers
   useEffect(() => {
@@ -149,17 +150,18 @@ export function FlagsPage() {
   // Only what is on screen, so flags hidden by a later filter change are never edited.
   const selectedFlags = visible.filter((flag) => selected.has(flagKey(flag)));
 
-  const select = (keys: string[], on: boolean) => {
-    const next = new Set(selected);
-    for (const key of keys) {
-      if (on) {
-        next.add(key);
-      } else {
-        next.delete(key);
+  const select = (keys: string[], on: boolean) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const key of keys) {
+        if (on) {
+          next.add(key);
+        } else {
+          next.delete(key);
+        }
       }
-    }
-    setSelected(next);
-  };
+      return next;
+    });
 
   const toggleCollapsed = (id: string) => {
     const next = new Set(collapsed);
@@ -176,10 +178,19 @@ export function FlagsPage() {
         : [...activeTypeIds, id],
     });
 
-  const applyEdit = (edit: FlagEdit) => {
-    repository.editFlags(selectedFlags, edit).then(
+  const applyEdit = (targets: NoteFlag[], edit: FlagEdit) => {
+    if (edit.action === 'rename') {
+      // Shows the new label at once instead of the old one until the reload lands.
+      setFlags(
+        (current) =>
+          current?.map((flag) =>
+            targets.includes(flag) ? { ...flag, label: edit.label } : flag,
+          ) ?? null,
+      );
+    }
+    repository.editFlags(targets, edit).then(
       () => {
-        setSelected(new Set());
+        select(targets.map(flagKey), false);
         setReloadKey((key) => key + 1);
       },
       (error) => {
@@ -187,6 +198,7 @@ export function FlagsPage() {
         toast.error(labels.editFailed, {
           description: errorDescription(error),
         });
+        setReloadKey((key) => key + 1);
       },
     );
   };
@@ -236,50 +248,26 @@ export function FlagsPage() {
         {!isCollapsed &&
           (item.kind === 'folder'
             ? item.children.map((child) => renderItem(child, depth + 1))
-            : item.entries.map(({ type, flag }, index) => {
-                const isSelected = selected.has(keys[index]);
-                return (
-                  <div
-                    key={keys[index]}
-                    className={cn(
-                      'flex items-center gap-2 rounded-md pl-2 transition-colors hover:bg-hover-tint',
-                      isSelected && 'bg-surface',
-                    )}
-                    style={{ marginLeft: `${(depth + 1) * INDENT_REM}rem` }}
-                  >
-                    <Checkbox
-                      checked={isSelected}
-                      onCheckedChange={(checked) =>
-                        select([keys[index]], checked)
-                      }
-                      aria-label={flag.label || strings.canvas.flags.untitled}
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openNote(
-                          tabController,
-                          {
-                            fileType: 'mcanvas',
-                            id: flag.noteId,
-                            flagId: flag.id,
-                          },
-                          flag.note.name,
-                        )
-                      }
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 pr-2 text-left text-sm text-text-secondary transition-colors hover:text-text-primary"
-                    >
-                      <Flag
-                        className="size-3.5 shrink-0"
-                        style={{ color: type.color, fill: type.color }}
-                      />
-                      <span className="truncate">
-                        {flag.label || strings.canvas.flags.untitled}
-                      </span>
-                    </button>
-                  </div>
-                );
-              }))}
+            : item.entries.map(({ type, flag }, index) => (
+                <FlagRow
+                  key={keys[index]}
+                  flag={flag}
+                  type={type}
+                  types={types}
+                  selected={selected.has(keys[index])}
+                  indentRem={(depth + 1) * INDENT_REM}
+                  onSelect={(checked) => select([keys[index]], checked)}
+                  onOpen={() =>
+                    openNote(
+                      tabController,
+                      { fileType: 'mcanvas', id: flag.noteId, flagId: flag.id },
+                      flag.note.name,
+                    )
+                  }
+                  onEdit={(edit) => applyEdit([flag], edit)}
+                  onDelete={() => setPendingDelete([flag])}
+                />
+              )))}
       </section>
     );
   };
@@ -476,7 +464,7 @@ export function FlagsPage() {
                         <DropdownMenuItem
                           key={type.id}
                           onClick={() =>
-                            applyEdit({
+                            applyEdit(selectedFlags, {
                               action: 'set-type',
                               flagTypeId: type.id,
                             })
@@ -494,7 +482,7 @@ export function FlagsPage() {
                   </DropdownMenu>
                   <button
                     type="button"
-                    onClick={() => setConfirmingDelete(true)}
+                    onClick={() => setPendingDelete(selectedFlags)}
                     className={cn(
                       toolbarButtonClass,
                       'text-destructive hover:text-destructive',
@@ -535,11 +523,18 @@ export function FlagsPage() {
         </div>
       </main>
 
-      <AlertDialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
+      <AlertDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingDelete(null);
+          }
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {labels.deleteTitle(selectedFlags.length)}
+              {labels.deleteTitle(pendingDelete?.length ?? 0)}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {labels.deleteDescription}
@@ -550,8 +545,10 @@ export function FlagsPage() {
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                setConfirmingDelete(false);
-                applyEdit({ action: 'remove' });
+                if (pendingDelete) {
+                  applyEdit(pendingDelete, { action: 'remove' });
+                }
+                setPendingDelete(null);
               }}
             >
               {labels.delete}

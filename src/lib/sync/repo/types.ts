@@ -25,7 +25,8 @@ export interface NoteFlag {
 
 export type FlagEdit =
   | { action: 'remove' }
-  | { action: 'set-type'; flagTypeId: string };
+  | { action: 'set-type'; flagTypeId: string }
+  | { action: 'rename'; label: string };
 
 export interface RenameReferencesRequest {
   sourceIds: readonly VFSNodeId[];
