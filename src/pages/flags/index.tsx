@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ChevronRight, Flag, Search, X } from 'lucide-react';
+import { ChevronRight, Flag, Plus, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { resolveFlagType } from '@myelin/editor/elements/flag-element';
-import { useFlagTypes } from '@myelin/editor/flag-types';
 import { useLocale, useMessages } from '@myelin/editor/i18n';
 import { formatNumber } from '@myelin/editor/i18n/format';
 import type { FlagType } from '@myelin/editor/sync/repo/types';
 import { cn } from '@myelin/editor/utils';
 import { Logger } from '@myelin/shared/logger';
 import { errorDescription } from '@/components/command-palette/utils';
+import { useFlagTypeActions } from '@/components/flag-type-options';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -31,6 +31,7 @@ import { useRepository, useRepositoryStatus } from '@/lib/sync';
 import type { FlagEdit, NoteFlag } from '@/lib/sync/repo/types';
 import { useTabController } from '@/lib/tabs/context';
 import { setFlagsFilter, useFlagsFilter } from './filter';
+import { FlagTypePopover } from './flag-type-popover';
 
 const logger = new Logger('FlagsPage');
 
@@ -54,11 +55,15 @@ export function FlagsPage() {
   const repository = useRepository();
   const { dataVersion } = useRepositoryStatus();
   const tabController = useTabController();
-  const { types } = useFlagTypes();
   const filter = useFlagsFilter();
   const [flags, setFlags] = useState<NoteFlag[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const flagTypes = useFlagTypeActions(() => setReloadKey((key) => key + 1));
+  const { types } = flagTypes;
+  const [editingTypeId, setEditingTypeId] = useState<string | null>(null);
+  const editingType = types.find((type) => type.id === editingTypeId);
+  const [editingAnchor, setEditingAnchor] = useState<HTMLElement | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -204,40 +209,91 @@ export function FlagsPage() {
             {types.map((type) => {
               const active = activeTypeIds.includes(type.id);
               return (
-                <button
+                <span
                   key={type.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => toggleType(type.id)}
-                  className={cn(
-                    chipClass,
-                    active ? 'text-text-primary' : chipOffClass,
-                  )}
-                  style={
-                    active
-                      ? {
-                          borderColor: type.color,
-                          backgroundColor: `color-mix(in srgb, ${type.color} 16%, transparent)`,
-                        }
-                      : undefined
-                  }
+                  ref={type.id === editingTypeId ? setEditingAnchor : undefined}
+                  className="group relative inline-flex"
                 >
-                  {/* Filled only while active, so the icon carries the state too. */}
-                  <Flag
-                    className="size-3.5 shrink-0"
-                    style={{
-                      color: type.color,
-                      fill: active ? type.color : 'none',
-                    }}
-                  />
-                  <span className="max-w-40 truncate">{type.name}</span>
-                  <span className="tabular-nums opacity-70">
-                    {formatNumber(typeCounts.get(type) ?? 0, locale)}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleType(type.id)}
+                    className={cn(
+                      chipClass,
+                      active ? 'text-text-primary' : chipOffClass,
+                    )}
+                    style={
+                      active
+                        ? {
+                            borderColor: type.color,
+                            backgroundColor: `color-mix(in srgb, ${type.color} 16%, transparent)`,
+                          }
+                        : undefined
+                    }
+                  >
+                    {/* Filled only while active, so the icon carries the state too. */}
+                    <Flag
+                      className="size-3.5 shrink-0"
+                      style={{
+                        color: type.color,
+                        fill: active ? type.color : 'none',
+                      }}
+                    />
+                    <span className="max-w-40 truncate">{type.name}</span>
+                    <span className="tabular-nums opacity-70">
+                      {formatNumber(typeCounts.get(type) ?? 0, locale)}
+                    </span>
+                  </button>
+                  {flagTypes.canRemove && (
+                    // Always shown on touch: there's no hover to reveal it.
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (type.id === editingTypeId) {
+                          setEditingTypeId(null);
+                        }
+                        flagTypes.remove(type);
+                      }}
+                      aria-label={`${strings.canvas.flagTypes.remove} ${type.name}`}
+                      title={strings.canvas.flagTypes.remove}
+                      className="absolute -top-1.5 -right-1.5 flex pointer-coarse:size-5 size-4 cursor-pointer items-center justify-center rounded-full bg-card p-0 text-text-secondary pointer-fine:opacity-0 transition-opacity duration-100 hover:text-text-primary pointer-fine:group-focus-within:opacity-100 pointer-fine:group-hover:opacity-100"
+                      style={{
+                        boxShadow:
+                          'inset 0 0 0 0.5px var(--border-ghost), 0 1px 3px rgb(var(--shadow-rgb) / 0.15)',
+                      }}
+                    >
+                      <X className="size-2.5" strokeWidth={2.5} />
+                    </button>
+                  )}
+                </span>
               );
             })}
+            {flagTypes.canAdd && (
+              <button
+                type="button"
+                onClick={() => {
+                  const id = flagTypes.add();
+                  if (id) {
+                    setEditingTypeId(id);
+                  }
+                }}
+                className={cn(chipClass, chipOffClass, 'border-dashed')}
+              >
+                <Plus className="size-3.5 shrink-0" />
+                {strings.canvas.flagTypes.addType}
+              </button>
+            )}
           </div>
+          {editingType && (
+            <FlagTypePopover
+              key={editingType.id}
+              type={editingType}
+              anchor={editingAnchor}
+              onChange={(changes) => flagTypes.update(editingType.id, changes)}
+              onClose={() => setEditingTypeId(null)}
+            />
+          )}
+          {flagTypes.removalDialog}
 
           {visible.length > 0 && (
             <div className="mt-6 flex h-10 items-center gap-2 border-border-subtle border-b px-2">

@@ -1139,6 +1139,7 @@ const tr: typeof en = {
       todo: 'Yapılacak',
       review: 'İncele',
       newFlag: 'Yeni bayrak',
+      addType: 'Bayrak türü ekle',
       edit: 'Bayrağı düzenle',
       remove: 'Bayrağı sil',
       name: 'Bayrak adı',

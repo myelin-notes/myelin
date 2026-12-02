@@ -1099,6 +1099,7 @@ const zhHans: typeof en = {
       todo: '待办',
       review: '待复查',
       newFlag: '新建旗标',
+      addType: '添加旗标类型',
       edit: '编辑旗标',
       remove: '删除旗标',
       name: '旗标名称',

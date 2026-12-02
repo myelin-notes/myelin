@@ -1151,6 +1151,7 @@ const es: typeof en = {
       todo: 'Pendiente',
       review: 'Revisar',
       newFlag: 'Nueva bandera',
+      addType: 'Añadir tipo de bandera',
       edit: 'Editar bandera',
       remove: 'Eliminar bandera',
       name: 'Nombre de la bandera',
