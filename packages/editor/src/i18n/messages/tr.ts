@@ -994,6 +994,7 @@ const tr: typeof en = {
     },
     codeOutput: {
       title: 'Kod çıktısı',
+      detach: 'Kod bloğundan ayır',
       running: 'Çalışıyor',
       stop: 'Durdur',
       stopped: 'Durduruldu',

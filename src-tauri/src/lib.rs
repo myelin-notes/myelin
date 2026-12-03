@@ -7,6 +7,7 @@ mod crash_reports;
 mod error_report;
 mod github_push;
 mod import_files;
+mod iroh_chunks;
 mod iroh_transport;
 mod mcp_server;
 mod native_crash;

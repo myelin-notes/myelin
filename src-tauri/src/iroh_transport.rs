@@ -4,7 +4,6 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use bytes::Bytes;
 use iroh::{
     address_lookup::memory::MemoryLookup, endpoint::presets, protocol::Router, Endpoint, EndpointId,
 };
@@ -18,7 +17,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::{oneshot, Mutex, MutexGuard};
-const GOSSIP_MAX_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
+
+use crate::iroh_chunks::{split, Reassembler, GOSSIP_MAX_MESSAGE_SIZE};
 
 pub struct IrohState {
     runtime: Mutex<Option<IrohRuntime>>,
@@ -220,6 +220,7 @@ impl IrohRuntime {
 
         // Each joined note gets its own receiver task so transport events remain scoped.
         tauri::async_runtime::spawn(async move {
+            let mut reassembler = Reassembler::default();
             let mut peers = HashSet::<EndpointId>::new();
             let mut emit_disconnect_on_exit = false;
 
@@ -237,8 +238,8 @@ impl IrohRuntime {
                                             Ok(update) => {
                                                 let mut data = vec![1];
                                                 data.extend(update);
-                                                if let Err(error) = initial_sender.broadcast(Bytes::from(data)).await {
-                                                    let _ = emit_error(&app_handle, &note_id_owned, &transport_id_owned, error.to_string());
+                                                if let Err(error) = broadcast(&initial_sender, data).await {
+                                                    let _ = emit_error(&app_handle, &note_id_owned, &transport_id_owned, error);
                                                 }
                                             }
                                             Err(error) => { let _ = emit_error(&app_handle, &note_id_owned, &transport_id_owned, error); }
@@ -264,7 +265,9 @@ impl IrohRuntime {
                                 }
                             }
                             Some(Ok(GossipEvent::Received(message))) => {
-                                let data = message.content.to_vec();
+                                let Some(data) = reassembler.push(message.content) else {
+                                    continue;
+                                };
                                 if let Some(handle) = &repository_handle {
                                     if data.first() == Some(&1) {
                                         if let Err(error) = crate::repository_engine::peer_update(&app_handle, handle, &note_id_owned, data[1..].to_vec()).await {
@@ -343,6 +346,18 @@ impl IrohRuntime {
             }
         }
     }
+}
+
+// Gossip closes the peer connection on an oversized message while still reporting success, so every
+// send must go through here.
+async fn broadcast(sender: &GossipSender, data: Vec<u8>) -> Result<(), String> {
+    for frame in split(data)? {
+        sender
+            .broadcast(frame)
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
 }
 
 fn note_topic_id(live_secret: &str, note_id: &str) -> TopicId {
@@ -490,7 +505,7 @@ pub(crate) async fn broadcast_document(
     if let Some(sender) = sender {
         let mut data = vec![1];
         data.extend(update);
-        if let Err(error) = sender.broadcast(Bytes::from(data)).await {
+        if let Err(error) = broadcast(&sender, data).await {
             crate::error_report::report_error(
                 app,
                 "IrohTransport",
@@ -517,7 +532,7 @@ pub async fn iroh_send(
     };
 
     let size = data.len();
-    match sender.broadcast(Bytes::from(data)).await {
+    match broadcast(&sender, data).await {
         Ok(()) => {
             eprintln!("[iroh] broadcast {size} bytes on note {note_id}");
             Ok(())

@@ -2,8 +2,8 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import { VirtualList } from '../../components/virtual-list';
 import { getMessages } from '../../i18n';
 import type {
+  CodeRunOutput,
   CodeRunResult,
-  CodeRunSession,
 } from '../../page-frame/pm/code-block/run-store';
 import { FRAME_FIT_WIDTH, OutputItemView } from './output-item';
 
@@ -60,8 +60,10 @@ function statusText(result: CodeRunResult): string {
 }
 
 interface CodeOutputCardViewProps {
-  /** Run session for this block, or null if it hasn't run in this app session. */
-  session: CodeRunSession | null;
+  /** Live run session or a detached card's saved output; null if there is neither. */
+  output: CodeRunOutput | null;
+  /** Cancels the run; null when nothing is running. */
+  onStop: (() => void) | null;
   /** Forwards a ctrl+wheel event to the viewport; see the wheel effect below. */
   onZoomWheel: (event: WheelEvent) => void;
   /** Reports the size that fits the content whenever it changes. */
@@ -69,22 +71,22 @@ interface CodeOutputCardViewProps {
 }
 
 /**
- * Card body for a {@link CodeOutputElement}. Renders the run session for its block; output is
- * in-memory only, so a card whose block hasn't run yet is empty. Pure props — the element pushes
+ * Card body for a {@link CodeOutputElement}. Pure props — the element pushes
  * store changes through render() imperatively (a useSyncExternalStore subscription inside this
  * flushSync-rendered root executed renders whose commits never reached the DOM). The header is
  * pointer-events: none so dragging it moves the element via the canvas; only the body (text
  * selection, scroll) and the stop button take pointer input, and only under the select tool.
  */
 export function CodeOutputCardView({
-  session,
+  output,
+  onStop,
   onZoomWheel,
   onFitSize,
 }: CodeOutputCardViewProps) {
-  const running = session?.running === true;
-  const items = session?.items ?? [];
-  const result = session?.result ?? null;
-  const dropped = session?.dropped ?? 0;
+  const running = onStop !== null;
+  const items = output?.items ?? [];
+  const result = output?.result ?? null;
+  const dropped = output?.dropped ?? 0;
   const strings = getMessages().canvas.codeOutput;
 
   const cardRef = useRef<HTMLDivElement>(null);
@@ -223,7 +225,7 @@ export function CodeOutputCardView({
     <div ref={cardRef} className="canvas-code-output__card">
       <div className="canvas-code-output__header">
         <span className="canvas-code-output__lang">
-          {session?.language ?? ''}
+          {output?.language ?? ''}
         </span>
         <span
           className={
@@ -234,12 +236,12 @@ export function CodeOutputCardView({
         >
           {running ? strings.running : result ? statusText(result) : ''}
         </span>
-        {running && session ? (
+        {onStop ? (
           <button
             type="button"
             className="canvas-code-output__stop"
             aria-label={strings.stop}
-            onClick={() => session.stop()}
+            onClick={onStop}
           >
             ■
           </button>

@@ -1006,6 +1006,7 @@ const es: typeof en = {
     },
     codeOutput: {
       title: 'Salida del código',
+      detach: 'Separar del bloque de código',
       running: 'Ejecutando',
       stop: 'Detener',
       stopped: 'Detenido',

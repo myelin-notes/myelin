@@ -1,16 +1,26 @@
+import { Unplug as DetachIcon } from 'lucide-react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import type * as Y from 'yjs';
 import { getCanvasPalette } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
-import type { Vector2 } from '../../drawable-canvas';
-import { codeRunStore } from '../../page-frame/pm/code-block/run-store';
+import type { DrawableCanvas, Vector2 } from '../../drawable-canvas';
+import type { Messages } from '../../i18n/messages';
+import {
+  type CodeRunOutput,
+  codeRunStore,
+} from '../../page-frame/pm/code-block/run-store';
 import { PM_EDITOR_CLASS } from '../../page-frame/pm/constants';
 import { mapPmRectToScreen } from '../../page-frame/pm/screen-rect';
 import { AnchorableElement } from '../anchorable-element';
-import { type ResizeHandle, ResizeHandles } from '../drawable-element';
+import {
+  type ResizeHandle,
+  ResizeHandles,
+  type SelectionToolbarItem,
+} from '../drawable-element';
 import { ElementType } from '../element-type';
 import { type CardFitSize, CodeOutputCardView } from './card-view';
+import { trimForStorage } from './output-item';
 
 export const CODE_OUTPUT_DEFAULT_WIDTH = 360;
 export const CODE_OUTPUT_DEFAULT_HEIGHT = 220;
@@ -21,6 +31,8 @@ const MIN_WIDTH = 220;
 const MIN_HEIGHT = 96;
 /** World-px gap between the page frame's edge and an attached card. */
 const ATTACH_GAP = 24;
+/** Shift on detach, so the next run's card, spawned at the attached position, doesn't hide it. */
+const DETACH_NUDGE = 24;
 /** Connector endpoints sit this far in from the corner nearest the run button / card header. */
 const ANCHOR_INSET = 14;
 /** Marching-dash speed while running, in screen px/s along the spline. */
@@ -35,16 +47,19 @@ interface WorldRect {
 
 /**
  * Output card for a code block, linked by `(frameUuid, blockId)` and joined to it by a spline
- * connector drawn in `draw2D`. The run output itself is never persisted: the card renders the
+ * connector drawn in `draw2D`. A linked card's output is never persisted: it renders the
  * live {@link codeRunStore} session for its block and is empty until the block is run again.
+ * {@link detachFromBlock} drops the link and saves the output on the element instead.
  * While `detached` is false the card's offset is re-derived from the block's on-screen rect every
  * frame (in-memory only — Yjs offset is written on drag), so it follows document edits and frame
- * moves; the first user drag detaches it for good.
+ * moves; the first user drag detaches its position for good.
  */
 export class CodeOutputElement extends AnchorableElement {
   private _frameUuid: string;
   private _blockId: string;
+  /** Position only; the block link is severed by `_savedOutput`. */
   private _detached = false;
+  private _savedOutput: CodeRunOutput | null = null;
   /** Size follows content until the user resizes. Fitted sizes stay in memory, like the derived offset. */
   private _autoSize = true;
   private _width = CODE_OUTPUT_DEFAULT_WIDTH;
@@ -113,6 +128,7 @@ export class CodeOutputElement extends AnchorableElement {
       frameUuid: this._frameUuid,
       blockId: this._blockId,
       detached: this._detached,
+      savedOutput: this._savedOutput,
       autoSize: this._autoSize,
       width: this._width,
       height: this._height,
@@ -135,6 +151,10 @@ export class CodeOutputElement extends AnchorableElement {
       detached: (v) => {
         this._detached = v === true;
       },
+      savedOutput: (v) => {
+        this._savedOutput = v as CodeRunOutput | null;
+        this.render();
+      },
       autoSize: (v) => {
         this._autoSize = v !== false;
       },
@@ -147,6 +167,71 @@ export class CodeOutputElement extends AnchorableElement {
         this.render();
       },
     });
+  }
+
+  public override syncFromYMap(keys: Iterable<string>): void {
+    const changed = [...keys];
+    super.syncFromYMap(changed);
+    // Undoing a detach on a card created without the key deletes it.
+    if (changed.includes('savedOutput') && !this.yMap?.has('savedOutput')) {
+      this._savedOutput = null;
+      this.render();
+    }
+  }
+
+  public override getSelectionToolbarItems(
+    strings: Messages,
+    canvas?: DrawableCanvas,
+  ): SelectionToolbarItem[] {
+    const session = codeRunStore.getSession(this._blockId);
+    if (!canvas || !session) {
+      return [];
+    }
+    return [
+      {
+        id: 'detach-output',
+        label: strings.canvas.codeOutput.detach,
+        icon: DetachIcon,
+        disabled: this.locked || session.running,
+        onClick: () => {
+          // Its own undo step, rather than merging into a drag just before it.
+          canvas.ydoc.undoManager.stopCapturing();
+          canvas.transact(() => this.detachFromBlock());
+          canvas.ydoc.undoManager.stopCapturing();
+        },
+      },
+    ];
+  }
+
+  /** Saves the finished run's output on the element and unlinks it, so later runs get a new card. */
+  public detachFromBlock(): void {
+    const session = codeRunStore.getSession(this._blockId);
+    if (!session || session.running) {
+      return;
+    }
+    const nudge = this._detached ? 0 : DETACH_NUDGE;
+    this._savedOutput = {
+      language: session.language,
+      items: session.items.map(trimForStorage),
+      dropped: session.dropped,
+      result: session.result,
+    };
+    this._frameUuid = '';
+    this._blockId = '';
+    this._anchorEditorDom = null;
+    this._anchorBlockDom = null;
+    this._anchorWorldRect = null;
+    this._detached = true;
+    this.syncToYMap({
+      frameUuid: '',
+      blockId: '',
+      detached: true,
+      savedOutput: this._savedOutput,
+      width: this._width,
+      height: this._height,
+    });
+    this.setOffset(this.offset.x + nudge, this.offset.y + nudge);
+    this.render();
   }
 
   // An attached card is pinned at its anchored top-left, so only grow-away handles are offered.
@@ -314,7 +399,7 @@ export class CodeOutputElement extends AnchorableElement {
     ctx.stroke();
     ctx.fillStyle = palette.border;
     const lineCount = Math.min(
-      Math.max(codeRunStore.getSession(this._blockId)?.items.length ?? 0, 1),
+      Math.max(this.output?.items.length ?? 0, 1),
       Math.floor((this._height - 48) / 18),
     );
     for (let i = 0; i < lineCount; i++) {
@@ -373,6 +458,10 @@ export class CodeOutputElement extends AnchorableElement {
 
   /** Refresh the block's world rect; returns the derived attached offset, or null if unresolvable. */
   private syncAnchor(viewport: CanvasViewport): Vector2 | null {
+    if (!this._blockId) {
+      this._anchorWorldRect = null;
+      return null;
+    }
     const editorDom = this.resolveEditorDom();
     const blockDom = this.resolveBlockDom(editorDom);
     // frame > viewport (zoom + scale) > content — same chain screen-rect.ts walks.
@@ -454,14 +543,25 @@ export class CodeOutputElement extends AnchorableElement {
     this._reactRoot = createRoot(root);
     // The card is a pure-props component; live run output reaches it by re-rendering here on
     // every store change for this block (see CodeOutputCardView for why not useSyncExternalStore).
+    let running = codeRunStore.getSession(this._blockId)?.running;
     this._storeUnsubscribe = codeRunStore.subscribe(() => {
       const version = codeRunStore.getVersion(this._blockId);
       if (version !== this._lastStoreVersion) {
         this._lastStoreVersion = version;
         this.render();
+        const nextRunning = codeRunStore.getSession(this._blockId)?.running;
+        if (nextRunning !== running) {
+          running = nextRunning;
+          // Refreshes the selection toolbar, whose detach item depends on the run state.
+          this.onTransformChanged?.();
+        }
       }
     });
     this.render();
+  }
+
+  private get output(): CodeRunOutput | null {
+    return this._savedOutput ?? codeRunStore.getSession(this._blockId);
   }
 
   /** No-op until the React root is mounted lazily in syncDOM. */
@@ -469,10 +569,12 @@ export class CodeOutputElement extends AnchorableElement {
     if (!this._reactRoot) {
       return;
     }
+    const session = codeRunStore.getSession(this._blockId);
     flushSync(() => {
       this._reactRoot!.render(
         <CodeOutputCardView
-          session={codeRunStore.getSession(this._blockId)}
+          output={this.output}
+          onStop={session?.running ? session.stop : null}
           onZoomWheel={this._handleZoomWheel}
           onFitSize={this._handleFitSize}
         />,
