@@ -19,3 +19,8 @@ export enum ElementType {
 export function isBackgroundElement(type: ElementType): boolean {
   return type === ElementType.PAGE_FRAME || type === ElementType.PDF;
 }
+
+/** Opaque DOM cards with live controls, so they sit above the canvas to receive pointer input. */
+export function isCardElement(type: ElementType): boolean {
+  return type === ElementType.AUDIO || type === ElementType.CODE_OUTPUT;
+}

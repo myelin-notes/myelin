@@ -74,7 +74,7 @@ interface CodeOutputCardViewProps {
  * store changes through render() imperatively (a useSyncExternalStore subscription inside this
  * flushSync-rendered root executed renders whose commits never reached the DOM). The header is
  * pointer-events: none so dragging it moves the element via the canvas; only the body (text
- * selection, scroll) and the stop button take pointer input.
+ * selection, scroll) and the stop button take pointer input, and only under the select tool.
  */
 export function CodeOutputCardView({
   session,
@@ -142,9 +142,9 @@ export function CodeOutputCardView({
     }
   }, [items.length]);
 
-  // The card mounts in the frame chrome layer, outside the subtree the viewport listens on, so
-  // ctrl+wheel zoom has to be handed to it explicitly. Native and non-passive because React's own
-  // onWheel is passive, which would leave the browser free to page-zoom on top of the canvas zoom.
+  // Scrolls the card instead of panning the canvas, so ctrl+wheel zoom has to be handed over
+  // explicitly. Native and non-passive because React's own onWheel is passive, which would leave the
+  // browser free to page-zoom on top of the canvas zoom.
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) {

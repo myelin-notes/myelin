@@ -1,4 +1,4 @@
-/* Code-run output card, mounted above the canvases in the canvas chrome controls layer.
+/* Code-run output card, stacked above the canvas; later ink paints over it.
    Laid out at world px and GPU-scaled to the canvas zoom (transform on the root),
    so the virtualizer's measured row heights are zoom-independent. */
 .canvas-code-output {
@@ -25,7 +25,8 @@
 }
 
 /* pointer-events: none so header drags fall through to the canvas (select/move).
-   Only the stop button and the output body opt back in. */
+   Only the stop button and the output body opt back in, and only for the select tool, so every
+   other tool works on top of the card. */
 .canvas-code-output__header {
   pointer-events: none;
   display: flex;
@@ -37,6 +38,11 @@
   font-family: var(--font-sans, 'Hanken Grotesk', sans-serif);
   font-size: 11px;
   color: var(--text-muted);
+}
+
+[data-select-tool] .canvas-code-output__stop,
+[data-select-tool] .canvas-code-output__body {
+  pointer-events: auto;
 }
 
 .canvas-code-output__lang {
@@ -70,7 +76,6 @@
 }
 
 .canvas-code-output__stop {
-  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -92,7 +97,6 @@
 }
 
 .canvas-code-output__body {
-  pointer-events: auto;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;

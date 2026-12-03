@@ -15,7 +15,6 @@ import type {
 } from '../canvas-searchable-element';
 import { ResizeHandles } from '../drawable-element';
 import { ElementType } from '../element-type';
-import { getFrameChromeControlsLayer } from '../frame/chrome';
 import { AudioPlayerView } from './player-view';
 import { discardAudioRecording } from './recording';
 import { segmentsToText, toSegments } from './segments';
@@ -388,7 +387,7 @@ export class AudioElement
     const root = document.createElement('div');
     root.className = 'canvas-audio-block';
     root.dataset.elementUuid = this.uuid;
-    (getFrameChromeControlsLayer(host) ?? host).appendChild(root);
+    host.appendChild(root);
     this._root = root;
 
     this._reactRoot = createRoot(root);

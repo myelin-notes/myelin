@@ -10,7 +10,6 @@ import { mapPmRectToScreen } from '../../page-frame/pm/screen-rect';
 import { AnchorableElement } from '../anchorable-element';
 import { type ResizeHandle, ResizeHandles } from '../drawable-element';
 import { ElementType } from '../element-type';
-import { getFrameChromeControlsLayer } from '../frame/chrome';
 import { type CardFitSize, CodeOutputCardView } from './card-view';
 
 export const CODE_OUTPUT_DEFAULT_WIDTH = 360;
@@ -446,7 +445,7 @@ export class CodeOutputElement extends AnchorableElement {
     const root = document.createElement('div');
     root.className = 'canvas-code-output';
     root.dataset.elementUuid = this.uuid;
-    (getFrameChromeControlsLayer(host) ?? host).appendChild(root);
+    host.appendChild(root);
     this._root = root;
     return root;
   }

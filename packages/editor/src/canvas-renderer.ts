@@ -7,13 +7,25 @@ import {
 import { getCanvasPalette, onCanvasThemeChange } from './canvas-theme';
 import type { CanvasViewport } from './canvas-viewport';
 import type { DrawableElement } from './elements/drawable-element';
-import { isBackgroundElement } from './elements/element-type';
+import { isBackgroundElement, isCardElement } from './elements/element-type';
 import type { Vector2 } from './geometry';
 import { InkTileCache } from './ink-tile-cache';
 import type { PlacementController } from './placement-controller';
 import type { Ruler } from './ruler';
 import type { SelectionController } from './selection-controller';
 import type { ITool } from './tools/tool';
+
+/** A DOM element stacked above the canvas. Content later in the order paints on the front canvas. */
+interface RaisedLayer {
+  opaque: boolean;
+  /** World space. */
+  bounds: DOMRect;
+  /** Whole device pixels, so the canvas and front canvas meet there without a seam. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 /** Spacing of the background pattern, in world units. */
 const BG_SPACING = 24;
@@ -65,6 +77,9 @@ export class CanvasRenderer {
   private readonly canvas: HTMLCanvasElement;
   private overlayCtx: CanvasRenderingContext2D | null = null;
   private overlayCanvas: HTMLCanvasElement | null = null;
+  private frontCanvas: HTMLCanvasElement | null = null;
+  private frontCtx: CanvasRenderingContext2D | null = null;
+  private frontHasContent = false;
   private bgCanvas: HTMLCanvasElement | null = null;
   private bgCtx: CanvasRenderingContext2D | null = null;
   private bgStyle: CanvasStyle;
@@ -165,6 +180,28 @@ export class CanvasRenderer {
 
     this.drawBackground(viewport);
 
+    const viewRect = viewport.getWorldRect();
+    const cullMargin = cullMarginWorld(zoom);
+    const visibleElements = elements.filter((element) =>
+      element.intersectsWorldRect(viewRect, cullMargin),
+    );
+    let raised: ReadonlySet<string> = new Set();
+    if (domOverlayHost) {
+      domOverlayHost.toggleAttribute(
+        'data-select-tool',
+        toolSelected.id === 'select' && !placementController.isActive,
+      );
+      for (const element of elements) {
+        element.syncDOM(viewport, domOverlayHost, visibleElements);
+      }
+      raised = reorderDomOverlay(
+        domOverlayHost,
+        this.canvas,
+        elements,
+        visibleElements,
+      );
+    }
+
     // Foreground canvas: element content + tool cursor
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.ctx.clearRect(0, 0, logicalW, logicalH);
@@ -182,16 +219,31 @@ export class CanvasRenderer {
     this.ctx.scale(zoom, zoom);
     this.ctx.translate(drawOffset.x, drawOffset.y);
 
-    const viewRect = viewport.getWorldRect();
-    const cullMargin = cullMarginWorld(zoom);
-    const visibleElements: DrawableElement[] = [];
+    const raisedLayers = new Map<string, RaisedLayer>();
+    let drawsFront = false;
     let tilesDrawn = false;
+    this.ctx.save();
     for (let index = 0; index < elements.length; index++) {
       const element = elements[index];
       if (!element.intersectsWorldRect(viewRect, cullMargin)) {
         continue;
       }
-      visibleElements.push(element);
+      if (raised.has(element.uuid)) {
+        element.draw(this.ctx, deltaTime);
+        const layer = createRaisedLayer(element, drawOffset, zoom * dpr);
+        raisedLayers.set(element.uuid, layer);
+        // The front canvas paints what follows here; painting both would double translucent ink.
+        clipOutLayer(this.ctx, layer);
+        continue;
+      }
+      if (!drawsFront && !element.hidden) {
+        for (const layer of raisedLayers.values()) {
+          if (element.intersectsWorldRect(layer.bounds, cullMargin)) {
+            drawsFront = true;
+            break;
+          }
+        }
+      }
       if (tiles?.ready && index >= tiles.start && index < tiles.end) {
         if (!tilesDrawn) {
           this.inkTiles.blit(this.ctx);
@@ -201,15 +253,45 @@ export class CanvasRenderer {
       }
       element.draw(this.ctx, deltaTime);
     }
+    this.ctx.restore();
     // Cursor: compute fresh from screen position so it's correct even if
     // the user wheel-zoomed without moving the mouse since.
     const mouseWorld = viewport.screenToWorld(screenPosition);
-    if (placementController.isActive) {
-      placementController.drawGhost(this.ctx, mouseWorld);
-    } else {
-      toolSelected.drawCursor(this.ctx, mouseWorld);
-    }
+    const drawCursor = (ctx: CanvasRenderingContext2D) => {
+      if (placementController.isActive) {
+        placementController.drawGhost(ctx, mouseWorld);
+      } else {
+        toolSelected.drawCursor(ctx, mouseWorld);
+      }
+    };
+    drawCursor(this.ctx);
     this.ctx.restore();
+
+    for (const { opaque, bounds } of raisedLayers.values()) {
+      drawsFront ||=
+        opaque &&
+        mouseWorld.x >= bounds.left - cullMargin &&
+        mouseWorld.x <= bounds.right + cullMargin &&
+        mouseWorld.y >= bounds.top - cullMargin &&
+        mouseWorld.y <= bounds.bottom + cullMargin;
+    }
+    if (drawsFront || this.frontHasContent) {
+      const front = this.prepareFrontCanvas(elements.length);
+      if (front && drawsFront) {
+        front.save();
+        front.scale(dpr * zoom, dpr * zoom);
+        front.translate(drawOffset.x, drawOffset.y);
+        drawFrontLayers(
+          front,
+          visibleElements,
+          raisedLayers,
+          cullMargin,
+          drawCursor,
+        );
+        front.restore();
+      }
+      this.frontHasContent = drawsFront;
+    }
 
     selection.advanceOverlay(deltaTime);
     const overlayHasContent = selection.hasOverlay || ruler.visible;
@@ -231,16 +313,42 @@ export class CanvasRenderer {
       this.overlayHasContent = overlayHasContent;
     }
 
-    if (domOverlayHost) {
-      for (const element of elements) {
-        element.syncDOM(viewport, domOverlayHost, visibleElements);
-      }
-      // DOM roots share canvas order with page-frame chrome, so keep both z-index and sibling order
-      // in sync. `syncDOM` only appends on create, so only out-of-position nodes move.
-      reorderDomOverlay(domOverlayHost, this.canvas, elements, visibleElements);
-    }
-
     return selection.isOverlayAnimating || this.inkTiles.pending;
+  }
+
+  /** The front canvas sized and cleared, above every DOM element. Created on first use. */
+  private prepareFrontCanvas(
+    elementCount: number,
+  ): CanvasRenderingContext2D | null {
+    if (!this.frontCanvas) {
+      this.frontCanvas = document.createElement('canvas');
+      Object.assign(this.frontCanvas.style, {
+        position: 'absolute',
+        inset: '0',
+        width: '100%',
+        height: '100%',
+        pointerEvents: 'none',
+      });
+      this.frontCtx = this.frontCanvas.getContext('2d', { alpha: true });
+      this.canvas.parentElement?.appendChild(this.frontCanvas);
+    }
+    const ctx = this.frontCtx;
+    if (!ctx) {
+      return null;
+    }
+    const { width, height } = this.canvas;
+    if (
+      this.frontCanvas.width !== width ||
+      this.frontCanvas.height !== height
+    ) {
+      this.frontCanvas.width = width;
+      this.frontCanvas.height = height;
+      ctx.imageSmoothingQuality = 'high';
+    }
+    this.frontCanvas.style.zIndex = String(elementCount * 2 + 2);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    return ctx;
   }
 
   private drawBackground(viewport: CanvasViewport): void {
@@ -329,6 +437,7 @@ export class CanvasRenderer {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.inkTiles.destroy();
+    this.frontCanvas?.remove();
   }
 
   // The canvas is stretched to its pane by CSS, so clientWidth/Height is the visible viewport
@@ -445,20 +554,118 @@ function drawBackgroundPattern(
   ctx.globalAlpha = 1;
 }
 
+function createRaisedLayer(
+  element: DrawableElement,
+  offset: Readonly<Vector2>,
+  scale: number,
+): RaisedLayer {
+  const bounds = element.boundingBox;
+  const x = Math.floor((bounds.left + offset.x) * scale);
+  const y = Math.floor((bounds.top + offset.y) * scale);
+  return {
+    opaque: isCardElement(element.type),
+    bounds,
+    x,
+    y,
+    width: Math.ceil((bounds.right + offset.x) * scale) - x,
+    height: Math.ceil((bounds.bottom + offset.y) * scale) - y,
+  };
+}
+
+function clipOutLayer(ctx: CanvasRenderingContext2D, layer: RaisedLayer): void {
+  const transform = ctx.getTransform();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.beginPath();
+  ctx.rect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  // Wound the other way so a layer reaching past the canvas edge doesn't clip itself back in.
+  ctx.moveTo(layer.x, layer.y);
+  ctx.lineTo(layer.x, layer.y + layer.height);
+  ctx.lineTo(layer.x + layer.width, layer.y + layer.height);
+  ctx.lineTo(layer.x + layer.width, layer.y);
+  ctx.closePath();
+  ctx.clip();
+  ctx.setTransform(transform);
+}
+
+function clipToLayers(
+  ctx: CanvasRenderingContext2D,
+  layers: readonly RaisedLayer[],
+): void {
+  const transform = ctx.getTransform();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.beginPath();
+  for (const { x, y, width, height } of layers) {
+    ctx.rect(x, y, width, height);
+  }
+  ctx.clip();
+  ctx.setTransform(transform);
+}
+
+// Repaints content over the raised layers it follows, clipped to them. An opaque layer erases what
+// was painted before it, so content between two overlapping cards stays under the later one.
+function drawFrontLayers(
+  ctx: CanvasRenderingContext2D,
+  visibleElements: readonly DrawableElement[],
+  raisedLayers: ReadonlyMap<string, RaisedLayer>,
+  margin: number,
+  drawCursor: (ctx: CanvasRenderingContext2D) => void,
+): void {
+  const passed: RaisedLayer[] = [];
+  for (const element of visibleElements) {
+    const layer = raisedLayers.get(element.uuid);
+    if (layer) {
+      if (layer.opaque) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(layer.x, layer.y, layer.width, layer.height);
+        ctx.restore();
+      }
+      passed.push(layer);
+      continue;
+    }
+    const covered = passed.filter(({ bounds }) =>
+      element.intersectsWorldRect(bounds, margin),
+    );
+    if (covered.length > 0) {
+      ctx.save();
+      clipToLayers(ctx, covered);
+      // The main pass already advanced this frame's animations.
+      element.draw(ctx, 0);
+      ctx.restore();
+    }
+  }
+  // Elsewhere the cursor on the main canvas shows through.
+  ctx.save();
+  clipToLayers(
+    ctx,
+    passed.filter(({ opaque }) => opaque),
+  );
+  drawCursor(ctx);
+  ctx.restore();
+}
+
 // DOM roots and page-frame chrome stack at `index + 1`, and the foreground canvas above all of them,
-// except DOM elements that cover earlier canvas content, which stack above the canvas instead.
+// except cards and DOM elements that cover earlier canvas content, which stack above the canvas
+// instead. Returns the uuids of those visible.
 export function reorderDomOverlay(
   host: HTMLElement,
   canvas: HTMLElement,
   elements: readonly DrawableElement[],
   visibleElements: readonly DrawableElement[],
-): void {
+): ReadonlySet<string> {
   const nodes = new Map<string, HTMLElement>();
   for (const child of host.children) {
     const node = child as HTMLElement;
     const uuid = node.dataset.elementUuid;
     if (uuid) {
       nodes.set(uuid, node);
+    }
+  }
+  const cardNodes = new Set<HTMLElement>();
+  for (const element of elements) {
+    const node = nodes.get(element.uuid);
+    if (node && isCardElement(element.type)) {
+      cardNodes.add(node);
     }
   }
   const canvasZIndex = String(elements.length + 1);
@@ -474,30 +681,43 @@ export function reorderDomOverlay(
       continue;
     }
     const zIndex = String(
-      aboveCanvas.has(element.uuid) ? elements.length + 2 + index : index + 1,
+      // An offscreen card still needs pointer input: its transcript can overflow into view.
+      aboveCanvas.has(element.uuid) || isCardElement(element.type)
+        ? elements.length + 2 + index
+        : index + 1,
     );
     if (node.style.zIndex !== zIndex) {
       node.style.zIndex = zIndex;
     }
     element.setDomZIndex(zIndex);
-    const expected: Element | null = prev
-      ? prev.nextElementSibling
-      : host.firstElementChild;
+    // Moving a card would reload its iframes and reset its scroll, and z-index alone stacks it.
+    if (isCardElement(element.type)) {
+      continue;
+    }
+    let expected = (
+      prev ? prev.nextElementSibling : host.firstElementChild
+    ) as HTMLElement | null;
+    while (expected && cardNodes.has(expected)) {
+      expected = expected.nextElementSibling as HTMLElement | null;
+    }
     if (node !== expected) {
       host.insertBefore(node, expected);
     }
     prev = node;
   }
+  return aboveCanvas;
 }
 
 // One canvas paints all non-DOM content, so a DOM element with canvas content on both sides of it
-// in the order can't be stacked exactly. It stays above, so earlier ink and images can't hide it.
+// in the order can't be stacked exactly. It stays above, so earlier ink and images can't hide it,
+// and the front canvas paints the later content over it.
 // Backdrops never count: they're DOM, and the order keeps them below everything else.
 function domElementsAboveCanvas(
   visibleElements: readonly DrawableElement[],
   domNodes: ReadonlyMap<string, HTMLElement>,
 ): Set<string> {
   const above = new Set<string>();
+  const raised: DrawableElement[] = [];
   const canvasContent: DrawableElement[] = [];
   for (const element of visibleElements) {
     if (element.hidden) {
@@ -506,9 +726,12 @@ function domElementsAboveCanvas(
     if (domNodes.has(element.uuid)) {
       const box = element.boundingBox;
       if (
-        canvasContent.some((content) => content.intersectsWorldRect(box, 0))
+        isCardElement(element.type) ||
+        canvasContent.some((content) => content.intersectsWorldRect(box, 0)) ||
+        raised.some((other) => other.intersectsWorldRect(box, 0))
       ) {
         above.add(element.uuid);
+        raised.push(element);
       }
     } else if (!isBackgroundElement(element.type)) {
       canvasContent.push(element);

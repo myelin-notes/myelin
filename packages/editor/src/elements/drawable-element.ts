@@ -606,7 +606,7 @@ export abstract class DrawableElement {
   }
   public exitEditMode(): void {}
 
-  // Called once per frame from `DrawableCanvas.redraw()` after the 2D pass.
+  // Called once per frame from `DrawableCanvas.redraw()` before the 2D pass.
   public syncDOM(
     _viewport: CanvasViewport,
     _host: HTMLElement,
