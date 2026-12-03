@@ -1,3 +1,4 @@
+import { IS_DEV } from '@myelin/shared/env';
 import { MAX_PEN_PRESETS } from './sync/repo/config';
 import { UserPrefs } from './user-prefs';
 
@@ -8,6 +9,10 @@ export const PLAN_LIMITS = {
 };
 
 export function isPro(): boolean {
+  if (IS_DEV) {
+    return true;
+  }
+
   return UserPrefs.get('plan') === 'pro';
 }
 

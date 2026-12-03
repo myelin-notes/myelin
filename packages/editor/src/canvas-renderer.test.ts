@@ -5,6 +5,7 @@ import {
   reorderDomOverlay,
 } from './canvas-renderer';
 import { MAX_ZOOM, MIN_ZOOM } from './canvas-viewport';
+import { CodeOutputElement } from './elements/code-output/element';
 import { LatexElement } from './elements/latex/element';
 import { PageFrameElement } from './elements/page-frame-element';
 import { PdfElement } from './elements/pdf';
@@ -205,5 +206,27 @@ describe('reorderDomOverlay', () => {
     reorderDomOverlay(host, canvas, elements, elements);
 
     expect(zIndexOf(nodes[0])).toBeGreaterThan(zIndexOf(canvas));
+  });
+
+  it('keeps a later DOM element over a card it overlaps', () => {
+    const { host, nodes } = createOverlayHost(['card', 'latex']);
+    const canvas = createCanvasLayer();
+    const elements = [new CodeOutputElement('card'), new LatexElement('latex')];
+
+    reorderDomOverlay(host, canvas, elements, elements);
+
+    expect(zIndexOf(nodes[0])).toBeGreaterThan(zIndexOf(canvas));
+    expect(zIndexOf(nodes[1])).toBeGreaterThan(zIndexOf(nodes[0]));
+  });
+
+  it('restacks cards without moving their nodes, which would reload output iframes', () => {
+    const { host, nodes } = createOverlayHost(['a', 'b']);
+    const insertBefore = vi.spyOn(host, 'insertBefore');
+    const elements = [new CodeOutputElement('b'), new CodeOutputElement('a')];
+
+    reorderDomOverlay(host, createCanvasLayer(), elements, elements);
+
+    expect(insertBefore).not.toHaveBeenCalled();
+    expect(zIndexOf(nodes[0])).toBeGreaterThan(zIndexOf(nodes[1]));
   });
 });

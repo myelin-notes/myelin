@@ -954,6 +954,7 @@ const zhHans: typeof en = {
     },
     codeOutput: {
       title: '代码输出',
+      detach: '与代码块分离',
       running: '运行中',
       stop: '停止',
       stopped: '已停止',

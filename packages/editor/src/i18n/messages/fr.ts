@@ -1015,6 +1015,7 @@ const fr: typeof en = {
     },
     codeOutput: {
       title: 'Sortie du code',
+      detach: 'Détacher du bloc de code',
       running: 'En cours',
       stop: 'Arrêter',
       stopped: 'Arrêté',

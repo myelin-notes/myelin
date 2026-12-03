@@ -416,8 +416,8 @@ export class CanvasViewport {
   /** Pointer position in canvas-local screen pixels (origin = canvas top-left). */
   /**
    * Wheel → zoom (ctrl / trackpad pinch) or pan. Bound to the canvas' parent; DOM overlays that
-   * live outside that subtree (the frame chrome layer) forward their wheel events here by hand,
-   * from a non-passive listener so the preventDefault below still suppresses browser page zoom.
+   * stop wheel propagation forward their ctrl+wheel events here by hand, from a non-passive
+   * listener so the preventDefault below still suppresses browser page zoom.
    */
   public handleWheel(evt: WheelEvent): void {
     // Stop the browser from scrolling any ancestor / contentEditable; the

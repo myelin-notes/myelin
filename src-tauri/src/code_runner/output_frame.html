@@ -11,6 +11,9 @@
         // offsetHeight, not scrollHeight: scrollHeight is at least the viewport, so it can never shrink.
         'var post = function () { parent.postMessage({ type: "height", height: document.documentElement.offsetHeight }, "*"); };' +
         'new ResizeObserver(post).observe(document.documentElement);' +
+        // WebKit's scrolling thread ignores the app's pointer-events: none on this frame and swallows the
+        // wheel. A non-passive listener forces main-thread hit-testing, which lets it reach the canvas.
+        'addEventListener("wheel", function () {}, { passive: false });' +
         'var warned = false;' +
         'addEventListener("error", function (e) {' +
         '  var t = e.target; if (warned || !t || t.tagName !== "SCRIPT" || !t.src) return; warned = true;' +

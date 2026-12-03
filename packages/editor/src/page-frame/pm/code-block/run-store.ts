@@ -19,17 +19,21 @@ export interface CodeRunResult {
   cancelled: boolean;
 }
 
-/** State of one run, keyed by the block's stable id. In-memory only — never persisted or synced. */
-export interface CodeRunSession {
-  blockId: string;
+/** The part of a run an output card displays; what a detached card persists. */
+export interface CodeRunOutput {
   language: RunnableLanguage;
   items: CodeRunItem[];
   /** Items dropped off the front of `items` at the cap. */
   dropped: number;
-  running: boolean;
-  startedAt: number;
   /** Null while running. */
   result: CodeRunResult | null;
+}
+
+/** State of one run, keyed by the block's stable id. In-memory only — never persisted or synced. */
+export interface CodeRunSession extends CodeRunOutput {
+  blockId: string;
+  running: boolean;
+  startedAt: number;
   /** Cancels the run; wired by the owning run button so the output card's stop button works. */
   stop: () => void;
 }

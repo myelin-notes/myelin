@@ -28,6 +28,19 @@ function richMime(item: CodeRunItem): (typeof RICH_MIMES)[number] | null {
   return RICH_MIMES.find((mime) => item.data[mime] != null) ?? null;
 }
 
+/** Drops the MIME representations that are never rendered, which can be megabytes each. */
+export function trimForStorage(item: CodeRunItem): CodeRunItem {
+  if (item.kind === 'line') {
+    return item;
+  }
+  const mime = richMime(item) ?? 'text/plain';
+  return {
+    kind: 'display',
+    data: { [mime]: item.data[mime] ?? null },
+    metadata: mime in item.metadata ? { [mime]: item.metadata[mime] } : {},
+  };
+}
+
 export function OutputItemView({ item }: { item: CodeRunItem }) {
   if (item.kind === 'line') {
     return (

@@ -993,6 +993,7 @@ const en = {
     },
     codeOutput: {
       title: 'Code output',
+      detach: 'Detach from code block',
       running: 'Running',
       stop: 'Stop',
       stopped: 'Stopped',
