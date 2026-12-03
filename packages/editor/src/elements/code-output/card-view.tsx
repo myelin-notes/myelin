@@ -153,6 +153,10 @@ export function CodeOutputCardView({
       return;
     }
     const handleWheel = (event: WheelEvent) => {
+      // A wheel gesture latched before a tool switch still targets the body; let it pan the canvas.
+      if (!body.closest('[data-select-tool]')) {
+        return;
+      }
       event.stopPropagation();
       if (event.ctrlKey) {
         onZoomWheel(event);
