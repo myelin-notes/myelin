@@ -65,7 +65,7 @@ export class MermaidBlockNodeView implements NodeView {
   private diagram: HTMLDivElement;
   private diagramRoot: ShadowRoot;
   private source: HTMLDivElement;
-  private languageField: HTMLInputElement;
+  private languageField: HTMLSelectElement;
   private node: PMNode;
   private editor: CodeBlockEditor | null = null;
   private destroyed = false;

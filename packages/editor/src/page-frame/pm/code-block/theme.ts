@@ -7,6 +7,34 @@ import { languages } from '@codemirror/language-data';
 import { EditorView } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
 
+export interface CodeLanguageOption {
+  value: string;
+  label: string;
+}
+
+function findLanguage(token: string): LanguageDescription | null {
+  return (
+    LanguageDescription.matchLanguageName(languages, token, true) ??
+    LanguageDescription.matchFilename(languages, `x.${token}`)
+  );
+}
+
+/**
+ * Values are saved as markdown fence info strings, which end at whitespace, so a language with no
+ * whitespace-free token that resolves back to it (e.g. "MS SQL") is left out.
+ */
+export const codeLanguageOptions: CodeLanguageOption[] = languages
+  .flatMap((language) => {
+    const value = [
+      language.name.toLowerCase(),
+      ...language.alias,
+      ...language.extensions,
+    ].find((token) => !/\s/.test(token) && findLanguage(token) === language);
+    return value ? [{ value, label: language.name }] : [];
+  })
+  .concat({ value: 'mermaid', label: 'Mermaid' })
+  .sort((a, b) => a.label.localeCompare(b.label));
+
 /**
  * Resolves a code block's `language` attr to a grammar, lazily via language-data. Tokens match
  * language names/aliases (`python`, `js`, `c#`), falling back to file extensions (`py`, `rs`).
@@ -17,10 +45,7 @@ export function loadCodeLanguage(
   if (!language) {
     return Promise.resolve(null);
   }
-  const normalized = language.toLowerCase();
-  const description =
-    LanguageDescription.matchLanguageName(languages, normalized, true) ??
-    LanguageDescription.matchFilename(languages, `x.${normalized}`);
+  const description = findLanguage(language.toLowerCase());
   return description ? description.load() : Promise.resolve(null);
 }
 

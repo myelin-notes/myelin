@@ -38,7 +38,7 @@ export class CodeBlockNodeView implements NodeView {
   public readonly dom: HTMLDivElement;
 
   private readonly editorEl: HTMLDivElement;
-  private readonly languageField: HTMLInputElement;
+  private readonly languageField: HTMLSelectElement;
   private readonly runView: CodeBlockRunView;
   private editor: CodeBlockEditor | null = null;
   private layoutObserver: MutationObserver | null = null;
@@ -161,10 +161,7 @@ export class CodeBlockNodeView implements NodeView {
     this.runView.setLanguage(blockRunLanguage(node));
     this.syncBlockId();
     const language = node.attrs.language ?? '';
-    if (
-      this.languageField.value !== language &&
-      document.activeElement !== this.languageField
-    ) {
+    if (this.languageField.value !== language) {
       setLanguageFieldValue(this.languageField, language);
     }
 

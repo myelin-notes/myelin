@@ -86,11 +86,9 @@
   font-family: var(--font-mono);
   font-size: 11px;
   outline: none;
-  cursor: text;
-}
-
-.pm-editor .ProseMirror .pm-code-block__language::placeholder {
-  color: var(--text-muted);
+  appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
 }
 
 .pm-editor .ProseMirror .pm-code-block__language:hover,

@@ -1,65 +1,80 @@
 import type { EditorView } from 'prosemirror-view';
+import type { CodeLanguageOption } from './theme';
 
-// Width in `ch` of the monospace label, so the chip hugs its text instead of jumping on focus.
-function fitToContent(field: HTMLInputElement): void {
-  const chars = (field.value || field.placeholder).length + 1;
+let languageOptions: CodeLanguageOption[] = [];
+
+// Width in `ch` of the monospace label: a select otherwise sizes to its widest option.
+function fitToContent(field: HTMLSelectElement): void {
+  const chars = (field.selectedOptions[0]?.text.length ?? 0) + 1;
   field.style.width = `${chars}ch`;
 }
 
-/** Sets the field's text from the node and resizes it to match. */
+/**
+ * Selects the node's language. A value outside the list (an alias like `py`, or an unsupported
+ * language) gets its own option so opening a document never rewrites its fence.
+ */
 export function setLanguageFieldValue(
-  field: HTMLInputElement,
+  field: HTMLSelectElement,
   value: string,
 ): void {
-  field.value = value;
+  const options = [{ value: '', label: 'Plain text' }, ...languageOptions];
+  if (!options.some((option) => option.value === value)) {
+    options.push({ value, label: value });
+  }
+  // PDF export clones the DOM, which keeps the `selected` attribute but not the live selection.
+  field.replaceChildren(
+    ...options.map(
+      (option) =>
+        new Option(
+          option.label,
+          option.value,
+          option.value === value,
+          option.value === value,
+        ),
+    ),
+  );
   fitToContent(field);
 }
 
-/**
- * The editable language label in a code block's corner. Commits on Enter or blur; an empty value
- * means plain text. Escape abandons the edit.
- */
+/** The language dropdown in a code block's corner; the empty value means plain text. */
 export function createLanguageField(
   view: EditorView,
   getPos: () => number,
-): HTMLInputElement {
-  const field = document.createElement('input');
-  field.type = 'text';
+): HTMLSelectElement {
+  const field = document.createElement('select');
   field.className = 'pm-code-block__language';
-  field.spellcheck = false;
-  field.autocomplete = 'off';
-  field.placeholder = 'Plain text';
+  field.contentEditable = 'false';
   field.setAttribute('aria-label', 'Language');
 
-  const current = () => view.state.doc.nodeAt(getPos());
-  const commit = () => {
-    const node = current();
-    if (!node || !view.editable) {
+  field.addEventListener('change', () => {
+    const node = view.state.doc.nodeAt(getPos());
+    if (!node) {
       return;
     }
-    const language = field.value.trim() || null;
-    if (language !== (node.attrs.language ?? null)) {
-      view.dispatch(
-        view.state.tr.setNodeMarkup(getPos(), undefined, {
-          ...node.attrs,
-          language,
-        }),
-      );
+    if (!view.editable) {
+      setLanguageFieldValue(field, node.attrs.language ?? '');
+      return;
     }
-  };
-
-  field.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      commit();
-      view.focus();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      setLanguageFieldValue(field, current()?.attrs.language ?? '');
-      view.focus();
-    }
+    setLanguageFieldValue(field, field.value);
+    view.dispatch(
+      view.state.tr.setNodeMarkup(getPos(), undefined, {
+        ...node.attrs,
+        language: field.value || null,
+      }),
+    );
+    view.focus();
   });
-  field.addEventListener('input', () => fitToContent(field));
-  field.addEventListener('blur', commit);
+
+  if (languageOptions.length === 0) {
+    // Dynamic import keeps CodeMirror out of the main chunk.
+    void import('./theme')
+      .then(({ codeLanguageOptions }) => {
+        languageOptions = codeLanguageOptions;
+        setLanguageFieldValue(field, field.value);
+      })
+      .catch((error) => {
+        console.error('Failed to load code block languages', error);
+      });
+  }
   return field;
 }

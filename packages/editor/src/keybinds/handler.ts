@@ -28,6 +28,7 @@ function isEditableTarget(e: Event): boolean {
   return (
     tag === 'INPUT' ||
     tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
     (e.target as HTMLElement)?.isContentEditable === true
   );
 }
