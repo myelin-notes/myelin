@@ -5,6 +5,9 @@ import { UserPrefs } from '@myelin/editor/user-prefs';
 import type { HandwritingStroke } from '@/platform/tauri/handwriting';
 import { HandwritingIndex } from './handwriting';
 
+// isPro() short-circuits to true in dev, which is what vitest runs as.
+vi.mock('@myelin/shared/env', () => ({ IS_DEV: false }));
+
 const recognizeHandwriting =
   vi.fn<(blocks: HandwritingStroke[][]) => Promise<string[]>>();
 vi.mock('@/platform/tauri/handwriting', () => ({
