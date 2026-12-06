@@ -957,8 +957,6 @@ const tr: typeof en = {
     },
     kind: 'Tuval',
     frame: {
-      noteKind: 'Not',
-      pdfKind: 'PDF',
       addBlankPage: 'Boş sayfa ekle',
       deletePage: 'Sayfayı sil',
       displayNameLabel: 'Sayfa çerçevesi görünen adı',

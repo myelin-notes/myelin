@@ -53,12 +53,7 @@ import type {
 } from '../canvas-searchable-element';
 import { DrawableElement, ResizeHandles } from '../drawable-element';
 import { ElementType } from '../element-type';
-import {
-  CHROME_BOTTOM_PADDING,
-  CHROME_HEADER_HEIGHT,
-  CHROME_SIDE_PADDING,
-  FrameChrome,
-} from '../frame/chrome';
+import { CHROME_HEADER_HEIGHT, FrameChrome } from '../frame/chrome';
 import { getFrameChromeMenuButtonRect } from '../frame/chrome-layout';
 import type { PageLayout } from '../page-frame-constants';
 import type {
@@ -457,32 +452,28 @@ export class PdfElement
   }
 
   public get localBoundingBox(): DOMRect {
-    return new DOMRect(
-      -CHROME_SIDE_PADDING,
-      -CHROME_HEADER_HEIGHT,
-      this.totalWidth + CHROME_SIDE_PADDING * 2,
-      this.totalHeight + CHROME_HEADER_HEIGHT + CHROME_BOTTOM_PADDING,
-    );
+    return new DOMRect(0, 0, this.totalWidth, this.totalHeight);
   }
 
   public override get boundingBox(): DOMRect {
     const contentWidth = this.totalWidth * this._scale.x;
     const contentHeight = this.totalHeight * this._scale.y;
     return new DOMRect(
-      this.offset.x - CHROME_SIDE_PADDING,
-      this.offset.y - CHROME_HEADER_HEIGHT,
-      contentWidth + CHROME_SIDE_PADDING * 2,
-      contentHeight + CHROME_HEADER_HEIGHT + CHROME_BOTTOM_PADDING,
+      this.offset.x,
+      this.offset.y,
+      contentWidth,
+      contentHeight,
     );
   }
 
+  // The header sits above `boundingBox` at a fixed world size, so culling must include it.
   public override intersectsWorldRect(rect: DOMRect, margin: number): boolean {
     const bounds = this.boundingBox;
     return (
       bounds.right >= rect.left - margin &&
       bounds.left <= rect.right + margin &&
       bounds.bottom >= rect.top - margin &&
-      bounds.top <= rect.bottom + margin
+      bounds.top - CHROME_HEADER_HEIGHT <= rect.bottom + margin
     );
   }
 
@@ -492,12 +483,7 @@ export class PdfElement
     _radius: number,
     _ctx: CanvasRenderingContext2D,
   ): boolean {
-    return (
-      x >= -CHROME_SIDE_PADDING &&
-      x <= this.totalWidth + CHROME_SIDE_PADDING &&
-      y >= -CHROME_HEADER_HEIGHT &&
-      y <= this.totalHeight + CHROME_BOTTOM_PADDING
-    );
+    return x >= 0 && x <= this.totalWidth && y >= 0 && y <= this.totalHeight;
   }
 
   protected updateBoundingBox(): void {}
@@ -635,7 +621,6 @@ export class PdfElement
     const menuRect = getFrameChromeMenuButtonRect({
       screenX,
       screenY,
-      contentWidth,
       zoom,
     });
     const coveringBounds = this.getCoveringBounds(viewport, visibleElements);
@@ -955,7 +940,6 @@ export class PdfElement
   private createDom(host: HTMLElement): void {
     const chrome = new FrameChrome(
       {
-        kindLabel: getMessages().canvas.frame.pdfKind,
         getMenuItems: () => this.getMenuItems(),
         openChromeMenu: this._uiServices?.openChromeMenu,
       },
@@ -970,7 +954,7 @@ export class PdfElement
       left: '0px',
       top: '0px',
       transformOrigin: '0 0',
-      overflow: 'hidden',
+      overflow: 'visible',
       pointerEvents: 'none',
     } as Partial<CSSStyleDeclaration>);
     contentRoot.dataset.pdfContent = 'true';

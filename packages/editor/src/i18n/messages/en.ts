@@ -958,8 +958,6 @@ const en = {
     },
     kind: 'Canvas',
     frame: {
-      noteKind: 'Note',
-      pdfKind: 'PDF',
       addBlankPage: 'Add blank page',
       deletePage: 'Delete page',
       displayNameLabel: 'Page frame display name',

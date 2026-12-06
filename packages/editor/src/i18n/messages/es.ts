@@ -972,8 +972,6 @@ const es: typeof en = {
     },
     kind: 'Lienzo',
     frame: {
-      noteKind: 'Nota',
-      pdfKind: 'PDF',
       addBlankPage: 'Añadir página en blanco',
       deletePage: 'Eliminar página',
       displayNameLabel: 'Nombre del marco de página',

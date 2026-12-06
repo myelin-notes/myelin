@@ -21,7 +21,6 @@ import {
   PDF_QUOTE_OPEN_REQUEST_EVENT,
   PM_UPDATE_EVENT,
 } from '../../events';
-import { getMessages } from '../../i18n';
 import { quantizeRasterZoom } from '../../raster-zoom';
 import { UserPrefs } from '../../user-prefs';
 import { getDevicePixelRatio } from '../../utils';
@@ -75,6 +74,16 @@ const VIEWPORT_STYLE: Record<string, string> = {
   overflow: 'clip',
 };
 
+// Holds the page sheets outside the clipped frame/viewport so their shadows can spill past the
+// frame bounds; `overflow-clip-margin` would do it but WebKit doesn't support it.
+const PAGE_CHROME_LAYER_STYLE: Record<string, string> = {
+  transformOrigin: '0 0',
+  position: 'absolute',
+  left: '0px',
+  top: '0px',
+  pointerEvents: 'none',
+};
+
 const CONTENT_STYLE: Record<string, string> = {
   // Fill the frame so clicks anywhere on the page reach PM. With auto height an empty document
   // only covers the top ~120px and the rest of the page falls outside the contenteditable.
@@ -88,6 +97,7 @@ interface FrameRefs {
   chrome: FrameChrome;
   frameDiv: HTMLDivElement;
   viewportDiv: HTMLDivElement;
+  pageChromeLayer: HTMLDivElement;
   contentDiv: HTMLDivElement;
   pageChromeDivs: HTMLDivElement[];
   stopWatchingLayout: () => void;
@@ -103,7 +113,8 @@ const PAGE_CHROME_STYLE: Record<string, string> = {
   height: `${PAGE_HEIGHT}px`,
   background: 'var(--bg-card)',
   borderRadius: `${PAGE_CORNER_RADIUS}px`,
-  boxShadow: '0 4px 24px rgb(var(--shadow-rgb) / 0.08)',
+  boxShadow:
+    '0 0 0 0.5px rgb(var(--shadow-rgb) / 0.14), 0 1px 2px rgb(var(--shadow-rgb) / 0.10), 0 6px 14px -4px rgb(var(--shadow-rgb) / 0.12), 0 24px 48px -16px rgb(var(--shadow-rgb) / 0.22)',
   border: '1px solid var(--border-ghost)',
   pointerEvents: 'none',
   display: 'flex',
@@ -186,7 +197,7 @@ function syncPageChrome(
   while (refs.pageChromeDivs.length < chromeCount) {
     const div = document.createElement('div');
     Object.assign(div.style, PAGE_CHROME_STYLE);
-    refs.viewportDiv.insertBefore(div, refs.contentDiv);
+    refs.pageChromeLayer.appendChild(div);
     refs.pageChromeDivs.push(div);
   }
   while (refs.pageChromeDivs.length > chromeCount) {
@@ -244,7 +255,6 @@ function createFrameRefs(
 ): FrameRefs {
   const chrome = new FrameChrome(
     {
-      kindLabel: getMessages().canvas.frame.noteKind,
       getMenuItems: () => frame.getMenuItems(),
       openChromeMenu: frame.uiServices?.openChromeMenu,
       onTitleCommit: (title) => {
@@ -270,6 +280,10 @@ function createFrameRefs(
 
   viewportDiv.appendChild(contentDiv);
   frameDiv.appendChild(viewportDiv);
+  const pageChromeLayer = document.createElement('div');
+  Object.assign(pageChromeLayer.style, PAGE_CHROME_LAYER_STYLE);
+
+  chrome.contentSlot.appendChild(pageChromeLayer);
   chrome.contentSlot.appendChild(frameDiv);
   container.appendChild(chrome.root);
 
@@ -297,6 +311,7 @@ function createFrameRefs(
     chrome,
     frameDiv,
     viewportDiv,
+    pageChromeLayer,
     contentDiv,
     pageChromeDivs: [],
     stopWatchingLayout: () => {
@@ -566,7 +581,6 @@ export function PageFrameDomLayer({
         const menuRect = getFrameChromeMenuButtonRect({
           screenX,
           screenY,
-          contentWidth,
           zoom,
         });
         refs.chrome.setFileName(frame.displayName);
@@ -604,6 +618,13 @@ export function PageFrameDomLayer({
         // on a 2x iPad, which is expensive to rescale during a pinch.
         setStyleIfChanged(refs.viewportDiv, 'width', `${contentWidth}px`);
         setStyleIfChanged(refs.viewportDiv, 'height', `${contentHeight}px`);
+        setStyleIfChanged(refs.pageChromeLayer, 'width', `${contentWidth}px`);
+        setStyleIfChanged(refs.pageChromeLayer, 'height', `${contentHeight}px`);
+        setStyleIfChanged(
+          refs.pageChromeLayer,
+          'transform',
+          `scale(${rasterZoom})`,
+        );
         // Quantized like the boxes above: the chrome root supplies the remainder, so between two steps
         // this transform holds still and its subtree is not repainted.
         setStyleIfChanged(

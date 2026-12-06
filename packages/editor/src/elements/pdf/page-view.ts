@@ -7,7 +7,7 @@ import {
   renderPdfTextLayer,
 } from '../../pdf-renderer';
 import { setStyleIfChanged } from '../../utils/style-cache';
-import type { PageLayout } from '../page-frame-constants';
+import { PAGE_CORNER_RADIUS, type PageLayout } from '../page-frame-constants';
 import {
   getPdfVisiblePageRange,
   isPdfLayoutVisible,
@@ -443,6 +443,9 @@ export class PdfPageView {
       overflow: 'hidden',
       background: 'var(--bg-card)',
       border: '1px solid var(--border-ghost)',
+      borderRadius: `${PAGE_CORNER_RADIUS}px`,
+      boxShadow:
+        '0 0 0 0.5px rgb(var(--shadow-rgb) / 0.14), 0 1px 2px rgb(var(--shadow-rgb) / 0.10), 0 6px 14px -4px rgb(var(--shadow-rgb) / 0.12), 0 24px 48px -16px rgb(var(--shadow-rgb) / 0.22)',
       boxSizing: 'border-box',
       pointerEvents: 'none',
     } as Partial<CSSStyleDeclaration>);

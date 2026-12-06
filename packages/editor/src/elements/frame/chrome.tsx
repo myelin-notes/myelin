@@ -14,24 +14,15 @@ import { quantizeRasterZoom } from '../../raster-zoom';
 import { setStyleIfChanged } from '../../utils/style-cache';
 import {
   CANVAS_ROOT_SELECTOR,
-  CHROME_BOTTOM_PADDING,
-  CHROME_CORNER_RADIUS,
   CHROME_HEADER_HEIGHT,
-  CHROME_SIDE_PADDING,
   CONTROLS_LAYER_SELECTOR,
   getFrameChromeMenuButtonRect,
 } from './chrome-layout';
 import { FrameChromeView, type FrameChromeViewHandle } from './chrome-view';
 
-export {
-  CHROME_BOTTOM_PADDING,
-  CHROME_CORNER_RADIUS,
-  CHROME_HEADER_HEIGHT,
-  CHROME_SIDE_PADDING,
-} from './chrome-layout';
+export { CHROME_HEADER_HEIGHT } from './chrome-layout';
 
 export interface FrameChromeOptions {
-  kindLabel: string;
   // Returning an empty array suppresses the menu. Called lazily per click so items reflect
   // current state.
   getMenuItems?: () => ChromeMenuItem[];
@@ -52,11 +43,9 @@ export class FrameChrome {
   private readonly onTitleCommit?: (title: string) => string | undefined;
 
   private fileName: string | null = null;
-  private kindLabel: string;
   private disposed = false;
 
   constructor(options: FrameChromeOptions, host: HTMLElement) {
-    this.kindLabel = options.kindLabel;
     this.getMenuItems = options.getMenuItems;
     this.openChromeMenu = options.openChromeMenu;
     this.onTitleCommit = options.onTitleCommit;
@@ -69,7 +58,6 @@ export class FrameChrome {
       transformOrigin: '0 0',
       pointerEvents: 'none',
       overflow: 'visible',
-      borderRadius: `${CHROME_CORNER_RADIUS}px`,
       willChange: 'transform',
     } as Partial<CSSStyleDeclaration>);
     this.root.dataset.frameChrome = 'true';
@@ -112,21 +100,13 @@ export class FrameChrome {
     this.viewRef.current?.startTitleRename();
   }
 
-  public setKindLabel(label: string): void {
-    if (label === this.kindLabel) {
-      return;
-    }
-    this.kindLabel = label;
-    this.render();
-  }
-
   public setZIndex(zIndex: string): void {
     setStyleIfChanged(this.root, 'z-index', zIndex);
     setStyleIfChanged(this.controlsSlot, 'z-index', zIndex);
   }
 
   // `screenX`/`screenY` are the device-pixel snapped screen coordinates of the underlying content's
-  // top-left; the chrome extends above and around that point by padding + header.
+  // top-left; the header extends above that point.
   public sync(params: {
     screenX: number;
     screenY: number;
@@ -136,11 +116,9 @@ export class FrameChrome {
     controlsVisible?: boolean;
   }): void {
     const { screenX, screenY, contentWidth, contentHeight, zoom } = params;
-    const chromeWidth = contentWidth + CHROME_SIDE_PADDING * 2;
-    const chromeHeight =
-      contentHeight + CHROME_HEADER_HEIGHT + CHROME_BOTTOM_PADDING;
+    const chromeHeight = contentHeight + CHROME_HEADER_HEIGHT;
 
-    const rootX = screenX - CHROME_SIDE_PADDING * zoom;
+    const rootX = screenX;
     const rootY = screenY - CHROME_HEADER_HEIGHT * zoom;
 
     // Sizing this subtree to the exact zoom repaints the whole promoted layer on every zoom frame
@@ -155,26 +133,21 @@ export class FrameChrome {
       'transform',
       `translate(${rootX}px, ${rootY}px) scale(${residual})`,
     );
-    setStyleIfChanged(this.root, 'width', `${chromeWidth * rasterZoom}px`);
+    setStyleIfChanged(this.root, 'width', `${contentWidth * rasterZoom}px`);
     setStyleIfChanged(this.root, 'height', `${chromeHeight * rasterZoom}px`);
-    setStyleIfChanged(
-      this.root,
-      'border-radius',
-      `${CHROME_CORNER_RADIUS * rasterZoom}px`,
-    );
     // On the header elements themselves, NOT custom properties on this.root: the root is an ancestor
     // of the whole editor subtree, and inherited custom-property changes forced a full-subtree style
     // recalc on every zoom frame.
     this.viewRef.current?.syncHeaderGeometry({
       headerHeight: CHROME_HEADER_HEIGHT * rasterZoom,
-      innerWidth: chromeWidth,
+      innerWidth: contentWidth,
       zoom: rasterZoom,
     });
 
     setStyleIfChanged(
       this.contentSlot,
       'transform',
-      `translate(${CHROME_SIDE_PADDING * rasterZoom}px, ${CHROME_HEADER_HEIGHT * rasterZoom}px)`,
+      `translate(0px, ${CHROME_HEADER_HEIGHT * rasterZoom}px)`,
     );
     setStyleIfChanged(
       this.contentSlot,
@@ -190,7 +163,6 @@ export class FrameChrome {
     const buttonRect = getFrameChromeMenuButtonRect({
       screenX,
       screenY,
-      contentWidth,
       zoom,
     });
     setStyleIfChanged(
@@ -205,7 +177,7 @@ export class FrameChrome {
     );
     setStyleIfChanged(this.controlsSlot, 'width', `${buttonRect.size}px`);
     setStyleIfChanged(this.controlsSlot, 'height', `${buttonRect.size}px`);
-    setStyleIfChanged(this.controlsSlot, 'border-radius', `${10 * zoom}px`);
+    setStyleIfChanged(this.controlsSlot, 'border-radius', `${6 * zoom}px`);
   }
 
   public dispose(): void {
@@ -224,7 +196,6 @@ export class FrameChrome {
       this.reactRoot.render(
         <FrameChromeView
           ref={this.viewRef}
-          kindLabel={this.kindLabel}
           fileName={this.fileName}
           contentSlot={this.contentSlot}
           controlsSlot={this.controlsSlot}

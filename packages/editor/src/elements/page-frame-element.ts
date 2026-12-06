@@ -63,11 +63,6 @@ import {
 } from './drawable-element';
 import { ElementType } from './element-type';
 import {
-  CHROME_BOTTOM_PADDING,
-  CHROME_HEADER_HEIGHT,
-  CHROME_SIDE_PADDING,
-} from './frame/chrome';
-import {
   DEFAULT_PAGE_FRAME_DISPLAY_NAME,
   MAX_PAGE_MARGIN,
   normalizePageFrameDisplayName,
@@ -221,7 +216,7 @@ export class PageFrameElement
     }
 
     // _scale stays at 1, so re-derive offset without a scale multiplier.
-    // Anchor side of the frame (incl. chrome padding) must stay at anchorWorld.
+    // Anchor side of the frame must stay at anchorWorld.
     const local = this.localBoundingBox;
     const localAnchorX = local.x + local.width * h.anchorFx;
     const newOffsetX = anchorWorld.x - h.anchorPad.x - localAnchorX;
@@ -425,12 +420,7 @@ export class PageFrameElement
   }
 
   public get localBoundingBox(): DOMRect {
-    return new DOMRect(
-      -CHROME_SIDE_PADDING,
-      -CHROME_HEADER_HEIGHT,
-      this.totalWidth + CHROME_SIDE_PADDING * 2,
-      this.totalHeight + CHROME_HEADER_HEIGHT + CHROME_BOTTOM_PADDING,
-    );
+    return new DOMRect(0, 0, this.totalWidth, this.totalHeight);
   }
 
   protected isOverLocal(
@@ -439,15 +429,6 @@ export class PageFrameElement
     _radius: number,
     _ctx: CanvasRenderingContext2D,
   ): boolean {
-    // Chrome (surrounding frame + header) hit area
-    if (
-      x >= -CHROME_SIDE_PADDING &&
-      x <= this.totalWidth + CHROME_SIDE_PADDING &&
-      y >= -CHROME_HEADER_HEIGHT &&
-      y <= this.totalHeight + CHROME_BOTTOM_PADDING
-    ) {
-      return true;
-    }
     for (let p = 0; p < this._numPages; p++) {
       const pageTop = p * (this._pageHeight + PAGE_GAP);
       if (

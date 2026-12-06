@@ -918,8 +918,6 @@ const zhHans: typeof en = {
     },
     kind: '画布',
     frame: {
-      noteKind: '笔记',
-      pdfKind: 'PDF',
       addBlankPage: '添加空白页',
       deletePage: '删除页面',
       displayNameLabel: '页面框显示名称',
