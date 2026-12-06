@@ -1482,8 +1482,7 @@ const en = {
       mathBody:
         'Inline math like $E = mc^2$ stays in the sentence, and `$$` puts math on its own line:',
       diagramHeading: 'Mermaid diagrams',
-      diagramBody:
-        "Type `/diagram` to insert a Mermaid diagram.",
+      diagramBody: 'Type `/diagram` to insert a Mermaid diagram.',
       diagramNodes: {
         idea: 'Idea',
         note: 'Note',

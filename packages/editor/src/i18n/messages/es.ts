@@ -1497,8 +1497,7 @@ const es: typeof en = {
       mathBody:
         'Las fórmulas en línea como $E = mc^2$ se quedan en la frase, y `$$` pone la fórmula en su propia línea:',
       diagramHeading: 'Diagramas de Mermaid',
-      diagramBody:
-        'Escribe `/diagram` para insertar un diagrama Mermaid.',
+      diagramBody: 'Escribe `/diagram` para insertar un diagrama Mermaid.',
       diagramNodes: {
         idea: 'Idea',
         note: 'Nota',

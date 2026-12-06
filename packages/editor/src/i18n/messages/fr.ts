@@ -1509,8 +1509,7 @@ const fr: typeof en = {
       mathBody:
         'Les maths en ligne comme $E = mc^2$ restent dans la phrase, et `$$` place les maths sur leur propre ligne :',
       diagramHeading: 'Diagrammes Mermaid',
-      diagramBody:
-        'Saisissez `/diagram` pour insérer un diagramme Mermaid.',
+      diagramBody: 'Saisissez `/diagram` pour insérer un diagramme Mermaid.',
       diagramNodes: {
         idea: 'Idée',
         note: 'Note',

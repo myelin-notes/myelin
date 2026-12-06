@@ -1479,8 +1479,7 @@ const tr: typeof en = {
       mathBody:
         '$E = mc^2$ gibi satır içi matematik cümlenin içinde kalır, `$$` ise matematiği kendi satırına koyar:',
       diagramHeading: 'Mermaid diyagramları',
-      diagramBody:
-        'Mermaid diyagramı eklemek için `/diagram` yazın.',
+      diagramBody: 'Mermaid diyagramı eklemek için `/diagram` yazın.',
       diagramNodes: {
         idea: 'Fikir',
         note: 'Not',
