@@ -177,7 +177,7 @@ export const FrameChromeView = forwardRef<
                     }
                   }}
                   onBlur={commitTitleRename}
-                  className="w-full min-w-0 border-0 border-text-primary border-b bg-transparent p-0 font-semibold text-[12px] text-text-primary leading-[1.2] outline-none"
+                  className="w-full min-w-0 border-0 border-text-primary border-b bg-transparent p-0 font-semibold text-[14px] text-text-primary leading-[1.2] outline-none"
                   style={{
                     borderRadius: 0,
                     fontFamily: 'Hanken Grotesk, Arial, sans-serif',
@@ -188,7 +188,7 @@ export const FrameChromeView = forwardRef<
               ) : (
                 fileName && (
                   <span
-                    className="truncate font-semibold text-[12px] text-text-secondary leading-[1.2]"
+                    className="truncate font-semibold text-[14px] text-text-secondary leading-[1.2]"
                     style={{
                       fontFamily: 'Hanken Grotesk, Arial, sans-serif',
                       letterSpacing: '-0.005em',
