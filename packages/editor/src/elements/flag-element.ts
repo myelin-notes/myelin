@@ -8,7 +8,12 @@ import { ElementType } from './element-type';
 
 const DEFAULT_FLAG_COLOR = '#ef4444';
 // Screen px around the pole's foot, which sits at the element's offset.
-const FLAG_BOX = new DOMRect(-4, -28, 22, 32);
+// Lucide `flag` (24-unit grid), the icon the UIs use; its pole foot is at (4, 22).
+const FLAG_ICON_PATH = new Path2D(
+  'M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528',
+);
+const FLAG_ICON_SCALE = 1.2;
+const FLAG_BOX = new DOMRect(-1.5, -25.5, 22.5, 27);
 
 /**
  * Unknown ids (types deleted on another device, flags from before types) fall back to the first
@@ -127,21 +132,14 @@ export class FlagElement extends AnchorableElement {
     const s = 1 / this.getZoom();
     const color = this.getFlagColor(this._flagTypeId) ?? DEFAULT_FLAG_COLOR;
     ctx.scale(s, s);
+    ctx.scale(FLAG_ICON_SCALE, FLAG_ICON_SCALE);
+    ctx.translate(-4, -22);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, -24);
-    ctx.stroke();
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(0, -24);
-    ctx.lineTo(16, -18.5);
-    ctx.lineTo(0, -13);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    ctx.lineWidth = 2;
+    ctx.fill(FLAG_ICON_PATH);
+    ctx.stroke(FLAG_ICON_PATH);
   }
 }
