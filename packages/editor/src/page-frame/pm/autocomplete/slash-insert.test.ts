@@ -370,4 +370,21 @@ describe('buildSelectSlashInsertAutocompleteTransaction', () => {
     expect(selectedState.doc.firstChild?.textContent).toBe('');
     expect(selectedState.selection.$from.parent.type.name).toBe(nodeType);
   });
+
+  it('inserts an empty mermaid code block for the diagram item', () => {
+    const markdown = '/diagram';
+    const state = createState(markdown, 1 + markdown.length);
+    const activeRequest = findActiveSlashInsertAutocomplete(state);
+
+    const tr = buildSelectSlashInsertAutocompleteTransaction(
+      state,
+      schema,
+      activeRequest!,
+      findItem('slash-diagram'),
+    );
+
+    const block = state.apply(tr!).doc.firstChild;
+    expect(block?.type.name).toBe('codeBlock');
+    expect(block?.attrs.language).toBe('mermaid');
+  });
 });

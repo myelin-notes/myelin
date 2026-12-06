@@ -1099,6 +1099,10 @@ const es: typeof en = {
         title: 'Bloque matemático',
         subtitle: 'Inserta un bloque matemático delimitado',
       },
+      diagram: {
+        title: 'Diagrama',
+        subtitle: 'Inserta un diagrama Mermaid',
+      },
       bold: {
         title: 'Negrita',
         subtitle: 'Inserta marcado **negrita**',
@@ -1493,8 +1497,7 @@ const es: typeof en = {
       mathBody:
         'Las fórmulas en línea como $E = mc^2$ se quedan en la frase, y `$$` pone la fórmula en su propia línea:',
       diagramHeading: 'Diagramas de Mermaid',
-      diagramBody:
-        'Cambia el lenguaje de un bloque de código a `mermaid` para convertirlo en un diagrama.',
+      diagramBody: 'Escribe `/diagram` para insertar un diagrama Mermaid.',
       diagramNodes: {
         idea: 'Idea',
         note: 'Nota',

@@ -1107,6 +1107,10 @@ const fr: typeof en = {
         title: 'Bloc mathématique',
         subtitle: 'Insérer un bloc mathématique délimité',
       },
+      diagram: {
+        title: 'Diagramme',
+        subtitle: 'Insérer un diagramme Mermaid',
+      },
       bold: {
         title: 'Gras',
         subtitle: 'Insérer du markdown **gras**',
@@ -1505,8 +1509,7 @@ const fr: typeof en = {
       mathBody:
         'Les maths en ligne comme $E = mc^2$ restent dans la phrase, et `$$` place les maths sur leur propre ligne :',
       diagramHeading: 'Diagrammes Mermaid',
-      diagramBody:
-        'Définissez le langage d’un bloc de code sur `mermaid` pour le transformer en diagramme.',
+      diagramBody: 'Saisissez `/diagram` pour insérer un diagramme Mermaid.',
       diagramNodes: {
         idea: 'Idée',
         note: 'Note',

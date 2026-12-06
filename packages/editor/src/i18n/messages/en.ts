@@ -1084,6 +1084,10 @@ const en = {
         title: 'Math block',
         subtitle: 'Insert a fenced math block',
       },
+      diagram: {
+        title: 'Diagram',
+        subtitle: 'Insert a Mermaid diagram',
+      },
       bold: {
         title: 'Bold',
         subtitle: 'Insert **bold** markdown',
@@ -1478,8 +1482,7 @@ const en = {
       mathBody:
         'Inline math like $E = mc^2$ stays in the sentence, and `$$` puts math on its own line:',
       diagramHeading: 'Mermaid diagrams',
-      diagramBody:
-        "Set a code block's language to `mermaid` to turn it into a diagram.",
+      diagramBody: 'Type `/diagram` to insert a Mermaid diagram.',
       diagramNodes: {
         idea: 'Idea',
         note: 'Note',

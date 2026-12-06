@@ -1084,6 +1084,10 @@ const tr: typeof en = {
         title: 'Matematik bloğu',
         subtitle: 'Çitlenmiş bir matematik bloğu ekleyin',
       },
+      diagram: {
+        title: 'Diyagram',
+        subtitle: 'Bir Mermaid diyagramı ekleyin',
+      },
       bold: {
         title: 'Kalın',
         subtitle: '**kalın** markdown ekleyin',
@@ -1475,8 +1479,7 @@ const tr: typeof en = {
       mathBody:
         '$E = mc^2$ gibi satır içi matematik cümlenin içinde kalır, `$$` ise matematiği kendi satırına koyar:',
       diagramHeading: 'Mermaid diyagramları',
-      diagramBody:
-        'Bir kod bloğunu diyagrama dönüştürmek için dilini `mermaid` olarak ayarlayın.',
+      diagramBody: 'Mermaid diyagramı eklemek için `/diagram` yazın.',
       diagramNodes: {
         idea: 'Fikir',
         note: 'Not',

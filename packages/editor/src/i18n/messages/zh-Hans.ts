@@ -1044,6 +1044,10 @@ const zhHans: typeof en = {
         title: '公式块',
         subtitle: '插入围栏公式块',
       },
+      diagram: {
+        title: '图表',
+        subtitle: '插入 Mermaid 图表',
+      },
       bold: {
         title: '粗体',
         subtitle: '插入 **粗体** Markdown',
@@ -1426,7 +1430,7 @@ const zhHans: typeof en = {
       mathBody:
         '像 $E = mc^2$ 这样的行内公式会留在句子中，而 `$$` 会让公式独占一行：',
       diagramHeading: 'Mermaid 图表',
-      diagramBody: '把代码块的语言设为 `mermaid`，即可将其变成图表。',
+      diagramBody: '输入 `/diagram` 即可插入 Mermaid 图表。',
       diagramNodes: {
         idea: '想法',
         note: '笔记',
