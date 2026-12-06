@@ -954,7 +954,7 @@ export class PdfElement
       left: '0px',
       top: '0px',
       transformOrigin: '0 0',
-      overflow: 'hidden',
+      overflow: 'visible',
       pointerEvents: 'none',
     } as Partial<CSSStyleDeclaration>);
     contentRoot.dataset.pdfContent = 'true';
