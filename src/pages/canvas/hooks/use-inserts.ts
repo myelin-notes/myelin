@@ -6,11 +6,6 @@ import {
   AUDIO_NATURAL_WIDTH,
   AudioElement,
 } from '@myelin/editor/elements/audio/element';
-import {
-  CHROME_BOTTOM_PADDING,
-  CHROME_HEADER_HEIGHT,
-  CHROME_SIDE_PADDING,
-} from '@myelin/editor/elements/frame/chrome';
 import { LatexElement } from '@myelin/editor/elements/latex/element';
 import {
   PAGE_HEIGHT,
@@ -128,10 +123,10 @@ export function useCanvasInserts({
     setContextInsert(null);
     dc.startPlacement({
       getBounds: () => ({
-        x: -CHROME_SIDE_PADDING,
-        y: -CHROME_HEADER_HEIGHT,
-        width: PAGE_WIDTH + CHROME_SIDE_PADDING * 2,
-        height: PAGE_HEIGHT + CHROME_HEADER_HEIGHT + CHROME_BOTTOM_PADDING,
+        x: 0,
+        y: 0,
+        width: PAGE_WIDTH,
+        height: PAGE_HEIGHT,
       }),
       onPlace: placeFrameAt,
     });

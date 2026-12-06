@@ -979,8 +979,6 @@ const fr: typeof en = {
     },
     kind: 'Canevas',
     frame: {
-      noteKind: 'Note',
-      pdfKind: 'PDF',
       addBlankPage: 'Ajouter une page vierge',
       deletePage: 'Supprimer la page',
       displayNameLabel: 'Nom d’affichage du cadre de page',

@@ -21,7 +21,6 @@ import {
   PDF_QUOTE_OPEN_REQUEST_EVENT,
   PM_UPDATE_EVENT,
 } from '../../events';
-import { getMessages } from '../../i18n';
 import { quantizeRasterZoom } from '../../raster-zoom';
 import { UserPrefs } from '../../user-prefs';
 import { getDevicePixelRatio } from '../../utils';
@@ -244,7 +243,6 @@ function createFrameRefs(
 ): FrameRefs {
   const chrome = new FrameChrome(
     {
-      kindLabel: getMessages().canvas.frame.noteKind,
       getMenuItems: () => frame.getMenuItems(),
       openChromeMenu: frame.uiServices?.openChromeMenu,
       onTitleCommit: (title) => {
@@ -566,7 +564,6 @@ export function PageFrameDomLayer({
         const menuRect = getFrameChromeMenuButtonRect({
           screenX,
           screenY,
-          contentWidth,
           zoom,
         });
         refs.chrome.setFileName(frame.displayName);
