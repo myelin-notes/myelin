@@ -32,7 +32,6 @@ export const codeLanguageOptions: CodeLanguageOption[] = languages
     ].find((token) => !/\s/.test(token) && findLanguage(token) === language);
     return value ? [{ value, label: language.name }] : [];
   })
-  .concat({ value: 'mermaid', label: 'Mermaid' })
   .sort((a, b) => a.label.localeCompare(b.label));
 
 /**

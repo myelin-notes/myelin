@@ -37,6 +37,7 @@ type SlashInsertAction =
   | {
       kind: 'emptyBlock';
       nodeType: 'codeBlock' | 'mathBlock';
+      language?: string;
     }
   | {
       kind: 'inline';
@@ -245,6 +246,17 @@ const SLASH_INSERT_DEFINITIONS: readonly SlashInsertItemDefinition[] = [
     slashAction: {
       kind: 'emptyBlock',
       nodeType: 'mathBlock',
+    },
+  },
+  {
+    id: 'slash-diagram',
+    labelKey: 'diagram',
+    detail: 'mermaid',
+    keywords: ['diagram', 'mermaid', 'flowchart', 'chart', 'graph'],
+    slashAction: {
+      kind: 'emptyBlock',
+      nodeType: 'codeBlock',
+      language: 'mermaid',
     },
   },
   {
@@ -580,7 +592,9 @@ export function buildSelectSlashInsertAutocompleteTransaction(
     const tr = state.tr.replaceWith(
       blockPos,
       blockPos + blockNode.nodeSize,
-      schema.nodes[slashAction.nodeType].create(),
+      schema.nodes[slashAction.nodeType].create(
+        slashAction.language ? { language: slashAction.language } : null,
+      ),
     );
     tr.setSelection(TextSelection.create(tr.doc, blockPos + 1));
     return tr;
