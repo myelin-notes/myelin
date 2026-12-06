@@ -11,6 +11,12 @@
   pointer-events: none;
 }
 
+/* Never hit-testable, so the bar's drag region and Windows window controls stay clickable. */
+.xmas-lights,
+.xmas-lights * {
+  pointer-events: none;
+}
+
 .xmas-light {
   position: relative;
   flex: 0 0 var(--slot);
