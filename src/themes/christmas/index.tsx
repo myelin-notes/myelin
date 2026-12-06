@@ -1,5 +1,8 @@
+import { folderIconStyle } from '@/pages/library/explorer/folder-colors';
 import type { ThemeDecor, ThemeSlotProps } from '../registry';
 import './christmas.css';
+import { ChristmasLights, ChristmasSnow } from './atmosphere';
+import { ChristmasDivider, HouseGlyph } from './glyphs';
 import { ChristmasTagsStage } from './village';
 
 function TagsSlot({ open, bar, list }: ThemeSlotProps['sidebar.tags']) {
@@ -11,6 +14,25 @@ function TagsSlot({ open, bar, list }: ThemeSlotProps['sidebar.tags']) {
   );
 }
 
-const decor: ThemeDecor = { slots: { 'sidebar.tags': TagsSlot } };
+const decor: ThemeDecor = {
+  slots: {
+    'sidebar.tags': TagsSlot,
+    'sidebar.decor': ChristmasSnow,
+    'tabbar.decor': () => (
+      <>
+        <ChristmasLights />
+        <ChristmasSnow />
+      </>
+    ),
+    'folder.glyph': ({ folder, open, className }) => (
+      <HouseGlyph
+        lit={open}
+        className={className}
+        style={folder.color ? folderIconStyle(folder.color) : undefined}
+      />
+    ),
+    'home.titleAccent': ChristmasDivider,
+  },
+};
 
 export default decor;

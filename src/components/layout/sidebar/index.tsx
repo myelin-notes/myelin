@@ -34,6 +34,7 @@ import { useNoteIndexStatus } from '@/lib/sync/repo/use-note-index-status';
 import { CreateNewDropdown } from '@/pages/library/create-new-dropdown';
 import { ImportHost } from '@/pages/library/import/import-host';
 import { useImports } from '@/pages/library/import/use-imports';
+import { ThemeSlot } from '@/themes/theme-slot';
 import { useSidebar } from './context';
 import { CreateNewContextMenuItems } from './folder-create-submenu';
 import { SidebarTags } from './sidebar-tags';
@@ -302,6 +303,7 @@ export function Sidebar({ fill = false }: { fill?: boolean } = {}) {
       />
 
       <ImportHost {...imports.hostProps} />
+      <ThemeSlot name="sidebar.decor" fallback={null} />
     </aside>
   );
 }

@@ -29,6 +29,7 @@ import { useTabController } from '@/lib/tabs/context';
 import { BetaFeedbackBanner } from '@/pages/library/beta-feedback-banner';
 import { useExplorerSetupState } from '@/pages/library/explorer/use-explorer-setup-state';
 import { RecentCard } from '@/pages/library/recent-card';
+import { ThemeSlot } from '@/themes/theme-slot';
 
 const logger = new Logger('HomePage');
 const RECENT_FILE_LIMIT = 6;
@@ -178,13 +179,20 @@ export function HomePage() {
             >
               {strings.library.title}
             </h1>
+            <ThemeSlot name="home.titleAccent" fallback={null} />
 
-            <section className="mt-12">
-              <h2 className="mb-4 font-medium text-[11px] text-text-muted uppercase tracking-[1.5px]">
+            <section data-home-section className="mt-12">
+              <h2
+                data-home-section-title
+                className="mb-4 font-medium text-[11px] text-text-muted uppercase tracking-[1.5px]"
+              >
                 {strings.library.recentlyOpened}
               </h2>
 
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4">
+              <div
+                data-recent-grid
+                className="grid grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-4"
+              >
                 {recentFiles.map((file, i) => (
                   <div
                     key={file.id}

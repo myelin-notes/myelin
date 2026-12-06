@@ -1,61 +1,137 @@
 /* Decorations the Christmas theme layers on top of the palette in styles/theme-christmas.css. */
 
-/* One strand per tab bar. z-index -1 inside the isolated bar: above its background, below every tab
-   and button. */
-[data-theme="christmas"] [data-pane-tab-bar]::before {
+/* z-index -1 inside the isolated bar: above its background, below every tab and button. */
+.xmas-lights {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: -1;
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.xmas-light {
+  position: relative;
+  flex: 0 0 var(--slot);
+  height: 8px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 8' preserveAspectRatio='none'%3E%3Cpath d='M0 1.5 Q28 10 56 1.5' fill='none' stroke='%230f2620' stroke-width='1.3' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E")
+    0 0 / 100% 100%;
+  --c: #e0584a;
+}
+.xmas-light:nth-child(5n + 2) { --c: #f6a957; }
+.xmas-light:nth-child(5n + 3) { --c: #8fb996; }
+.xmas-light:nth-child(5n + 4) { --c: #fbe3b8; }
+.xmas-light:nth-child(5n + 5) { --c: #c8693f; }
+
+.xmas-bulb {
+  position: absolute;
+  top: 4px;
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 9px;
+  border-radius: 50% 50% 50% 50% / 40% 40% 60% 60%;
+  background: var(--c);
+  box-shadow: 0 0 6px 1px var(--c);
+  transform-origin: 50% -2px;
+  --blink: xmas-twinkle 2.6s ease-in-out calc(var(--i) * -0.43s) infinite;
+  animation: var(--blink);
+}
+.xmas-bulb::before {
   content: "";
   position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='24' viewBox='0 0 280 24'%3E%3Cpath d='M0 1.5Q28 10 56 1.5' fill='none' stroke='%230f2620' stroke-width='1.3'/%3E%3Ccircle cx='28' cy='12' r='8' fill='%23e0584a' opacity='.28'/%3E%3Cellipse cx='28' cy='12' rx='3' ry='4.5' fill='%23e0584a'/%3E%3Crect x='26' y='5.5' width='4' height='3' rx='1' fill='%230f2620'/%3E%3Cpath d='M56 1.5Q84 10 112 1.5' fill='none' stroke='%230f2620' stroke-width='1.3'/%3E%3Ccircle cx='84' cy='12' r='8' fill='%23f6a957' opacity='.28'/%3E%3Cellipse cx='84' cy='12' rx='3' ry='4.5' fill='%23f6a957'/%3E%3Crect x='82' y='5.5' width='4' height='3' rx='1' fill='%230f2620'/%3E%3Cpath d='M112 1.5Q140 10 168 1.5' fill='none' stroke='%230f2620' stroke-width='1.3'/%3E%3Ccircle cx='140' cy='12' r='8' fill='%238fb996' opacity='.28'/%3E%3Cellipse cx='140' cy='12' rx='3' ry='4.5' fill='%238fb996'/%3E%3Crect x='138' y='5.5' width='4' height='3' rx='1' fill='%230f2620'/%3E%3Cpath d='M168 1.5Q196 10 224 1.5' fill='none' stroke='%230f2620' stroke-width='1.3'/%3E%3Ccircle cx='196' cy='12' r='8' fill='%23fbe3b8' opacity='.28'/%3E%3Cellipse cx='196' cy='12' rx='3' ry='4.5' fill='%23fbe3b8'/%3E%3Crect x='194' y='5.5' width='4' height='3' rx='1' fill='%230f2620'/%3E%3Cpath d='M224 1.5Q252 10 280 1.5' fill='none' stroke='%230f2620' stroke-width='1.3'/%3E%3Ccircle cx='252' cy='12' r='8' fill='%23c8693f' opacity='.28'/%3E%3Cellipse cx='252' cy='12' rx='3' ry='4.5' fill='%23c8693f'/%3E%3Crect x='250' y='5.5' width='4' height='3' rx='1' fill='%230f2620'/%3E%3C/svg%3E") 0 0 / 280px 24px repeat-x;
-  animation: xmas-lights 2.6s ease-in-out infinite;
+  top: -2px;
+  left: 1px;
+  width: 4px;
+  height: 3px;
+  border-radius: 1px;
+  background: #0f2620;
 }
 
-@keyframes xmas-lights {
+/* One dodgy bulb every so often that can't quite stay on. */
+.xmas-light:nth-child(11n + 7) .xmas-bulb {
+  --blink: xmas-sputter 4.5s steps(1, end) infinite;
+}
+
+/* A short shake per hover rather than a loop: the pointer lives over this bar during tab use. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-theme="christmas"] [data-pane-tab-bar]:hover .xmas-bulb {
+    animation:
+      var(--blink),
+      xmas-jiggle 0.6s ease-in-out calc(var(--i) * 0.03s) 2;
+  }
+}
+
+@keyframes xmas-twinkle {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.7; }
+  50% { opacity: 0.35; }
 }
 
-/* background-attachment: fixed positions every region against the window, so the sidebar and each
-   tab bar are windows onto the same snowfall. Tile heights are the per-layer travel, which makes
-   the loop seamless; bigger tiles move faster, reading as nearer. */
-[data-theme="christmas"] :is([data-sidebar], [data-pane-tab-bar])::after {
-  content: "";
+@keyframes xmas-sputter {
+  0%, 30%, 34%, 38%, 100% { opacity: 1; }
+  32%, 36%, 60% { opacity: 0.15; }
+  62% { opacity: 1; }
+}
+
+@keyframes xmas-jiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-14deg); }
+  75% { transform: rotate(14deg); }
+}
+
+/* clip-path, unlike overflow, also clips position:fixed children: flakes keep window coordinates
+   but only show inside this layer's parent. */
+.xmas-snow {
   position: absolute;
   inset: 0;
   z-index: 1;
+  clip-path: inset(0);
   pointer-events: none;
-  background-image: radial-gradient(circle at 30px 40px, rgba(253,250,243,0.95) 3.5px, transparent 4.5px), radial-gradient(circle at 120px 150px, rgba(253,250,243,0.9) 3px, transparent 4px), radial-gradient(circle at 190px 90px, rgba(253,250,243,0.85) 2.5px, transparent 3.5px), radial-gradient(circle at 60px 70px, rgba(253,250,243,0.8) 2.2px, transparent 3.2px), radial-gradient(circle at 210px 180px, rgba(253,250,243,0.75) 2px, transparent 3px), radial-gradient(circle at 150px 20px, rgba(253,250,243,0.7) 2px, transparent 3px), radial-gradient(circle at 20px 200px, rgba(253,250,243,0.6) 1.4px, transparent 2.4px), radial-gradient(circle at 110px 110px, rgba(253,250,243,0.55) 1.2px, transparent 2.2px), radial-gradient(circle at 240px 60px, rgba(253,250,243,0.6) 1.3px, transparent 2.3px);
-  background-size: 300px 300px, 300px 300px, 300px 300px, 210px 210px, 210px 210px, 210px 210px, 150px 150px, 150px 150px, 150px 150px;
-  background-attachment: fixed;
-  background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0, 0 0;
-  animation: xmas-snow 14s linear infinite;
 }
 
-@keyframes xmas-snow {
-  to { background-position: -30px 300px, -30px 300px, -30px 300px, -20px 210px, -20px 210px, -20px 210px, -12px 150px, -12px 150px, -12px 150px; }
+.xmas-flake {
+  position: fixed;
+  top: -20px;
+  animation: xmas-fall linear infinite;
 }
 
-[data-theme="christmas"] [data-home-title]::after {
-  content: "";
+.xmas-tumble {
   display: block;
-  width: 180px;
-  height: 12px;
-  margin-top: 14px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='12' viewBox='0 0 180 12'%3E%3Cpath d='M0 6h78M102 6h78' stroke='%23c8693f' stroke-width='1.2'/%3E%3Cpath d='M90 1l1.5 3.5L95 6l-3.5 1.5L90 11l-1.5-3.5L85 6l3.5-1.5z' fill='%23c8693f'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+  animation: xmas-tumble linear infinite;
 }
 
-/* Folder icon becomes a little house whose window lights while the folder is open. */
-[data-theme="christmas"] [data-folder-icon] {
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 16'%3E%3Cpath d='M2 7 9 1.5 16 7v8H2z' fill='%23b5754b'/%3E%3Cpath d='M1 7.4 9 1 17 7.4' fill='none' stroke='%23fbf6ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='7' y='8.5' width='4' height='4' rx='.8' fill='%232b4a40'/%3E%3C/svg%3E") center / contain no-repeat;
+.xmas-blob {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #fdfaf3;
+  box-shadow:
+    0 0 0 0.5px rgba(31, 58, 50, 0.18),
+    0 1px 2px rgba(31, 58, 50, 0.22);
 }
-[data-theme="christmas"] [data-folder-icon] > * {
-  display: none;
+
+.xmas-ice {
+  display: block;
+  filter: drop-shadow(0 1px 1px rgba(31, 58, 50, 0.3));
 }
-[data-theme="christmas"] [aria-expanded="true"] > [data-folder-icon],
-[data-theme="christmas"] [aria-expanded="true"] [data-folder-icon] {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 16'%3E%3Cpath d='M2 7 9 1.5 16 7v8H2z' fill='%23b5754b'/%3E%3Cpath d='M1 7.4 9 1 17 7.4' fill='none' stroke='%23fbf6ee' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='7' y='8.5' width='4' height='4' rx='.8' fill='%23f6a957'/%3E%3C/svg%3E");
+
+/* Straight line, same angle for every flake: vh on both axes keeps it at ~8° on any window. */
+@keyframes xmas-fall {
+  to { transform: translate(14vh, calc(100vh + 40px)); }
+}
+
+@keyframes xmas-tumble {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(0.82, 1.12); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+.xmas-house-win {
+  fill: #2b4a40;
+  transition: fill 0.3s;
+}
+.xmas-house-win[data-lit="true"] {
+  fill: #f6a957;
 }
 
 /* The village opens the tag list upward, so the toggle's chevron points up. */
@@ -70,16 +146,6 @@
 .xmas-stage-tags > [data-tags-list] {
   height: 100% !important;
   padding-top: 2.25rem;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-theme="christmas"] :is([data-sidebar], [data-pane-tab-bar])::after,
-  [data-theme="christmas"] [data-pane-tab-bar]::before {
-    animation: none;
-  }
-  [data-theme="christmas"] :is([data-sidebar], [data-pane-tab-bar])::after {
-    display: none;
-  }
 }
 
 /* Sizing context for the stage's cqw. */
@@ -295,6 +361,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Hidden, not frozen: a stopped flake reads as a glitch. */
+  .xmas-flake {
+    display: none;
+  }
+  .xmas-bulb,
   .xmas-treeg,
   .xmas-tl,
   .xmas-star {
@@ -303,4 +374,56 @@
   .xmas-stage * {
     transition-duration: 0.01s !important;
   }
+}
+
+[data-theme="christmas"] [data-home-title] {
+  font-weight: 300;
+  color: var(--text-green);
+}
+[data-theme="christmas"] [data-home-section] {
+  margin-top: 2.75rem;
+}
+[data-theme="christmas"] [data-home-section-title] {
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+[data-theme="christmas"] [data-recent-grid] {
+  gap: 1.25rem;
+}
+
+/* Card: rounded, no ring, springy lift. Thumbnail is inset instead of fading out, and the title
+   moves above the meta line in the body font. Unlayered, so these beat the host's utilities. */
+[data-theme="christmas"] [data-recent-card] {
+  border-radius: 1rem;
+  box-shadow: 0 1px 0 rgba(60, 40, 20, 0.06), 0 10px 24px -18px rgba(40, 30, 20, 0.35);
+  transition-duration: 350ms;
+  transition-timing-function: cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+[data-theme="christmas"] [data-recent-card]:hover {
+  translate: 0 -0.25rem;
+  box-shadow: 0 1px 0 rgba(60, 40, 20, 0.06), 0 22px 34px -20px rgba(40, 30, 20, 0.45);
+}
+[data-theme="christmas"] [data-recent-thumb] {
+  margin: 0.5rem 0.5rem 0;
+  width: auto;
+  border-radius: 10px;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+[data-theme="christmas"] [data-recent-body] {
+  padding-inline: 1rem;
+}
+[data-theme="christmas"] [data-recent-meta] {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+[data-theme="christmas"] [data-recent-title] {
+  order: -1;
+  margin-top: 0;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
 }
