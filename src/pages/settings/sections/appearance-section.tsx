@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { Monitor, Moon, Sun, TreePine } from 'lucide-react';
 import { setCanvasStyle } from '@myelin/editor/canvas-style';
 import { useMessages } from '@myelin/editor/i18n';
 import type { UserPrefValue } from '@myelin/editor/user-prefs';
@@ -18,6 +18,7 @@ const THEME_OPTIONS: {
   { value: 'light', icon: Sun },
   { value: 'dark', icon: Moon },
   { value: 'system', icon: Monitor },
+  { value: 'christmas', icon: TreePine },
 ];
 
 export function AppearanceSection() {

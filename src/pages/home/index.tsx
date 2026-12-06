@@ -172,6 +172,7 @@ export function HomePage() {
         ) : (
           <div className="fade-in-0 slide-in-from-bottom-2 animate-in duration-[150ms] ease-out">
             <h1
+              data-home-title
               className="font-extralight font-heading text-text-primary leading-[1.05]"
               style={{ fontSize: 'var(--fluid-display)' }}
             >

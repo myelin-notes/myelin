@@ -151,6 +151,7 @@ export function Sidebar({ fill = false }: { fill?: boolean } = {}) {
 
   return (
     <aside
+      data-sidebar
       style={fill ? undefined : { width }}
       className={cn(
         'flex h-full shrink-0 flex-col bg-surface',

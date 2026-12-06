@@ -1,37 +1,31 @@
 import { useEffect } from 'react';
-import type { UserPrefValue } from '@myelin/editor/user-prefs';
 import { useUserPref } from '@/lib/use-user-pref';
+import { resolveTheme, THEMES } from '@/themes/registry';
 
-export type ThemeMode = UserPrefValue<'theme'>;
-
-function prefersDark(): boolean {
-  return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
-function resolveDark(mode: ThemeMode): boolean {
-  return mode === 'system' ? prefersDark() : mode === 'dark';
-}
+export type { ThemeChoice as ThemeMode } from '@/themes/registry';
 
 /**
- * Applies the persisted theme preference to <html>. Mount once near the root.
- * In 'system' mode it also tracks the OS colour-scheme so the app follows
- * light/dark changes live.
+ * Applies the persisted theme preference to <html> (`data-theme` plus the `dark` class). Mount once
+ * near the root. `system` is the only choice that follows the OS colour-scheme; every other theme
+ * is fixed.
  */
 export function useTheme() {
-  const mode = useUserPref('theme');
+  const choice = useUserPref('theme');
 
   useEffect(() => {
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
-      document.documentElement.classList.toggle('dark', resolveDark(mode));
+      const id = resolveTheme(choice, mql.matches);
+      const root = document.documentElement;
+      root.dataset.theme = id;
+      root.classList.toggle('dark', THEMES[id].scheme === 'dark');
     };
     apply();
 
-    if (mode !== 'system') {
+    if (choice !== 'system') {
       return;
     }
-
-    const mql = window.matchMedia('(prefers-color-scheme: dark)');
     mql.addEventListener('change', apply);
     return () => mql.removeEventListener('change', apply);
-  }, [mode]);
+  }, [choice]);
 }

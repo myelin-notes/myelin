@@ -81,6 +81,12 @@ const en = {
     resize: 'Resize sidebar',
     resizeTags: 'Resize tags',
     graph: 'Open graph',
+    christmas: {
+      decorateTree: 'Decorate the tree',
+      lightHouse: 'Light up the house',
+      daysUntil: (days: number) =>
+        days === 1 ? '1 day until Christmas' : `${days} days until Christmas`,
+    },
   },
   commandPalette: {
     title: 'Command Palette',
@@ -438,6 +444,7 @@ const en = {
         light: 'Light',
         dark: 'Dark',
         system: 'System',
+        christmas: 'Christmas',
       },
     },
     canvasStyle: {

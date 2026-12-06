@@ -30,7 +30,11 @@ export function FolderGlyph({
   return isTemplatesRoot(folder) ? (
     <TemplatesGlyph className={className} />
   ) : (
-    <Folder className={className} style={folderIconStyle(folder.color)} />
+    <Folder
+      data-folder-icon
+      className={className}
+      style={folderIconStyle(folder.color)}
+    />
   );
 }
 
