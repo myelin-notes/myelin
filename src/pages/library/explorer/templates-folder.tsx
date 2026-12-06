@@ -9,6 +9,7 @@ import {
 } from '@myelin/ui/context-menu';
 import type { VFSFolderNode } from '@/lib/sync';
 import { isTemplatesRoot } from '@/lib/sync/repo/shared';
+import { ThemeSlot } from '@/themes/theme-slot';
 import { createNewItemClass } from '../create-new-options';
 import { folderIconStyle } from './folder-colors';
 import {
@@ -22,15 +23,26 @@ import {
 
 export function FolderGlyph({
   folder,
+  open = false,
   className,
 }: {
   folder: VFSFolderNode;
+  /** Expanded in the tree; only themes that draw a folder differently read it. */
+  open?: boolean;
   className?: string;
 }) {
   return isTemplatesRoot(folder) ? (
     <TemplatesGlyph className={className} />
   ) : (
-    <Folder className={className} style={folderIconStyle(folder.color)} />
+    <ThemeSlot
+      name="folder.glyph"
+      folder={folder}
+      open={open}
+      className={className}
+      fallback={
+        <Folder className={className} style={folderIconStyle(folder.color)} />
+      }
+    />
   );
 }
 

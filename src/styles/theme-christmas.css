@@ -1,0 +1,132 @@
+/* Christmas is a light-scheme theme (see THEMES), so `.dark` consumers (mermaid, PDF export) stay
+   put; --text-primary keeps its light value because ADAPTIVE_INK resolves against it. */
+html[data-theme="christmas"] {
+  --background: #f4ead9;
+  --foreground: #191c1e;
+  --card: #fbf5ea;
+  --card-foreground: #191c1e;
+  --popover: #fbf5ea;
+  --popover-foreground: #191c1e;
+  --primary: #1f3a32;
+  --primary-foreground: #ffffff;
+  --secondary: #efe3cf;
+  --secondary-foreground: #191c1e;
+  --muted: #efe3cf;
+  --muted-foreground: #6b5e52;
+  --accent: #f3d9c6;
+  --accent-foreground: #7a2c22;
+  --destructive: #d32f2f;
+  --border: rgba(31, 58, 50, 0.14);
+  --input: #efe3cf;
+  --ring: #1f3a32;
+
+  --bg-page: #f4ead9;
+  --bg-surface: #fbf5ea;
+  --bg-sidebar: #1f3a32;
+  --bg-card: #fffaf1;
+  --bg-card-active: #fffaf1;
+  --bg-tag: #f3d9c6;
+  --bg-tag-active: #9a3b2e;
+  --bg-input: #efe3cf;
+  --bg-accent-green: #bfe8cb;
+  --bg-toolbar: rgba(251, 245, 234, 0.85);
+
+  --text-primary: #191c1e;
+  --text-secondary: #4a4038;
+  --text-muted: #6b5e52;
+  --text-green: #1f3a32;
+  --text-tag: #7a2c22;
+  --text-brand: #9a3b2e;
+
+  --accent-dark: #1f3a32;
+  --accent-navy: #9a3b2e;
+  --text-link: #9a3b2e;
+
+  --bg-hover-tint: rgba(31, 58, 50, 0.07);
+  --bg-secondary-container: #e1eee4;
+  --bg-primary-container: #2e7d4f;
+  --bg-accent-amber: #f6a957;
+  --bg-accent-amber-strong: #e0a526;
+
+  --border-subtle: rgba(31, 58, 50, 0.14);
+  --border-divider: rgba(31, 58, 50, 0.2);
+  --border-ghost: rgba(31, 58, 50, 0.09);
+  --shadow-rgb: 31 58 50;
+
+  --canvas-grid: rgba(120, 150, 130, 0.35);
+  --selection-stroke: #1f3a32;
+  --selection-fill: rgba(191, 232, 203, 0.22);
+  --accent-dark-hover: #2b4a40;
+  --accent-dark-active: #183029;
+  --accent-muted: #6f8f7b;
+  --bg-recording: #d32f2f;
+  --bg-recording-hover: #b71c1c;
+  --border-strong: rgba(31, 58, 50, 0.3);
+  --track: rgba(31, 58, 50, 0.18);
+  --shadow-rgb-elevated: 31 58 50;
+
+  --graph-edge: #9fb3a6;
+  --graph-edge-outgoing: #c62828;
+  --graph-node: #5f7a69;
+  --graph-node-active: #14301f;
+  --scrollbar-thumb: rgba(31, 58, 50, 0.25);
+  --scrollbar-thumb-hover: rgba(31, 58, 50, 0.4);
+  --sh-ambient: 0 0 32px 0 rgba(31, 58, 50, 0.08);
+  --sh-elevated: 0 18px 40px -24px rgba(31, 58, 50, 0.22);
+  --brand-dot: #d32f2f;
+  /* Two layers, matching the base token's background-size pair; no dot grid. */
+  --gradient-thumb-placeholder: linear-gradient(#efe3cf, #efe3cf),
+    linear-gradient(transparent, transparent);
+}
+
+/* Sidebar and tab bars share one pine backdrop. Re-scoped tokens recolour every control inside
+   without touching its markup. */
+[data-theme="christmas"] [data-sidebar],
+[data-theme="christmas"] [data-pane-tab-bar] {
+  background: #1f3a32;
+  --text-primary: #f4ead9;
+  --text-secondary: #e8dcc8;
+  --text-muted: #a9bfb3;
+  --bg-hover-tint: rgba(244, 234, 217, 0.08);
+  --border-subtle: rgba(244, 234, 217, 0.12);
+  --card: rgba(244, 234, 217, 0.09);
+  --bg-card: rgba(244, 234, 217, 0.12);
+  --primary: #f6a957;
+  --bg-tag: rgba(246, 169, 87, 0.16);
+  --text-tag: #fbd9a8;
+  /* Not red: ~1.5:1 on this green, and invisible to red–green colour blindness. */
+  --accent-dark: #f6a957;
+  --text-on-dark: #1f3a32;
+  --destructive: #ff8a80;
+}
+
+/* Without this the 1px divider shows the cream page behind it as a pale seam in the chrome. */
+[data-theme="christmas"] [data-sidebar-handle] {
+  background: #1f3a32;
+}
+[data-theme="christmas"] [data-sidebar-handle]:is(:hover, :focus-visible) {
+  background: #f6a957;
+}
+
+[data-theme="christmas"] [data-pane-tab-bar] {
+  position: relative;
+  isolation: isolate;
+  border-bottom-color: transparent;
+}
+
+[data-theme="christmas"] [data-pane-tab-bar] [role="tab"][aria-selected="true"] {
+  --text-primary: #2a2622;
+  --text-secondary: #4a4038;
+  --text-muted: #6b5e52;
+  --bg-hover-tint: rgba(31, 58, 50, 0.07);
+  --accent-dark: #1f3a32;
+  --text-on-dark: #ffffff;
+  --destructive: #d32f2f;
+  border-color: transparent;
+  box-shadow: inset 0 2px 0 #9a3b2e;
+}
+
+
+[data-theme="christmas"] [data-sidebar] {
+  position: relative;
+}

@@ -40,6 +40,7 @@ import {
   spawnWindow,
 } from '@/lib/tabs/multi-window';
 import type { PaneNode, Tab, TabId, TabTarget } from '@/lib/tabs/types';
+import { ThemeSlot } from '@/themes/theme-slot';
 import { UpdateButton } from './update-button';
 import { WindowControls } from './window-controls';
 
@@ -323,6 +324,7 @@ export const TabBar = memo(function TabBar({
           TRAFFIC_LIGHT_INSET_CLASS,
       )}
     >
+      <ThemeSlot name="tabbar.decor" fallback={null} />
       {/* The sidebar lives on the window's left edge, so its toggle sits at the
           top-left — only on the leftmost pane's bar, so split views don't show
           duplicate toggles. When collapsed on macOS the whole bar insets to

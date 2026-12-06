@@ -19,6 +19,7 @@ export function SidebarResizeHandle() {
 
   return (
     <div
+      data-sidebar-handle
       role="separator"
       aria-orientation="vertical"
       aria-label={strings.sidebar.resize}

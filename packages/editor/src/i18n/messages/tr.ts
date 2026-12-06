@@ -83,6 +83,11 @@ const tr: typeof en = {
     resize: 'Kenar çubuğunu yeniden boyutlandır',
     resizeTags: 'Etiketleri yeniden boyutlandır',
     graph: 'Grafiği aç',
+    christmas: {
+      decorateTree: 'Ağacı süsle',
+      lightHouse: 'Evin ışıklarını yak',
+      daysUntil: (days: number) => `Noel'e ${days} gün kaldı`,
+    },
   },
   commandPalette: {
     title: 'Komut Paleti',
@@ -433,6 +438,7 @@ const tr: typeof en = {
         light: 'Açık',
         dark: 'Koyu',
         system: 'Sistem',
+        christmas: 'Noel',
       },
     },
     canvasStyle: {

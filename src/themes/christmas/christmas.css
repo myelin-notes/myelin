@@ -1,0 +1,435 @@
+/* Decorations the Christmas theme layers on top of the palette in styles/theme-christmas.css. */
+
+/* z-index -1 inside the isolated bar: above its background, below every tab and button. */
+.xmas-lights {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: -1;
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Never hit-testable, so the bar's drag region and Windows window controls stay clickable. */
+.xmas-lights,
+.xmas-lights * {
+  pointer-events: none;
+}
+
+.xmas-light {
+  position: relative;
+  flex: 0 0 var(--slot);
+  height: 8px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 8' preserveAspectRatio='none'%3E%3Cpath d='M0 1.5 Q28 10 56 1.5' fill='none' stroke='%230f2620' stroke-width='1.3' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E")
+    0 0 / 100% 100%;
+  --c: #e0584a;
+}
+.xmas-light:nth-child(5n + 2) { --c: #f6a957; }
+.xmas-light:nth-child(5n + 3) { --c: #8fb996; }
+.xmas-light:nth-child(5n + 4) { --c: #fbe3b8; }
+.xmas-light:nth-child(5n + 5) { --c: #c8693f; }
+
+.xmas-bulb {
+  position: absolute;
+  top: 4px;
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 9px;
+  border-radius: 50% 50% 50% 50% / 40% 40% 60% 60%;
+  background: var(--c);
+  box-shadow: 0 0 6px 1px var(--c);
+  transform-origin: 50% -2px;
+  --blink: xmas-twinkle 2.6s ease-in-out calc(var(--i) * -0.43s) infinite;
+  animation: var(--blink);
+}
+.xmas-bulb::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: 1px;
+  width: 4px;
+  height: 3px;
+  border-radius: 1px;
+  background: #0f2620;
+}
+
+/* One dodgy bulb every so often that can't quite stay on. */
+.xmas-light:nth-child(11n + 7) .xmas-bulb {
+  --blink: xmas-sputter 4.5s steps(1, end) infinite;
+}
+
+/* A short shake per hover rather than a loop: the pointer lives over this bar during tab use. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-theme="christmas"] [data-pane-tab-bar]:hover .xmas-bulb {
+    animation:
+      var(--blink),
+      xmas-jiggle 0.6s ease-in-out calc(var(--i) * 0.03s) 2;
+  }
+}
+
+@keyframes xmas-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes xmas-sputter {
+  0%, 30%, 34%, 38%, 100% { opacity: 1; }
+  32%, 36%, 60% { opacity: 0.15; }
+  62% { opacity: 1; }
+}
+
+@keyframes xmas-jiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-14deg); }
+  75% { transform: rotate(14deg); }
+}
+
+/* clip-path, unlike overflow, also clips position:fixed children: flakes keep window coordinates
+   but only show inside this layer's parent. */
+.xmas-snow {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  clip-path: inset(0);
+  pointer-events: none;
+}
+
+.xmas-flake {
+  position: fixed;
+  top: -20px;
+  animation: xmas-fall linear infinite;
+}
+
+.xmas-tumble {
+  display: block;
+  animation: xmas-tumble linear infinite;
+}
+
+.xmas-blob {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #fdfaf3;
+  box-shadow:
+    0 0 0 0.5px rgba(31, 58, 50, 0.18),
+    0 1px 2px rgba(31, 58, 50, 0.22);
+}
+
+.xmas-ice {
+  display: block;
+  filter: drop-shadow(0 1px 1px rgba(31, 58, 50, 0.3));
+}
+
+/* Straight line, same angle for every flake: vh on both axes keeps it at ~8° on any window. */
+@keyframes xmas-fall {
+  to { transform: translate(14vh, calc(100vh + 40px)); }
+}
+
+@keyframes xmas-tumble {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(0.82, 1.12); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+.xmas-house-win {
+  fill: #2b4a40;
+  transition: fill 0.3s;
+}
+.xmas-house-win[data-lit="true"] {
+  fill: #f6a957;
+}
+
+/* The village opens the tag list upward, so the toggle's chevron points up. */
+[data-theme="christmas"] [aria-expanded="true"] > [data-tags-chevron] {
+  rotate: -90deg;
+}
+[data-theme="christmas"] [data-tags-bar] {
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* The stage owns the list's height; the host's inline height is for the default resizable layout. */
+.xmas-stage-tags > [data-tags-list] {
+  height: 100% !important;
+  padding-top: 2.25rem;
+}
+
+/* Sizing context for the stage's cqw. */
+.xmas-tags {
+  container-type: inline-size;
+}
+
+/* Village and tag list share this box, so opening and closing never shift the explorer. Its height
+   follows the window, capped so the three pieces of the village never overlap. --u is one art unit
+   of the 260×234 village drawing, in px. */
+.xmas-stage {
+  --scene-h: clamp(150px, 27vh, min(300px, 84cqw));
+  --u: calc(var(--scene-h) / 234);
+  position: relative;
+  flex-shrink: 0;
+  height: var(--scene-h);
+  overflow: hidden;
+}
+
+.xmas-stage-tags {
+  position: absolute;
+  inset: 0;
+  background: #183029;
+  box-shadow: inset 0 10px 18px -12px rgba(0, 0, 0, 0.5);
+}
+
+/* Opaque, so the list it covers can't show through the sky mid-roll. */
+.xmas-stage-scene {
+  position: absolute;
+  inset: 0;
+  background: #1f3a32;
+  clip-path: inset(0 0 0 0);
+  transition: clip-path 1s cubic-bezier(0.65, 0, 0.25, 1);
+}
+.xmas-stage[data-open="true"] .xmas-stage-scene {
+  clip-path: inset(0 0 100% 0);
+}
+
+/* Rides the scene's clip edge, then rests along the top of the open list. */
+.xmas-roll {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  bottom: -15px;
+  height: 30px;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(0) scaleY(0.4);
+  transition:
+    transform 1s cubic-bezier(0.65, 0, 0.25, 1),
+    opacity 0.15s ease 0.9s;
+}
+.xmas-stage[data-open="true"] .xmas-roll {
+  opacity: 1;
+  transform: translateY(calc(15px - var(--scene-h))) scaleY(1);
+  transition:
+    transform 1s cubic-bezier(0.65, 0, 0.25, 1),
+    opacity 0.1s;
+}
+
+.xmas-roll-body {
+  position: absolute;
+  inset: 0 13px;
+  border-radius: 15px;
+  overflow: hidden;
+}
+.xmas-roll-body > svg {
+  display: block;
+}
+.xmas-roll-body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 6px 6px rgba(255, 255, 255, 0.14),
+    inset 0 -8px 9px rgba(0, 0, 0, 0.35);
+}
+
+.xmas-roll-end {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.xmas-roll-end:last-child {
+  left: auto;
+  right: 0;
+}
+
+.xmas-scene {
+  position: absolute;
+  inset: 0;
+}
+
+.xmas-scene button {
+  position: absolute;
+  bottom: calc(var(--u) * 30);
+  padding: 0;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.xmas-scene button:focus-visible {
+  outline: 2px solid #f6a957;
+  outline-offset: -2px;
+}
+.xmas-scene svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.xmas-piece-left {
+  left: 0;
+  width: calc(var(--u) * 80);
+  height: calc(var(--u) * 62);
+}
+.xmas-piece-right {
+  right: 0;
+  width: calc(var(--u) * 74);
+  height: calc(var(--u) * 62);
+}
+.xmas-piece-tree {
+  left: calc(50% - var(--u) * 58);
+  width: calc(var(--u) * 116);
+  height: calc(var(--u) * 192);
+}
+
+.xmas-scene .xmas-ground {
+  position: absolute;
+  left: 0;
+  bottom: calc(var(--u) * 7);
+  height: calc(var(--u) * 39);
+  pointer-events: none;
+}
+
+.xmas-scallops {
+  position: absolute;
+  inset: auto 0 0;
+  height: calc(var(--u) * 8);
+  background: radial-gradient(
+      circle at 50% 0,
+      #f4ead9 calc(var(--u) * 7 - 0.5px),
+      transparent calc(var(--u) * 7)
+    )
+    0 0 / calc(var(--u) * 14) 100% repeat-x;
+  pointer-events: none;
+}
+
+.xmas-win {
+  fill: #2b4a40;
+  transition: fill 0.3s, filter 0.3s;
+}
+.xmas-scene [data-lit="true"] .xmas-win {
+  fill: #f6a957;
+  filter: drop-shadow(0 0 3px #f6a957);
+}
+
+.xmas-treeg {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.xmas-piece-tree:hover .xmas-treeg {
+  animation: xmas-tree-sway 1.6s ease-in-out infinite;
+}
+
+.xmas-gar,
+.xmas-tl {
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.xmas-bau {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  transform: scale(0);
+  transition:
+    opacity 0.2s,
+    transform 0.5s cubic-bezier(0.3, 1.7, 0.5, 1);
+}
+.xmas-tl {
+  fill: #ffd99a;
+}
+.xmas-scene:not([data-level="0"]) .xmas-gar {
+  opacity: 1;
+}
+.xmas-scene:is([data-level="2"], [data-level="3"]) .xmas-bau {
+  opacity: 1;
+  transform: none;
+}
+.xmas-scene[data-level="3"] .xmas-tl {
+  opacity: 1;
+  animation: xmas-tree-twinkle 2.2s ease-in-out infinite;
+}
+
+.xmas-star {
+  animation: xmas-starglow 3.2s ease-in-out infinite;
+}
+
+@keyframes xmas-tree-sway {
+  0%, 100% { transform: rotate(-1.2deg); }
+  50% { transform: rotate(1.2deg); }
+}
+
+@keyframes xmas-tree-twinkle {
+  0%, 100% { opacity: 1; filter: drop-shadow(0 0 3px #f6a957); }
+  50% { opacity: 0.45; filter: none; }
+}
+
+@keyframes xmas-starglow {
+  0%, 100% { filter: drop-shadow(0 0 6px rgba(246, 169, 87, 0.7)); }
+  50% { filter: drop-shadow(0 0 16px rgba(246, 169, 87, 1)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Hidden, not frozen: a stopped flake reads as a glitch. */
+  .xmas-flake {
+    display: none;
+  }
+  .xmas-bulb,
+  .xmas-treeg,
+  .xmas-tl,
+  .xmas-star {
+    animation: none !important;
+  }
+  .xmas-stage * {
+    transition-duration: 0.01s !important;
+  }
+}
+
+[data-theme="christmas"] [data-home-title] {
+  font-weight: 300;
+  color: var(--text-green);
+}
+[data-theme="christmas"] [data-home-section] {
+  margin-top: 2.75rem;
+}
+[data-theme="christmas"] [data-home-section-title] {
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+[data-theme="christmas"] [data-recent-grid] {
+  gap: 1.25rem;
+}
+
+/* Card: rounded, no ring, springy lift. Thumbnail is inset instead of fading out, and the title
+   moves above the meta line in the body font. Unlayered, so these beat the host's utilities. */
+[data-theme="christmas"] [data-recent-card] {
+  border-radius: 1rem;
+  box-shadow: 0 1px 0 rgba(60, 40, 20, 0.06), 0 10px 24px -18px rgba(40, 30, 20, 0.35);
+  transition-duration: 350ms;
+  transition-timing-function: cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+[data-theme="christmas"] [data-recent-card]:hover {
+  translate: 0 -0.25rem;
+  box-shadow: 0 1px 0 rgba(60, 40, 20, 0.06), 0 22px 34px -20px rgba(40, 30, 20, 0.45);
+}
+[data-theme="christmas"] [data-recent-thumb] {
+  margin: 0.5rem 0.5rem 0;
+  width: auto;
+  border-radius: 10px;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+[data-theme="christmas"] [data-recent-body] {
+  padding-inline: 1rem;
+}
+[data-theme="christmas"] [data-recent-meta] {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+[data-theme="christmas"] [data-recent-title] {
+  order: -1;
+  margin-top: 0;
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}

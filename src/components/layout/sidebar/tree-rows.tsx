@@ -154,7 +154,11 @@ export function SidebarFolderRow({
               expanded && 'rotate-90',
             )}
           />
-          <FolderGlyph folder={node} className="size-4 shrink-0" />
+          <FolderGlyph
+            folder={node}
+            open={expanded}
+            className="size-4 shrink-0"
+          />
           {renaming ? (
             <input
               {...renameInputProps}

@@ -37,7 +37,7 @@ const PREFS = {
     'tool-options',
     {},
   ),
-  theme: pref<'light' | 'dark' | 'system'>('theme', 'system'),
+  theme: pref<'light' | 'dark' | 'system' | 'christmas'>('theme', 'system'),
   canvasBackground: pref<import('./canvas-style').CanvasPattern>(
     'canvas-background',
     'dots',

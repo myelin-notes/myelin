@@ -31,6 +31,7 @@ import {
   tagMatchesQuery,
 } from '@/lib/sync/repo/tag-hierarchy';
 import { formatSemanticTagAccessibleName } from '@/pages/library/accessibility-labels';
+import { ThemeSlot } from '@/themes/theme-slot';
 import { TreeIndentGuides, treeRowPadding } from './indent-guides';
 import { useResizeHandle } from './use-resize-handle';
 
@@ -310,203 +311,228 @@ export const SidebarTags = memo(function SidebarTags({
     );
   };
 
-  return (
-    <div className={cn('flex flex-col', isPanel && 'min-h-0 flex-1')}>
-      {effectiveOpen && !isPanel ? (
-        <div
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label={strings.sidebar.resizeTags}
-          aria-valuenow={height}
-          aria-valuemin={TAGS_MIN_HEIGHT}
-          aria-valuemax={TAGS_MAX_HEIGHT}
-          tabIndex={0}
-          {...resizeHandleProps}
-          className="h-1.5 shrink-0 cursor-row-resize border-border-subtle border-t outline-none transition-colors hover:border-accent-dark/30 focus-visible:border-accent-dark/40"
-        />
-      ) : null}
-      <div
-        className={cn(
-          'flex items-center',
-          !effectiveOpen && !isPanel && 'border-border-subtle border-t',
-        )}
-      >
-        {isPanel ? (
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-2.5 text-text-secondary">
-            <Hash className="size-3.5 shrink-0 text-text-muted" />
-            <span className="font-bold text-[11px] uppercase tracking-[0.08em]">
-              {strings.sidebar.tags}
-            </span>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setOpen((prev) => !prev)}
-            aria-expanded={open}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 py-2.5 text-text-secondary transition-colors duration-150 hover:bg-hover-tint"
-          >
-            <ChevronRight
-              className={cn(
-                'size-3.5 shrink-0 text-text-muted transition-transform duration-150',
-                open && 'rotate-90',
-              )}
-            />
-            <Hash className="size-3.5 shrink-0 text-text-muted" />
-            <span className="font-bold text-[11px] uppercase tracking-[0.08em]">
-              {strings.sidebar.tags}
-            </span>
-          </button>
-        )}
-        <span className="px-1 text-text-muted text-xs tabular-nums">
-          {formatNumber(tags.length, locale)}
-        </span>
+  const bar = (
+    <div
+      data-tags-bar
+      className={cn(
+        'flex items-center',
+        !effectiveOpen && !isPanel && 'border-border-subtle border-t',
+      )}
+    >
+      {isPanel ? (
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-2.5 text-text-secondary">
+          <Hash className="size-3.5 shrink-0 text-text-muted" />
+          <span className="font-bold text-[11px] uppercase tracking-[0.08em]">
+            {strings.sidebar.tags}
+          </span>
+        </div>
+      ) : (
         <button
           type="button"
-          onClick={() => startAdd('')}
-          aria-label={strings.library.semanticTags.addTag}
-          title={strings.library.semanticTags.addTag}
-          className="mr-1.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-text-muted transition-colors duration-150 hover:bg-hover-tint hover:text-text-primary"
+          onClick={() => setOpen((prev) => !prev)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 py-2.5 text-text-secondary transition-colors duration-150 hover:bg-hover-tint"
         >
-          <Plus className="size-3.5" />
+          <ChevronRight
+            data-tags-chevron
+            className={cn(
+              'size-3.5 shrink-0 text-text-muted transition-transform duration-150',
+              open && 'rotate-90',
+            )}
+          />
+          <Hash className="size-3.5 shrink-0 text-text-muted" />
+          <span className="font-bold text-[11px] uppercase tracking-[0.08em]">
+            {strings.sidebar.tags}
+          </span>
         </button>
-      </div>
+      )}
+      <span className="px-1 text-text-muted text-xs tabular-nums">
+        {formatNumber(tags.length, locale)}
+      </span>
+      <button
+        type="button"
+        onClick={() => startAdd('')}
+        aria-label={strings.library.semanticTags.addTag}
+        title={strings.library.semanticTags.addTag}
+        className="mr-1.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-text-muted transition-colors duration-150 hover:bg-hover-tint hover:text-text-primary"
+      >
+        <Plus className="size-3.5" />
+      </button>
+    </div>
+  );
 
-      {effectiveOpen && (
-        <div
-          style={isPanel ? undefined : { height }}
-          className={cn(
-            'flex flex-col overflow-y-auto px-1.5 pt-0.5 pb-2',
-            isPanel && 'min-h-0 flex-1',
-            tags.length === 0 && 'justify-center',
-          )}
-        >
-          {tags.length === 0 ? (
-            addParent !== null ? (
-              addRow(0, null)
-            ) : (
-              <div className="flex flex-col items-center justify-center gap-2.5 px-4 text-center">
-                <div className="flex size-9 items-center justify-center rounded-full bg-card text-text-muted ring-1 ring-border-subtle/70">
-                  <Hash className="size-4" />
-                </div>
-                <div className="flex flex-col gap-0.5">
-                  <p className="font-medium text-text-secondary text-xs">
-                    {strings.library.semanticTags.empty}
-                  </p>
-                  <p className="text-[11px] text-text-muted">
-                    {strings.library.semanticTags.emptyHint}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => startAdd('')}
-                  className="flex cursor-pointer items-center gap-1 rounded-lg border border-text-muted/40 border-dashed bg-transparent px-2 py-1 font-medium text-[11px] text-text-muted transition-colors hover:border-text-muted/60 hover:text-text-secondary"
+  const list = (
+    <div
+      data-tags-list
+      style={isPanel ? undefined : { height }}
+      className={cn(
+        'flex flex-col overflow-y-auto px-1.5 pt-0.5 pb-2',
+        isPanel && 'min-h-0 flex-1',
+        tags.length === 0 && 'justify-center',
+      )}
+    >
+      {tags.length === 0 ? (
+        addParent !== null ? (
+          addRow(0, null)
+        ) : (
+          <div className="flex flex-col items-center justify-center gap-2.5 px-4 text-center">
+            <div className="flex size-9 items-center justify-center rounded-full bg-card text-text-muted ring-1 ring-border-subtle/70">
+              <Hash className="size-4" />
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <p className="font-medium text-text-secondary text-xs">
+                {strings.library.semanticTags.empty}
+              </p>
+              <p className="text-[11px] text-text-muted">
+                {strings.library.semanticTags.emptyHint}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => startAdd('')}
+              className="flex cursor-pointer items-center gap-1 rounded-lg border border-text-muted/40 border-dashed bg-transparent px-2 py-1 font-medium text-[11px] text-text-muted transition-colors hover:border-text-muted/60 hover:text-text-secondary"
+            >
+              <Plus className="size-3" />
+              {strings.library.semanticTags.addTag}
+            </button>
+          </div>
+        )
+      ) : (
+        <>
+          {addParent === '' && addRow(0, null)}
+          {visibleTags.map(({ tag, count, depth, label, hasChildren }) => {
+            const isActive = activeTags.has(tag);
+            const isCollapsed = collapsed.has(tag);
+            const formattedCount = formatNumber(count, locale);
+            return (
+              <Fragment key={tag}>
+                <div
+                  style={{ paddingLeft: treeRowPadding(depth) }}
+                  className={cn(
+                    'relative flex items-center gap-1 rounded-md pr-1 transition-colors',
+                    isActive
+                      ? 'bg-tag-active text-text-on-dark'
+                      : 'text-text-secondary hover:bg-hover-tint',
+                  )}
                 >
-                  <Plus className="size-3" />
-                  {strings.library.semanticTags.addTag}
-                </button>
-              </div>
-            )
-          ) : (
-            <>
-              {addParent === '' && addRow(0, null)}
-              {visibleTags.map(({ tag, count, depth, label, hasChildren }) => {
-                const isActive = activeTags.has(tag);
-                const isCollapsed = collapsed.has(tag);
-                const formattedCount = formatNumber(count, locale);
-                return (
-                  <Fragment key={tag}>
-                    <div
-                      style={{ paddingLeft: treeRowPadding(depth) }}
+                  <TreeIndentGuides depth={depth} />
+                  {hasChildren ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleCollapsed(tag)}
+                      aria-expanded={!isCollapsed}
+                      aria-label={strings.library.semanticTags.toggleChildren(
+                        tag,
+                      )}
                       className={cn(
-                        'relative flex items-center gap-1 rounded-md pr-1 transition-colors',
+                        'mr-0.5 flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded',
                         isActive
-                          ? 'bg-tag-active text-text-on-dark'
-                          : 'text-text-secondary hover:bg-hover-tint',
+                          ? 'text-text-on-dark/70 hover:text-text-on-dark'
+                          : 'text-text-muted hover:text-text-primary',
                       )}
                     >
-                      <TreeIndentGuides depth={depth} />
-                      {hasChildren ? (
-                        <button
-                          type="button"
-                          onClick={() => toggleCollapsed(tag)}
-                          aria-expanded={!isCollapsed}
-                          aria-label={strings.library.semanticTags.toggleChildren(
-                            tag,
-                          )}
-                          className={cn(
-                            'mr-0.5 flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded',
-                            isActive
-                              ? 'text-text-on-dark/70 hover:text-text-on-dark'
-                              : 'text-text-muted hover:text-text-primary',
-                          )}
-                        >
-                          <ChevronRight
-                            className={cn(
-                              'size-3.5 transition-transform duration-150',
-                              !isCollapsed && 'rotate-90',
-                            )}
-                          />
-                        </button>
-                      ) : (
-                        <span className="mr-0.5 size-3.5 shrink-0" />
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => toggleTag(tag)}
-                        aria-label={formatSemanticTagAccessibleName(
-                          tag,
-                          count,
-                          formattedCount,
-                        )}
-                        aria-pressed={isActive}
-                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 pr-0.5 text-left font-medium text-[11px]"
-                      >
-                        <span className="shrink-0 opacity-50">#</span>
-                        <span className="truncate">{label}</span>
-                      </button>
-                      <span
+                      <ChevronRight
                         className={cn(
-                          'shrink-0 px-0.5 text-[9px] tabular-nums',
-                          isActive ? 'text-text-on-dark/60' : 'text-text-muted',
+                          'size-3.5 transition-transform duration-150',
+                          !isCollapsed && 'rotate-90',
                         )}
-                      >
-                        {formattedCount}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => startAdd(tag)}
-                        aria-label={strings.library.semanticTags.addChild(tag)}
-                        title={strings.library.semanticTags.addChild(tag)}
-                        className={cn(
-                          'flex shrink-0 cursor-pointer items-center rounded p-0.5',
-                          isActive
-                            ? 'text-text-on-dark/70 hover:text-text-on-dark'
-                            : 'text-text-muted hover:text-text-primary',
-                        )}
-                      >
-                        <Plus className="size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => requestDeleteTag(tag, count)}
-                        aria-label={strings.library.semanticTags.deleteTag(tag)}
-                        className={cn(
-                          'flex shrink-0 cursor-pointer items-center rounded p-0.5',
-                          isActive
-                            ? 'text-text-on-dark/70 hover:text-text-on-dark'
-                            : 'text-text-muted hover:text-destructive',
-                        )}
-                      >
-                        <X className="size-3" />
-                      </button>
-                    </div>
-                    {addParent === tag && addRow(depth + 1, tag)}
-                  </Fragment>
-                );
-              })}
+                      />
+                    </button>
+                  ) : (
+                    <span className="mr-0.5 size-3.5 shrink-0" />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => toggleTag(tag)}
+                    aria-label={formatSemanticTagAccessibleName(
+                      tag,
+                      count,
+                      formattedCount,
+                    )}
+                    aria-pressed={isActive}
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 pr-0.5 text-left font-medium text-[11px]"
+                  >
+                    <span className="shrink-0 opacity-50">#</span>
+                    <span className="truncate">{label}</span>
+                  </button>
+                  <span
+                    className={cn(
+                      'shrink-0 px-0.5 text-[9px] tabular-nums',
+                      isActive ? 'text-text-on-dark/60' : 'text-text-muted',
+                    )}
+                  >
+                    {formattedCount}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => startAdd(tag)}
+                    aria-label={strings.library.semanticTags.addChild(tag)}
+                    title={strings.library.semanticTags.addChild(tag)}
+                    className={cn(
+                      'flex shrink-0 cursor-pointer items-center rounded p-0.5',
+                      isActive
+                        ? 'text-text-on-dark/70 hover:text-text-on-dark'
+                        : 'text-text-muted hover:text-text-primary',
+                    )}
+                  >
+                    <Plus className="size-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => requestDeleteTag(tag, count)}
+                    aria-label={strings.library.semanticTags.deleteTag(tag)}
+                    className={cn(
+                      'flex shrink-0 cursor-pointer items-center rounded p-0.5',
+                      isActive
+                        ? 'text-text-on-dark/70 hover:text-text-on-dark'
+                        : 'text-text-muted hover:text-destructive',
+                    )}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+                {addParent === tag && addRow(depth + 1, tag)}
+              </Fragment>
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <div className={cn('flex flex-col', isPanel && 'min-h-0 flex-1')}>
+      {isPanel ? (
+        <>
+          {bar}
+          {list}
+        </>
+      ) : (
+        <ThemeSlot
+          name="sidebar.tags"
+          open={open}
+          bar={bar}
+          list={list}
+          fallback={
+            <>
+              {open ? (
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label={strings.sidebar.resizeTags}
+                  aria-valuenow={height}
+                  aria-valuemin={TAGS_MIN_HEIGHT}
+                  aria-valuemax={TAGS_MAX_HEIGHT}
+                  tabIndex={0}
+                  {...resizeHandleProps}
+                  className="h-1.5 shrink-0 cursor-row-resize border-border-subtle border-t outline-none transition-colors hover:border-accent-dark/30 focus-visible:border-accent-dark/40"
+                />
+              ) : null}
+              {bar}
+              {open && list}
             </>
-          )}
-        </div>
+          }
+        />
       )}
       <AlertDialog
         open={tagPendingDeletion !== null}

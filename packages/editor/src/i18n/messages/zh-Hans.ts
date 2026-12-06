@@ -77,6 +77,11 @@ const zhHans: typeof en = {
     resize: '调整侧边栏大小',
     resizeTags: '调整标签区大小',
     graph: '打开关系图谱',
+    christmas: {
+      decorateTree: '装饰圣诞树',
+      lightHouse: '点亮房子',
+      daysUntil: (days: number) => `距离圣诞节还有 ${days} 天`,
+    },
   },
   commandPalette: {
     title: '命令面板',
@@ -418,6 +423,7 @@ const zhHans: typeof en = {
         light: '浅色',
         dark: '深色',
         system: '跟随系统',
+        christmas: '圣诞',
       },
     },
     canvasStyle: {

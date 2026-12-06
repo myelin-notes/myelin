@@ -58,6 +58,7 @@ export function RecentCard({
                   ? undefined
                   : formatExplorerItemAccessibleName(node.name, node.tags)
               }
+              data-recent-card
               className={cn(
                 'group relative flex h-full min-h-[188px] w-full cursor-pointer flex-col overflow-hidden rounded-xl text-left ring-1 ring-border-subtle/70 transition-all duration-300 hover:-translate-y-0.5 hover:bg-card hover:shadow-ambient sm:min-h-[208px]',
                 featured ? 'bg-card-active' : 'bg-surface',
@@ -84,6 +85,7 @@ export function RecentCard({
 
           {/* Thumbnail region */}
           <div
+            data-recent-thumb
             className="relative h-[108px] w-full shrink-0 overflow-hidden bg-surface/80"
             style={{
               maskImage: fadeMask,
@@ -111,18 +113,28 @@ export function RecentCard({
             ) : null}
           </div>
 
-          <div className="relative flex flex-1 flex-col px-5 pt-3 pb-4 sm:px-5">
-            <span className="font-normal text-[10px] text-text-muted uppercase tracking-[1px]">
+          <div
+            data-recent-body
+            className="relative flex flex-1 flex-col px-5 pt-3 pb-4 sm:px-5"
+          >
+            <span
+              data-recent-meta
+              className="font-normal text-[10px] text-text-muted uppercase tracking-[1px]"
+            >
               {category} &bull; {time}
             </span>
 
             {renaming ? (
               <input
                 {...renameInputProps}
+                data-recent-title
                 className="mt-1 min-w-0 border-primary border-b bg-transparent font-heading font-normal text-lg text-text-primary leading-6 outline-none"
               />
             ) : (
-              <h4 className="mt-1 truncate font-heading font-normal text-lg text-text-primary leading-6 transition-colors duration-200 group-hover:text-text-brand dark:group-hover:text-text-on-dark">
+              <h4
+                data-recent-title
+                className="mt-1 truncate font-heading font-normal text-lg text-text-primary leading-6 transition-colors duration-200 group-hover:text-text-brand dark:group-hover:text-text-on-dark"
+              >
                 {node.name}
               </h4>
             )}

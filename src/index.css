@@ -14,5 +14,6 @@
    DOM now lives in @myelin/editor. Import order preserves the original cascade:
    foundations, then the editor styles, then interaction. */
 @import "./styles/foundations.css";
+@import "./styles/theme-christmas.css";
 @import "@myelin/editor/styles.css";
 @import "./styles/interaction.css";

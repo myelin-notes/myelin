@@ -84,6 +84,12 @@ const fr: typeof en = {
     resize: 'Redimensionner la barre latérale',
     resizeTags: 'Redimensionner les étiquettes',
     graph: 'Ouvrir le graphe',
+    christmas: {
+      decorateTree: 'Décorer le sapin',
+      lightHouse: 'Allumer la maison',
+      daysUntil: (days: number) =>
+        days === 1 ? 'Noël dans 1 jour' : `Noël dans ${days} jours`,
+    },
   },
   commandPalette: {
     title: 'Palette de commandes',
@@ -451,6 +457,7 @@ const fr: typeof en = {
         light: 'Clair',
         dark: 'Sombre',
         system: 'Système',
+        christmas: 'Noël',
       },
     },
     canvasStyle: {
