@@ -20,6 +20,7 @@ import {
   resolveAnchorPosition,
   setAnchorGaps,
 } from './pm/anchoring';
+import { isMermaidBlock } from './pm/mermaid/detect';
 
 type AnchorTarget = PageFrameElement | PdfElement;
 
@@ -168,9 +169,21 @@ export class PageFrameAnchoring {
     if (!view) {
       return null;
     }
+    const resolved = view.state.doc.resolve(pos);
+    const block = resolved.parent;
+    // An uncaptioned figure's caption and a math or mermaid source are display:none outside editing,
+    // so a caret there measures as an all-zero rect that ignores panning. The block's top also holds
+    // still as editing reveals them.
+    const blockDom =
+      resolved.depth > 0 &&
+      (block.type.name === 'figure' ||
+        block.type.name === 'mathBlock' ||
+        isMermaidBlock(block))
+        ? (view.nodeDOM(resolved.before()) as HTMLElement | null)
+        : null;
     const local = this.localRect(
       frame,
-      gap ? gap.getBoundingClientRect() : view.coordsAtPos(pos),
+      (gap ?? blockDom)?.getBoundingClientRect() ?? view.coordsAtPos(pos),
     );
     if (!local) {
       return null;
