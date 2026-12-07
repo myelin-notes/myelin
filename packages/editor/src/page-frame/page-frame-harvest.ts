@@ -61,6 +61,7 @@ const RASTERIZED_SELECTOR = [
 ].join(', ');
 // html-to-image never settles if `img.decode()` rejects.
 const RASTERIZE_TIMEOUT_MS = 5_000;
+const RASTER_PIXEL_RATIO = 2;
 const ASCENT_RATIO = 0.8;
 const PAGE_NUMBER_SIZE_PX = 12;
 const PAGE_NUMBER_GRAY: [number, number, number] = [90, 94, 98];
@@ -273,14 +274,12 @@ interface HarvestedLine {
 }
 
 /**
- * Split a text node into per-line fragments. `getClientRects()` yields one rect per visual line;
- * each character is assigned to a line by its own rect's top.
+ * Split a text node into per-line fragments, each positioned at its first glyph.
  *
- * A binary search would assume `getBoundingClientRect().top` is monotonic in the character offset,
- * but a boxless character (collapsed whitespace at a wrap point, a soft hyphen) returns an empty
- * rect. So walk every character: those with real geometry advance the line monotonically, and
- * boxless ones inherit the line of the next character that has geometry. O(n) per node rather
- * than O(lines·log n) — acceptable for export.
+ * WebKit reports a zero-width rect at the end of a wrapped line, both in the node's client rects
+ * and in those of the character after the wrap, whose bounding rect then spans both lines. Neither
+ * can be trusted to place a line, so each character is placed by its own client rect that has width.
+ * Boxless characters (collapsed whitespace, a soft hyphen) join the line before them.
  */
 function splitTextNodeIntoLines(node: Text): HarvestedLine[] {
   const text = node.textContent ?? '';
@@ -289,46 +288,41 @@ function splitTextNodeIntoLines(node: Text): HarvestedLine[] {
   }
   const range = document.createRange();
   range.selectNodeContents(node);
-  const lines = Array.from(range.getClientRects()).filter(
-    (r) => r.width > 0 || r.height > 0,
-  );
-  if (lines.length === 0) {
+  const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+  if (rects.length === 0) {
     return [];
   }
-  if (lines.length === 1) {
-    return [{ text, rect: lines[0] }];
+  if (rects.length === 1) {
+    return [{ text, rect: rects[0] }];
   }
 
-  const tops = lines.map((r) => r.top);
-  const lineOf = new Array<number>(text.length).fill(-1);
+  const lines: HarvestedLine[] = [];
   const charRange = document.createRange();
-  let line = 0;
   for (let i = 0; i < text.length; i++) {
     charRange.setStart(node, i);
     charRange.setEnd(node, i + 1);
-    const rc = charRange.getBoundingClientRect();
-    if (rc.width > 0 || rc.height > 0) {
-      while (line < tops.length - 1 && rc.top >= tops[line + 1] - 1) {
-        line++;
+    const glyph = Array.from(charRange.getClientRects())
+      .filter((r) => r.width > 0)
+      .at(-1);
+    const current = lines.at(-1);
+    if (!glyph) {
+      if (current) {
+        current.text += text[i];
       }
-      lineOf[i] = line;
+      continue;
     }
-  }
-  // Boxless chars (lineOf === -1) inherit the nearest geometried char to the right.
-  let next = lines.length - 1;
-  for (let i = text.length - 1; i >= 0; i--) {
-    if (lineOf[i] === -1) {
-      lineOf[i] = next;
+    const centerY = glyph.top + glyph.height / 2;
+    if (
+      current &&
+      centerY > current.rect.top &&
+      centerY < current.rect.bottom
+    ) {
+      current.text += text[i];
     } else {
-      next = lineOf[i];
+      lines.push({ text: text[i], rect: glyph });
     }
   }
-
-  const texts = lines.map(() => '');
-  for (let i = 0; i < text.length; i++) {
-    texts[lineOf[i]] += text[i];
-  }
-  return lines.map((rect, k) => ({ text: texts[k], rect }));
+  return lines;
 }
 
 // A `::before` has no rect, so measure a hidden stand-in sharing its grid cell and baseline alignment.
@@ -528,7 +522,7 @@ async function harvestRasterizedBlocks(
     const cloneEl =
       cloneBlocks[i].querySelector<HTMLElement>(':scope > .katex-display') ??
       cloneBlocks[i];
-    const cloneRect = cloneEl.getBoundingClientRect();
+    let cloneRect = cloneEl.getBoundingClientRect();
     if (cloneRect.width <= 0 || cloneRect.height <= 0) {
       continue;
     }
@@ -536,17 +530,33 @@ async function harvestRasterizedBlocks(
 
     let dataUrl: string;
     try {
-      dataUrl = await withTimeout(
-        // html-to-image sizes from clientWidth/Height, which are 0 for inline math.
-        toPng(cloneEl, {
-          pixelRatio: 2,
-          fontEmbedCSS,
-          width: cloneRect.width,
-          height: cloneRect.height,
-          style: { margin: '0' },
-        }),
-        RASTERIZE_TIMEOUT_MS,
+      const img = cloneEl.querySelector<HTMLImageElement>(
+        ':scope > img.pm-embed-image',
       );
+      const imgRect = img?.getBoundingClientRect();
+      const drawn =
+        img && imgRect
+          ? await withTimeout(
+              drawImageToPng(img, imgRect),
+              RASTERIZE_TIMEOUT_MS,
+            )
+          : null;
+      if (drawn && imgRect) {
+        dataUrl = drawn;
+        cloneRect = imgRect;
+      } else {
+        dataUrl = await withTimeout(
+          // html-to-image sizes from clientWidth/Height, which are 0 for inline math.
+          toPng(cloneEl, {
+            pixelRatio: RASTER_PIXEL_RATIO,
+            fontEmbedCSS,
+            width: cloneRect.width,
+            height: cloneRect.height,
+            style: { margin: '0' },
+          }),
+          RASTERIZE_TIMEOUT_MS,
+        );
+      }
     } catch (error) {
       failed++;
       logger.warn('Failed to rasterize block for PDF export', {
@@ -574,6 +584,39 @@ async function harvestRasterizedBlocks(
     }));
   }
   return failed;
+}
+
+// WebKit paints a large <img> inside html-to-image's SVG foreignObject as transparent on the first
+// render, so image embeds are drawn straight to a canvas. `null` when the canvas is cross-origin
+// tainted and can't be read back.
+async function drawImageToPng(
+  img: HTMLImageElement,
+  box: DOMRect,
+): Promise<string | null> {
+  await img.decode();
+  if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    throw new Error('Image has no pixels');
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(box.width * RASTER_PIXEL_RATIO));
+  canvas.height = Math.max(1, Math.round(box.height * RASTER_PIXEL_RATIO));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('No 2D canvas context');
+  }
+  // Figures render with object-fit: contain.
+  const fit = Math.min(
+    canvas.width / img.naturalWidth,
+    canvas.height / img.naturalHeight,
+  );
+  const w = img.naturalWidth * fit;
+  const h = img.naturalHeight * fit;
+  ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+  try {
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
 }
 
 // CodeMirror only measures line heights for editors that have been visible: a code block never
