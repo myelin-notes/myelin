@@ -168,7 +168,7 @@ describe('MCP read model', () => {
   // A note can hold hundreds of strokes, so anything the model cannot act on is
   // pure context cost. Exact equality here is the point: it fails if per-stroke
   // ids, styles or wrapper objects creep back in.
-  it('collapses every stroke into one group of boxes, at one-decimal precision', async () => {
+  it('collapses every stroke into one group, at one-decimal precision', async () => {
     const { repository, noteId } = await createRepositoryNote();
 
     const note = await buildMcpNoteReadModel(repository, noteId);
@@ -178,10 +178,7 @@ describe('MCP read model', () => {
       reader: 'read_strokes',
       count: 2,
       bounds: { x: 9.8, y: 43.2, width: 112.7, height: 169.3 },
-      boxes: [
-        [9.8, 43.2, 25, 15],
-        [97.5, 197.5, 25, 15],
-      ],
+      blocks: null,
     });
   });
 

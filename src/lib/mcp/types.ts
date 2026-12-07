@@ -63,9 +63,16 @@ export interface McpLatexSummary extends McpElementBase {
   latex: string;
 }
 
+/** A cluster of nearby ink - a word, line, paragraph, or drawing - with its machine-recognized text. */
+export interface McpInkBlock {
+  bounds: McpBounds;
+  /** '' when the recognizer read nothing, which usually means a drawing or diagram. */
+  text: string;
+}
+
 /**
  * Ink collapses into a single entry rather than one element per stroke: a note holds hundreds of
- * strokes, so ids and paths are left to read_strokes and only per-stroke `boxes` are kept here.
+ * strokes, so ids and paths are left to read_strokes.
  */
 export interface McpStrokeGroupSummary {
   kind: 'stroke-group';
@@ -73,8 +80,8 @@ export interface McpStrokeGroupSummary {
   count: number;
   /** Union of every stroke box, for framing one capture over all the ink. */
   bounds: McpBounds;
-  /** Per-stroke `[x, y, width, height]`, in document order. */
-  boxes: [number, number, number, number][];
+  /** `null` when this device cannot recognize handwriting. */
+  blocks: McpInkBlock[] | null;
 }
 
 export interface McpUnknownElementSummary extends McpElementBase {

@@ -81,9 +81,16 @@ function unionRect(strokes: StrokeElement[]): CanvasSearchRect {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-interface HandwritingBlock {
+interface StrokeBlock {
   members: StrokeElement[];
   key: string;
+}
+
+/** One cluster of nearby ink; `text` is '' when the recognizer read nothing in it. */
+export interface HandwritingBlock {
+  rect: CanvasSearchRect;
+  uuids: string[];
+  text: string;
 }
 
 type HandwritingStore = Pick<
@@ -114,10 +121,39 @@ export class HandwritingIndex {
     if (!isPro()) {
       return [];
     }
-    const texts = await this.load();
     const strokes = dc.elements.filter(
       (element): element is StrokeElement => element instanceof StrokeElement,
     );
+    const sources: CanvasSearchSource[] = [];
+    await this.read(strokes, (blocks) => {
+      const batch = blocks.flatMap(({ rect, uuids, text }) =>
+        text
+          ? [{ kind: 'handwriting' as const, rect, selectUuids: uuids, text }]
+          : [],
+      );
+      if (batch.length > 0) {
+        sources.push(...batch);
+        onSources(batch);
+      }
+    }).catch((error) => {
+      // Once per canvas: platforms without a recognizer fail every background pass.
+      if (!this.warned) {
+        this.warned = true;
+        logger.warn('Handwriting recognition failed', error);
+      }
+    });
+    return sources;
+  }
+
+  /**
+   * Every block of ink with its text, in stroke order. `onBlocks` gets the saved blocks at once, then each new block
+   * as it's recognized. Rejects once recognition fails, after saving what was recognized before it.
+   */
+  async read(
+    strokes: StrokeElement[],
+    onBlocks: (blocks: HandwritingBlock[]) => void = () => {},
+  ): Promise<HandwritingBlock[]> {
+    const texts = await this.load();
     const blocks = groupNearbyStrokes(strokes).map((members) => ({
       members,
       key: members
@@ -125,44 +161,29 @@ export class HandwritingIndex {
         .sort()
         .join(','),
     }));
+    const toResult = ({ members, key }: StrokeBlock): HandwritingBlock => ({
+      rect: unionRect(members),
+      uuids: members.map((stroke) => stroke.uuid),
+      text: texts.get(key) ?? '',
+    });
 
-    const sources: CanvasSearchSource[] = [];
-    const emit = (found: HandwritingBlock[]) => {
-      const batch = found.flatMap(({ members, key }) => {
-        const text = texts.get(key);
-        return text
-          ? [
-              {
-                kind: 'handwriting' as const,
-                rect: unionRect(members),
-                selectUuids: members.map((stroke) => stroke.uuid),
-                text,
-              },
-            ]
-          : [];
-      });
-      if (batch.length > 0) {
-        sources.push(...batch);
-        onSources(batch);
-      }
-    };
     const pending = blocks.filter((block) => !texts.has(block.key));
-    emit(blocks.filter((block) => texts.has(block.key)));
+    const saved = blocks.filter((block) => texts.has(block.key));
+    if (saved.length > 0) {
+      onBlocks(saved.map(toResult));
+    }
 
     let changed = false;
+    let failure: { error: unknown } | null = null;
     for (const block of pending) {
       try {
         await this.recognize(texts, block);
       } catch (error) {
-        // Once per canvas: platforms without a recognizer fail every background pass.
-        if (!this.warned) {
-          this.warned = true;
-          logger.warn('Handwriting recognition failed', error);
-        }
+        failure = { error };
         break;
       }
       changed = true;
-      emit([block]);
+      onBlocks([toResult(block)]);
     }
     // Edited and erased blocks leave stale keys behind.
     const live = new Set(blocks.map((block) => block.key));
@@ -177,13 +198,16 @@ export class HandwritingIndex {
         .saveHandwritingText(this.noteId, Object.fromEntries(texts))
         .catch((error) => logger.warn('Could not save handwriting', error));
     }
-    return sources;
+    if (failure) {
+      throw failure.error;
+    }
+    return blocks.map(toResult);
   }
 
   // Shared per block, so a second pass over the same ink waits on the first's call.
   private recognize(
     texts: Map<string, string>,
-    { members, key }: HandwritingBlock,
+    { members, key }: StrokeBlock,
   ): Promise<void> {
     if (texts.has(key)) {
       return Promise.resolve();

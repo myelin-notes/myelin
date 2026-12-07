@@ -48,11 +48,13 @@ import {
   type McpStrokeInput,
   updateElement,
 } from './element-writes';
+import { readMcpInk } from './handwriting';
 import {
   buildMcpNoteReadModel,
   findElementMap,
   getMcpElementBounds,
   loadMcpNote,
+  type McpInkReader,
   readMcpCanvasText,
   readMcpImage,
   readMcpLatex,
@@ -422,7 +424,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'read_note',
     description:
-      'Read the structure of one canvas note: its metadata plus an inventory of every element on the canvas. A Myelin note is an infinite 2D canvas, and each element carries a "kind" (page-frame, text, latex, image, pdf), an id, and pixel bounds {x, y, width, height} with y increasing downward. Page frames hold the rich text; text, latex, images, and PDFs float directly on the canvas. Ink collapses into one "stroke-group" entry with a box per stroke - read_strokes returns the paths and screenshot_canvas shows what they say. Only snippets are included here; each element names the follow-up tool in its "reader" field. Use this first when you need to locate or modify something specific inside a note.',
+      'Read the structure of one canvas note: its metadata plus an inventory of every element on the canvas. A Myelin note is an infinite 2D canvas, and each element carries a "kind" (page-frame, text, latex, image, pdf), an id, and pixel bounds {x, y, width, height} with y increasing downward. Page frames hold the rich text; text, latex, images, and PDFs float directly on the canvas. Ink collapses into one "stroke-group" entry whose "blocks" cluster nearby ink - a word, line, paragraph, or drawing - each with its bounds and machine-recognized text. The text may contain errors, but prefer it over a screenshot for understanding what was written; screenshot the bounds of a block only when its text looks garbled, exact wording matters, the ink is math or a diagram, or its text is empty (usually a drawing). "blocks" is null when this device cannot recognize handwriting; screenshot instead. Only snippets are included here; each element names the follow-up tool in its "reader" field. Use this first when you need to locate or modify something specific inside a note.',
     inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
   },
   {
@@ -485,7 +487,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'read_strokes',
     description:
-      'Read freehand ink as compact vector paths, in drawing order. Use it for the geometry of handwriting or drawings - letter height, slant, spacing, stroke width, stroke order - and to imitate it with create_strokes; use screenshot_canvas to see what the ink says. Paths are simplified to within `tolerance` pixels of what was drawn. Every point is relative to the returned "origin", and each stroke points into the shared "styles" list.',
+      'Read freehand ink as compact vector paths, in drawing order. Use it only for geometry - letter height, slant, spacing, stroke width, stroke order - to imitate it with create_strokes, or to get stroke ids in a region. Never use it to work out what ink says: read_note already gives each block of ink as recognized text, and the paths are far more costly. Paths are simplified to within `tolerance` pixels of what was drawn. Every point is relative to the returned "origin", and each stroke points into the shared "styles" list.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -524,7 +526,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'screenshot_canvas',
     description:
-      'Render part of a canvas note to a PNG image and return it, so you can see the note the way the user does. Use it for handwriting, diagrams, sketches, spatial arrangement, and anything where layout carries the meaning. Coordinates are canvas pixels, the same space as every "bounds" this server reports. Omit the region entirely to fit the whole note. Capture one region at a time when detail matters; transcribe only what is visible rather than guessing.',
+      'Render part of a canvas note to a PNG image and return it, so you can see the note the way the user does. Use it for diagrams, sketches, math, spatial arrangement, and anything where layout carries the meaning, or to check handwriting whose recognized text in read_note looks wrong. Coordinates are canvas pixels, the same space as every "bounds" this server reports. Omit the region entirely to fit the whole note. Capture one region at a time when detail matters; transcribe only what is visible rather than guessing.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -560,7 +562,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'read_note_full',
     description:
-      'Read everything textual in one note at once: the same inventory as read_note, plus the complete Markdown of every page frame and the full text of every canvas text and LaTeX element. Images and strokes contribute no text, and PDF text is left to read_pdf; none of them add content here. Prefer read_note plus a targeted reader when the note is large, since this response is not paginated or truncated and can be very long.',
+      'Read everything textual in one note at once: the same inventory as read_note, plus the complete Markdown of every page frame and the full text of every canvas text and LaTeX element. Recognized handwriting is in the stroke-group blocks as in read_note; images add no text, and PDF text is left to read_pdf. Prefer read_note plus a targeted reader when the note is large, since this response is not paginated or truncated and can be very long.',
     inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
   },
   {
@@ -1447,7 +1449,7 @@ export class McpToolService {
   private async readNote(args: unknown): Promise<unknown> {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
-    return buildMcpNoteReadModel(this.options.repository, noteId);
+    return buildMcpNoteReadModel(this.options.repository, noteId, this.readInk);
   }
 
   private async readLinks(args: unknown): Promise<unknown> {
@@ -1523,6 +1525,9 @@ export class McpToolService {
     );
   }
 
+  private readonly readInk: McpInkReader = (noteId, ydoc) =>
+    readMcpInk(this.options.repository, noteId, ydoc);
+
   private async readStrokes(args: unknown): Promise<McpStrokesRead> {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
@@ -1546,7 +1551,7 @@ export class McpToolService {
   private async readNoteFull(args: unknown): Promise<unknown> {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
-    return readMcpNoteFull(this.options.repository, noteId);
+    return readMcpNoteFull(this.options.repository, noteId, this.readInk);
   }
 
   private async screenshotCanvas(args: unknown): Promise<McpToolContentResult> {

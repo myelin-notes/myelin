@@ -25,6 +25,7 @@ import type {
   McpImageContent,
   McpImageSummary,
   McpIndividualElementSummary,
+  McpInkBlock,
   McpLatexContent,
   McpLatexSummary,
   McpNoteElementSummary,
@@ -421,6 +422,7 @@ function summarizeLatex(yMap: Y.Map<unknown>): McpLatexSummary {
 
 function summarizeStrokeGroup(
   boxes: [number, number, number, number][],
+  blocks: McpInkBlock[] | null,
 ): McpStrokeGroupSummary {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -443,7 +445,7 @@ function summarizeStrokeGroup(
       width: maxX - minX,
       height: maxY - minY,
     }),
-    boxes,
+    blocks,
   };
 }
 
@@ -507,7 +509,18 @@ export function summarizeMcpElement(
   return summarizeElement(noteId, ydoc, yMap);
 }
 
-function noteReadModelFromLoaded(loaded: LoadedMcpNote): McpNoteReadModel {
+/** Recognized ink for a loaded note; resolves `null` when this device cannot recognize handwriting. */
+export type McpInkReader = (
+  noteId: VFSNodeId,
+  ydoc: YDocManager,
+) => Promise<McpInkBlock[] | null>;
+
+const NO_INK_READER: McpInkReader = async () => null;
+
+async function noteReadModelFromLoaded(
+  loaded: LoadedMcpNote,
+  readInk: McpInkReader,
+): Promise<McpNoteReadModel> {
   const elements: McpNoteElementSummary[] = [];
   const strokeBoxes: [number, number, number, number][] = [];
   // Where the first stroke sat, so the collapsed group keeps document order.
@@ -529,7 +542,14 @@ function noteReadModelFromLoaded(loaded: LoadedMcpNote): McpNoteReadModel {
   }
 
   if (strokeBoxes.length > 0) {
-    elements.splice(strokeSlot, 0, summarizeStrokeGroup(strokeBoxes));
+    elements.splice(
+      strokeSlot,
+      0,
+      summarizeStrokeGroup(
+        strokeBoxes,
+        await readInk(loaded.metadata.id, loaded.ydoc),
+      ),
+    );
   }
 
   return {
@@ -541,8 +561,12 @@ function noteReadModelFromLoaded(loaded: LoadedMcpNote): McpNoteReadModel {
 export async function buildMcpNoteReadModel(
   repository: ReadableRepository,
   noteId: VFSNodeId,
+  readInk: McpInkReader = NO_INK_READER,
 ): Promise<McpNoteReadModel> {
-  return noteReadModelFromLoaded(await loadMcpNote(repository, noteId));
+  return noteReadModelFromLoaded(
+    await loadMcpNote(repository, noteId),
+    readInk,
+  );
 }
 
 function pageFrameContentFromYMap(
@@ -698,9 +722,10 @@ export async function readMcpPdf(
 export async function readMcpNoteFull(
   repository: ReadableRepository,
   noteId: VFSNodeId,
+  readInk: McpInkReader = NO_INK_READER,
 ): Promise<McpNoteFullReadModel> {
   const loaded = await loadMcpNote(repository, noteId);
-  const note = noteReadModelFromLoaded(loaded);
+  const note = await noteReadModelFromLoaded(loaded, readInk);
 
   // Index every element yMap once so the per-element content builders below
   // don't each re-scan ydoc.elements (which would be O(elements²)).
