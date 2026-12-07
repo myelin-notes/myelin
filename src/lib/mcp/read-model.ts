@@ -326,10 +326,7 @@ function pageFramePlainText(ydoc: YDocManager, pageFrameId: string): string {
   return normalizeText(doc.textBetween(0, doc.content.size, '\n', ' '));
 }
 
-export function pageFrameMarkdown(
-  ydoc: YDocManager,
-  pageFrameId: string,
-): string {
+function pageFrameMarkdown(ydoc: YDocManager, pageFrameId: string): string {
   return serializeDocToMarkdown(pageFrameDoc(ydoc, pageFrameId));
 }
 
