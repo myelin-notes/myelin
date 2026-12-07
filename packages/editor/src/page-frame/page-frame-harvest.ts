@@ -89,6 +89,7 @@ export async function harvestPageFramePdf(
   const { clone, container } = buildOffscreenClone(source);
   document.body.appendChild(container);
   try {
+    materializeCalloutLabels(clone);
     await settleLayout();
 
     const cloneRect = clone.getBoundingClientRect();
@@ -191,6 +192,23 @@ function buildOffscreenClone(source: PageFramePdfSource): {
   });
   container.appendChild(clone);
   return { clone, container };
+}
+
+// A callout's label is a `::before` showing `attr(data-callout-label)`, which has no text node to
+// harvest. Swap in a real element styled the same; without the attribute the pseudo is empty and
+// takes no height. Needs the clone attached so the pseudo's style computes.
+function materializeCalloutLabels(root: HTMLElement): void {
+  for (const callout of root.querySelectorAll<HTMLElement>(
+    'blockquote.pm-callout[data-callout-label]',
+  )) {
+    const pseudo = getComputedStyle(callout, '::before');
+    const label = document.createElement('div');
+    label.textContent = callout.dataset.calloutLabel ?? '';
+    label.style.color = pseudo.color;
+    label.style.fontWeight = pseudo.fontWeight;
+    callout.prepend(label);
+    callout.removeAttribute('data-callout-label');
+  }
 }
 
 async function settleLayout(): Promise<void> {
