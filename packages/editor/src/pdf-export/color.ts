@@ -26,6 +26,17 @@ export function parseCssColor(css: string): ParsedColor {
     return { rgb: [r, g, b], opacity: a };
   }
 
+  // WebKit computes `color-mix()` to this form, with 0..1 channels.
+  const srgb = s.match(/^color\(srgb\s+([^)]+)\)$/);
+  if (srgb) {
+    const parts = srgb[1].split(/[/\s]+/).filter(Boolean);
+    const [r, g, b] = parts
+      .slice(0, 3)
+      .map((part) => clamp255(Number.parseFloat(part) * 255));
+    const a = parts[3] !== undefined ? clamp01(Number.parseFloat(parts[3])) : 1;
+    return { rgb: [r, g, b], opacity: a };
+  }
+
   return BLACK;
 }
 
