@@ -28,7 +28,8 @@
     "website:dev": "yarn workspace @myelin/website dev",
     "website:build": "yarn workspace @myelin/website build",
     "worker:deploy": "npx wrangler deploy --config packages/worker/wrangler.toml",
-    "prepare": "husky"
+    "prepare": "husky",
+    "bench:mcp": "MCP_TOKEN_BENCH=1 vitest run src/lib/mcp/token-benchmark"
   },
   "resolutions": {
     "react": "19.2.6",

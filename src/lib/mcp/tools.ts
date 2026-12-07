@@ -48,17 +48,18 @@ import {
   type McpStrokeInput,
   updateElement,
 } from './element-writes';
+import { readMcpInk } from './handwriting';
 import {
   buildMcpNoteReadModel,
   findElementMap,
   getMcpElementBounds,
+  listMcpPageFrames,
   loadMcpNote,
-  readMcpCanvasText,
-  readMcpImage,
-  readMcpLatex,
+  type McpInkReader,
+  pageFrameMarkdownById,
+  readMcpElement,
   readMcpNoteFull,
   readMcpPageFrame,
-  readMcpPdf,
   summarizeMcpElement,
 } from './read-model';
 import { clampScreenshotMaxSize, renderMcpScreenshot } from './screenshot';
@@ -66,6 +67,7 @@ import { parseStrokePoints, readMcpStrokes } from './strokes';
 import type {
   McpBounds,
   McpDirectoryListing,
+  McpElementContent,
   McpElementSummary,
   McpElementWriteResult,
   McpFileImport,
@@ -74,6 +76,7 @@ import type {
   McpNodeListItem,
   McpNoteListItem,
   McpPageFrameContent,
+  McpPageFrameListing,
   McpStrokesCreated,
   McpStrokesRead,
   McpToolContentResult,
@@ -84,6 +87,9 @@ type ToolHandler = (args: unknown) => Promise<unknown>;
 type CanvasNoteSearchResult = NodeSearchResult & { node: VFSFileNode };
 
 const DEFAULT_NOTE_LIMIT = 50;
+const RECENT_NOTE_SCAN_LIMIT = 200;
+// Each listing loads the note's document, so only the best matches get one.
+const SEARCH_FRAME_LISTING_LIMIT = 5;
 const CREATE_FRAME_GAP = 48;
 const DEFAULT_STROKE_LIMIT = 200;
 const MAX_STROKE_LIMIT = 2000;
@@ -156,6 +162,40 @@ function optionalStringArray(
     }
     return item;
   });
+}
+
+interface TextEdit {
+  oldText: string;
+  newText: string;
+}
+
+function textEditsArg(args: Record<string, unknown>): TextEdit[] {
+  const value = args.edits;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error('Expected a non-empty edits array');
+  }
+  return value.map((item, index) => {
+    const { oldText, newText } = objectArg(item);
+    if (typeof oldText !== 'string' || oldText === '') {
+      throw new Error(`edits[${index}].oldText must be a non-empty string`);
+    }
+    if (typeof newText !== 'string') {
+      throw new Error(`edits[${index}].newText must be a string`);
+    }
+    return { oldText, newText };
+  });
+}
+
+function countOccurrences(text: string, search: string): number {
+  let count = 0;
+  for (
+    let index = text.indexOf(search);
+    index !== -1;
+    index = text.indexOf(search, index + search.length)
+  ) {
+    count += 1;
+  }
+  return count;
 }
 
 function optionalNumber(
@@ -289,21 +329,13 @@ function stringArraySchema(description: string): Record<string, unknown> {
 const NOTE_ID_PROPERTY = {
   type: 'string',
   description:
-    'Canvas note id (a UUID), taken from the "id" field returned by list_notes, search_notes, list_recent_notes, or list_directory. Titles and paths are not accepted; resolve a title with search_notes first.',
+    'Canvas note id from search_notes, list_notes, or list_directory; titles are not accepted.',
 };
 
 const PAGE_FRAME_ID_PROPERTY = {
   type: 'string',
-  description:
-    'Page frame id, from an element with kind "page-frame" in the "elements" array returned by read_note.',
+  description: 'Page frame id from read_note or search_notes.',
 };
-
-function elementIdProperty(kind: string): Record<string, unknown> {
-  return {
-    type: 'string',
-    description: `Element id, from an element with kind "${kind}" in the "elements" array returned by read_note. Passing an element of a different kind is an error.`,
-  };
-}
 
 const LIMIT_PROPERTY = {
   type: 'number',
@@ -313,7 +345,7 @@ const LIMIT_PROPERTY = {
 const TAG_FILTER_PROPERTY = {
   type: 'string',
   description:
-    'Keep only results carrying exactly this tag. Matching is exact rather than hierarchical, so a note tagged "work/q3" is not returned for tag "work". Call list_tags to see the tags actually in use.',
+    'Only notes with exactly this tag; "work" does not match "work/q3". list_tags shows the tags in use.',
 };
 
 const PARENT_FOLDER_PROPERTY = {
@@ -325,6 +357,12 @@ const PARENT_FOLDER_PROPERTY = {
 const MARKDOWN_PROPERTY = {
   type: 'string',
   description:
+    'Page frame body as Markdown; create_page_frame lists the supported syntax.',
+};
+
+const MARKDOWN_SYNTAX_PROPERTY = {
+  type: 'string',
+  description:
     'Page frame body as Markdown. Supported: ATX headings, paragraphs, "- " and "1. " lists (indent nested items by two spaces), "- [ ]" / "- [x]" tasks, blockquotes and "> [!note]" callouts, fenced code blocks (the user can run these; call read_code_runner_guide before writing code meant to run), "$$" math blocks and "$...$" inline math, pipe tables, "---" rules, **bold**, *italic*, <u>underline</u>, ~~strikethrough~~, `code`, [links](url), wiki-style "[[Note Title]]" or "[[Note Title#Page Frame]]" links to other Myelin notes (resolved against note titles at import time), and "![alt](/Folder/image.png)" on its own line to show a library image or video inline - get that line from import_file. Anything else is imported as plain text.',
 };
 
@@ -332,11 +370,11 @@ function positionProperties(subject: string): Record<string, unknown> {
   return {
     x: {
       type: 'number',
-      description: `Canvas x of ${subject}, in pixels; may be negative. Place it relative to the bounds read_note reports.`,
+      description: `Canvas x of ${subject} in pixels.`,
     },
     y: {
       type: 'number',
-      description: `Canvas y of ${subject}, in pixels; y increases downward.`,
+      description: `Canvas y of ${subject} in pixels; y increases downward.`,
     },
   };
 }
@@ -354,26 +392,27 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'list_notes',
     description:
-      "Browse the user's Myelin canvas notes, returning id, title, folder path, tags, and timestamps. Use this to discover what exists; use search_notes when you have specific terms to look for. Only canvas notes (.mcanvas) are listed - call list_directory to see other file types. Result order is unspecified, so treat a truncated result as an arbitrary subset rather than the top matches.",
+      "Browse the user's canvas notes, returning id, title, folder path, tags, and timestamps. Use search_notes instead when you have terms to look for. Only canvas notes (.mcanvas) are listed; list_directory shows other file types. Unless sorted by recent, order is unspecified, so treat a truncated result as an arbitrary subset.",
     inputSchema: textSchema({
-      query: {
-        type: 'string',
-        description:
-          'Optional keyword filter over note titles, tags, and saved content. When set, results come back relevance-ranked and folderId/tag are applied on top; when omitted, notes are collected by walking the folder tree.',
-      },
       folderId: {
         type: 'string',
         description:
-          'Restrict to notes anywhere beneath this folder (recursive, not just direct children). Omit for the whole repository.',
+          'Only notes anywhere beneath this folder (recursive). Omit for the whole repository.',
       },
       tag: TAG_FILTER_PROPERTY,
+      sort: {
+        type: 'string',
+        enum: ['recent'],
+        description:
+          '"recent" orders by last modified, newest first - use it for "what has the user been working on".',
+      },
       limit: LIMIT_PROPERTY,
     }),
   },
   {
     name: 'search_notes',
     description:
-      'Keyword search across canvas note titles, tags, and saved content, returning matches ranked by relevance with a score and the terms that matched. Prefer this over list_notes whenever you know what you are looking for.',
+      'Keyword search across canvas note titles, tags, and saved content, returning matches ranked by relevance with a score and the terms that matched. The top matches also list their page frames (id, name, opening words), so you can read or edit a frame directly without read_note. Prefer this over list_notes whenever you know what you are looking for.',
     inputSchema: textSchema(
       {
         query: {
@@ -386,14 +425,6 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       },
       ['query'],
     ),
-  },
-  {
-    name: 'list_recent_notes',
-    description:
-      'List canvas notes ordered by most recently modified. Use this to answer "what has the user been working on" or to pick up where a previous session left off.',
-    inputSchema: textSchema({
-      limit: LIMIT_PROPERTY,
-    }),
   },
   {
     name: 'list_tags',
@@ -422,70 +453,44 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'read_note',
     description:
-      'Read the structure of one canvas note: its metadata plus an inventory of every element on the canvas. A Myelin note is an infinite 2D canvas, and each element carries a "kind" (page-frame, text, latex, image, pdf), an id, and pixel bounds {x, y, width, height} with y increasing downward. Page frames hold the rich text; text, latex, images, and PDFs float directly on the canvas. Ink collapses into one "stroke-group" entry with a box per stroke - read_strokes returns the paths and screenshot_canvas shows what they say. Only snippets are included here; each element names the follow-up tool in its "reader" field. Use this first when you need to locate or modify something specific inside a note.',
+      'Read the structure of one canvas note: its metadata plus an inventory of every element on the canvas. A Myelin note is an infinite 2D canvas, and each element carries a "kind" (page-frame, text, latex, image, pdf), an id, and pixel bounds {x, y, width, height} with y increasing downward. Page frames hold the rich text; text, latex, images, and PDFs float directly on the canvas. Ink collapses into one "stroke-group" entry whose "blocks" cluster nearby ink - a word, line, paragraph, or drawing - each with its bounds and machine-recognized text. The text may contain errors, but prefer it over a screenshot for understanding what was written; screenshot the bounds of a block only when its text looks garbled, exact wording matters, the ink is math or a diagram, or its text is empty (usually a drawing). "blocks" is null when this device cannot recognize handwriting; screenshot instead. Only snippets are included here; each element names the follow-up tool in its "reader" field. Use this first when you need to locate or modify something specific inside a note.',
     inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
   },
   {
     name: 'read_links',
     description:
-      'List the wiki-style "[[...]]" links written inside one canvas note, with each link\'s surrounding snippet and the resolved target note when it exists. Use this to traverse the note graph outward. A link whose targetExists is false points at a note the user has not created yet.',
-    inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
-  },
-  {
-    name: 'read_backlinks',
-    description:
-      'List the notes that link to this one, with the source note and the snippet around each link. Use this to find the context a note is referenced in, or to judge how central a note is before renaming or deleting it.',
-    inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
-  },
-  {
-    name: 'read_page_frame',
-    description:
-      'Read one page frame in full, as both Markdown (round-trips through replace_page_frame_markdown) and plain text. Call this after read_note to get the complete body behind a truncated snippet. Read the current Markdown before replacing a frame so you preserve content you did not intend to change.',
+      'List the wiki-style "[[...]]" links of one canvas note with the snippet around each. Outgoing links resolve to their target note; one whose targetExists is false points at a note the user has not created yet. Incoming links show which notes reference this one - check them before renaming or deleting it.',
     inputSchema: textSchema(
-      { noteId: NOTE_ID_PROPERTY, pageFrameId: PAGE_FRAME_ID_PROPERTY },
-      ['noteId', 'pageFrameId'],
+      {
+        noteId: NOTE_ID_PROPERTY,
+        direction: {
+          type: 'string',
+          enum: ['outgoing', 'incoming'],
+          description: 'Defaults to "outgoing".',
+        },
+      },
+      ['noteId'],
     ),
   },
   {
-    name: 'read_canvas_text',
+    name: 'read_element',
     description:
-      'Read one floating text element - a plain text box placed directly on the canvas rather than inside a page frame. Returns its full text and bounds. Edit it with update_element.',
+      'Read one element in full by its id from read_note. A page frame returns its Markdown (what edit_page_frame matches against) and plain text; floating text and LaTeX return their source; an image returns dimensions, crop, and byte size but no pixels - screenshot_canvas its bounds to see it. A PDF returns pageTexts, one string per page; it has no text until its note has been opened in Myelin, and scanned PDFs never do, so when textAvailable is false do not claim to know its contents - screenshot one page instead (about the element height divided by pageCount). Strokes are read with read_strokes.',
     inputSchema: textSchema(
-      { noteId: NOTE_ID_PROPERTY, elementId: elementIdProperty('text') },
-      ['noteId', 'elementId'],
-    ),
-  },
-  {
-    name: 'read_latex',
-    description:
-      'Read the LaTeX source of one floating math element on the canvas. Returns the raw source, not a rendered image. Edit it with update_element.',
-    inputSchema: textSchema(
-      { noteId: NOTE_ID_PROPERTY, elementId: elementIdProperty('latex') },
-      ['noteId', 'elementId'],
-    ),
-  },
-  {
-    name: 'read_image',
-    description:
-      "Read metadata for one image on the canvas: pixel dimensions, crop rectangle, byte size, and bounds. This returns no pixels - do not describe or interpret the image from this alone. To actually see it, call screenshot_canvas with this element's bounds.",
-    inputSchema: textSchema(
-      { noteId: NOTE_ID_PROPERTY, elementId: elementIdProperty('image') },
-      ['noteId', 'elementId'],
-    ),
-  },
-  {
-    name: 'read_pdf',
-    description:
-      "Read one PDF embedded on the canvas: file name, page count, byte size, bounds, and its text as pageTexts, one string per page of the original file in file order. Myelin extracts the text when it opens the PDF, so a PDF added with create_pdf has no text until its note has been opened in Myelin; scanned PDFs have no text layer at all. When textAvailable is false, do not claim knowledge of its contents; instead call screenshot_canvas over the part of this element's bounds that covers a page - pages are laid out down or across the element according to its layout, so a single page is roughly the element height divided by pageCount.",
-    inputSchema: textSchema(
-      { noteId: NOTE_ID_PROPERTY, elementId: elementIdProperty('pdf') },
+      {
+        noteId: NOTE_ID_PROPERTY,
+        elementId: {
+          type: 'string',
+          description: 'Element id from read_note.',
+        },
+      },
       ['noteId', 'elementId'],
     ),
   },
   {
     name: 'read_strokes',
     description:
-      'Read freehand ink as compact vector paths, in drawing order. Use it for the geometry of handwriting or drawings - letter height, slant, spacing, stroke width, stroke order - and to imitate it with create_strokes; use screenshot_canvas to see what the ink says. Paths are simplified to within `tolerance` pixels of what was drawn. Every point is relative to the returned "origin", and each stroke points into the shared "styles" list.',
+      'Read freehand ink as compact vector paths, in drawing order. Use it only for geometry - letter height, slant, spacing, stroke width, stroke order - to imitate it with create_strokes, or to get stroke ids in a region. Never use it to work out what ink says: read_note already gives each block of ink as recognized text, and the paths are far more costly. Paths are simplified to within `tolerance` pixels of what was drawn. Every point is relative to the returned "origin", and each stroke points into the shared "styles" list.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -524,7 +529,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'screenshot_canvas',
     description:
-      'Render part of a canvas note to a PNG image and return it, so you can see the note the way the user does. Use it for handwriting, diagrams, sketches, spatial arrangement, and anything where layout carries the meaning. Coordinates are canvas pixels, the same space as every "bounds" this server reports. Omit the region entirely to fit the whole note. Capture one region at a time when detail matters; transcribe only what is visible rather than guessing.',
+      'Render part of a canvas note to a PNG image and return it, so you can see the note the way the user does. Use it for diagrams, sketches, math, spatial arrangement, and anything where layout carries the meaning, or to check handwriting whose recognized text in read_note looks wrong. Coordinates are canvas pixels, the same space as every "bounds" this server reports. Omit the region entirely to fit the whole note. Capture one region at a time when detail matters; transcribe only what is visible rather than guessing.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -560,7 +565,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'read_note_full',
     description:
-      'Read everything textual in one note at once: the same inventory as read_note, plus the complete Markdown of every page frame and the full text of every canvas text and LaTeX element. Images and strokes contribute no text, and PDF text is left to read_pdf; none of them add content here. Prefer read_note plus a targeted reader when the note is large, since this response is not paginated or truncated and can be very long.',
+      'Read everything textual in one note at once: the same inventory as read_note, plus the complete Markdown of every page frame and the full text of every canvas text and LaTeX element. Recognized handwriting is in the stroke-group blocks as in read_note; images add no text, and PDF text is left to read_element. Prefer read_note plus read_element when the note is large, since this response is not paginated or truncated and can be very long.',
     inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
   },
   {
@@ -572,11 +577,11 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'create_page_frame',
     description:
-      'Add a new page frame rendered from Markdown to an existing canvas note, and return the created frame. This is the way to write content into a note the user already has. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Add a new page frame rendered from Markdown to an existing canvas note, and return the created frame. This is the way to write content into a note the user already has.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
-        markdown: MARKDOWN_PROPERTY,
+        markdown: MARKDOWN_SYNTAX_PROPERTY,
         displayName: {
           type: 'string',
           description:
@@ -599,7 +604,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'replace_page_frame_markdown',
     description:
-      "Overwrite one page frame's entire body with new Markdown. There is no partial or append edit, so read_page_frame first and send the full intended content - anything you leave out is destroyed. Passing an empty string clears the frame. Requires direct MCP writes to be enabled in Myelin settings.",
+      "Overwrite one page frame's entire body with new Markdown. Use it for rewrites; for smaller changes use edit_page_frame. Read the frame first and send the full intended content - anything you leave out is destroyed. Passing an empty string clears the frame.",
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -610,9 +615,38 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     ),
   },
   {
+    name: 'edit_page_frame',
+    description:
+      'Change part of a page frame by exact find-and-replace on its Markdown, without resending the rest. Prefer this over replace_page_frame_markdown for any edit smaller than a rewrite. Edits apply in order and all-or-nothing: if any oldText is missing or matches more than once, nothing changes. Returns the ids of the frames it changed.',
+    inputSchema: textSchema(
+      {
+        noteId: NOTE_ID_PROPERTY,
+        pageFrameId: {
+          type: 'string',
+          description:
+            'Frame to edit. Omit to search every page frame in the note; each oldText must then match exactly once across all of them.',
+        },
+        edits: {
+          type: 'array',
+          description:
+            'Replacements to apply. oldText must match the Markdown exactly, including formatting such as ** and list markers, so copy it from read_element or read_note_full when the text has formatting. To insert, include neighbouring text in oldText and repeat it in newText.',
+          items: {
+            type: 'object',
+            properties: {
+              oldText: { type: 'string' },
+              newText: { type: 'string' },
+            },
+            required: ['oldText', 'newText'],
+          },
+        },
+      },
+      ['noteId', 'edits'],
+    ),
+  },
+  {
     name: 'create_note',
     description:
-      'Create a new canvas note and return its structure, including the new id. Check with search_notes first that a suitable note does not already exist. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Create a new canvas note and return its structure, including the new id. Check with search_notes first that a suitable note does not already exist.',
     inputSchema: textSchema(
       {
         title: {
@@ -631,8 +665,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: 'create_folder',
-    description:
-      'Create a new folder. Requires direct MCP writes to be enabled in Myelin settings.',
+    description: 'Create a new folder.',
     inputSchema: textSchema(
       {
         name: {
@@ -648,7 +681,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'move_node',
     description:
-      'Move a note, file, or folder into another folder. Note links follow the note, so links keep resolving after a move. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Move a note, file, or folder into another folder. Note links follow the note, so links keep resolving after a move.',
     inputSchema: textSchema(
       {
         nodeId: {
@@ -667,7 +700,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'rename_node',
     description:
-      'Rename a note, file, or folder. Because "[[...]]" links reference notes by title, renaming a canvas note rewrites those links across the vault by default and reports what changed. Consider read_backlinks first to see how widely the note is referenced. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Rename a note, file, or folder. Because "[[...]]" links reference notes by title, renaming a canvas note rewrites those links across the vault by default and reports what changed. Consider incoming read_links first to see how widely the note is referenced.',
     inputSchema: textSchema(
       {
         nodeId: {
@@ -691,7 +724,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'delete_node',
     description:
-      'Permanently delete a note, file, or folder. Links pointing at a deleted note are left broken and are not rewritten, so check read_backlinks first. Confirm with the user before calling this. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Permanently delete a note, file, or folder. Links pointing at a deleted note are left broken and are not rewritten, so check incoming read_links first. Confirm with the user before calling this.',
     inputSchema: textSchema(
       {
         nodeId: {
@@ -715,7 +748,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'delete_page_frame',
     description:
-      'Permanently delete one page frame and all its content from a canvas note, leaving the rest of the canvas untouched. The deleted content is returned so it can be restored with create_page_frame if this was a mistake. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Permanently delete one page frame and all its content from a canvas note, leaving the rest of the canvas untouched. The deleted content is returned so it can be restored with create_page_frame if this was a mistake.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -732,7 +765,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'create_canvas_text',
     description:
-      'Add a floating text box to a canvas note, outside any page frame, and return it. Use it for labels and annotations at a specific spot; put document content in a page frame instead. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Add a floating text box to a canvas note, outside any page frame, and return it. Use it for labels and annotations at a specific spot; put document content in a page frame instead.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -767,7 +800,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'create_latex',
     description:
-      'Add a floating math element to a canvas note, rendered from LaTeX with KaTeX, and return it. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Add a floating math element to a canvas note, rendered from LaTeX with KaTeX, and return it.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -788,7 +821,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'create_image',
     description:
-      'Add an image file from this computer to a canvas note and return it. Raster formats the system can decode are accepted, such as PNG, JPEG, GIF, and WebP. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Add an image file from this computer to a canvas note and return it. Raster formats the system can decode are accepted, such as PNG, JPEG, GIF, and WebP.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -806,7 +839,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'import_file',
     description:
-      'Copy a file from this computer into the Myelin library and return the new file. Accepted: images (PNG, JPEG, GIF, WebP, AVIF, SVG, BMP), videos (MP4, MOV, M4V, WebM, AVI, MKV), and CSV. For images and videos the response includes a Markdown embed line; put it on its own line in page frame Markdown (create_note, create_page_frame, replace_page_frame_markdown) to show the file inline. To place an image freely on the canvas instead, use create_image. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Copy a file from this computer into the Myelin library and return the new file. Accepted: images (PNG, JPEG, GIF, WebP, AVIF, SVG, BMP), videos (MP4, MOV, M4V, WebM, AVI, MKV), and CSV. For images and videos the response includes a Markdown embed line; put it on its own line in page frame Markdown (create_note, create_page_frame, replace_page_frame_markdown) to show the file inline. To place an image freely on the canvas instead, use create_image.',
     inputSchema: textSchema(
       {
         path: FILE_PATH_PROPERTY,
@@ -822,7 +855,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'create_pdf',
     description:
-      "Embed a PDF file from this computer in a canvas note and return it. Pages are laid out in the user's default page layout, each about 612x792 pixels for US Letter, so leave room below or beside the position. Its text is not readable through read_pdf or search_notes until the note has been opened in Myelin. Requires direct MCP writes to be enabled in Myelin settings.",
+      "Embed a PDF file from this computer in a canvas note and return it. Pages are laid out in the user's default page layout, each about 612x792 pixels for US Letter, so leave room below or beside the position. Its text is not readable through read_element or search_notes until the note has been opened in Myelin.",
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -835,7 +868,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'create_strokes',
     description:
-      "Draw freehand ink - handwriting, marks, or sketches - on a canvas note and return the new stroke ids. Points use the format read_strokes returns, so to write in the user's hand, read a sample of their ink first and match its stroke size and color, letter height, slant, spacing, and stroke order. Requires direct MCP writes to be enabled in Myelin settings.",
+      "Draw freehand ink - handwriting, marks, or sketches - on a canvas note and return the new stroke ids. Points use the format read_strokes returns, so to write in the user's hand, read a sample of their ink first and match its stroke size and color, letter height, slant, spacing, and stroke order.",
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -874,7 +907,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'update_element',
     description:
-      "Change a floating element - text, latex, image, pdf, or stroke - and return it. Pass only the fields to change; a field that does not apply to the element's kind is an error. Page frames are edited with replace_page_frame_markdown. Requires direct MCP writes to be enabled in Myelin settings.",
+      "Change a floating element - text, latex, image, pdf, or stroke - and return it. Pass only the fields to change; a field that does not apply to the element's kind is an error. Page frames are edited with edit_page_frame or replace_page_frame_markdown.",
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -922,7 +955,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'anchor_elements',
     description:
-      'Anchor floating elements to a page frame or PDF so they move with it, as the Anchor button in Myelin does, and return them. On a PDF each element stays where it is, pinned to the page under its center, and follows the page if the PDF is moved, resized, or reordered; move the elements onto the page first. On a page frame the elements keep their x and are moved as a group so their top sits at the start of the block containing text, and they reflow with the text from then on; text, images, and other non-ink elements reserve space in the text flow, strokes draw over it. Page frame anchors are laid out only when Myelin renders the note, so the y of page-frame-anchored elements in this response, read_note, and other tools is where they sat before anchoring (or before the text last reflowed), not where they now appear; do not use it to place other content. screenshot_canvas shows the same stale position. PDF anchors have no such lag. Anchoring an already anchored element moves its anchor. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Anchor floating elements to a page frame or PDF so they move with it, as the Anchor button in Myelin does, and return them. On a PDF each element stays where it is, pinned to the page under its center, and follows the page if the PDF is moved, resized, or reordered; move the elements onto the page first. On a page frame the elements keep their x and are moved as a group so their top sits at the start of the block containing text, and they reflow with the text from then on; text, images, and other non-ink elements reserve space in the text flow, strokes draw over it. Page frame anchors are laid out only when Myelin renders the note, so the y of page-frame-anchored elements in this response, read_note, and other tools is where they sat before anchoring (or before the text last reflowed), not where they now appear; do not use it to place other content. screenshot_canvas shows the same stale position. PDF anchors have no such lag. Anchoring an already anchored element moves its anchor.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -946,7 +979,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'delete_elements',
     description:
-      'Permanently delete floating elements - text, latex, image, pdf, or stroke - from one canvas note and return what was removed. Text and LaTeX can be recreated from the result; images, PDFs, and strokes cannot, so confirm with the user before deleting those. Page frames are rejected; use delete_page_frame. Nothing is deleted if any id is invalid. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Permanently delete floating elements - text, latex, image, pdf, or stroke - from one canvas note and return what was removed. Text and LaTeX can be recreated from the result; images, PDFs, and strokes cannot, so confirm with the user before deleting those. Page frames are rejected; use delete_page_frame. Nothing is deleted if any id is invalid.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -965,7 +998,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'edit_tags',
     description:
-      'Change the tags on a note, file, or folder, returning the node with its resulting tags. Provide at least one of set, add, or remove; if several are given they apply in that order. Tags are hierarchical using "/" - call list_tags first and reuse the vocabulary the user already has rather than inventing near-duplicates. Requires direct MCP writes to be enabled in Myelin settings.',
+      'Change the tags on a note, file, or folder, returning the node with its resulting tags. Provide at least one of set, add, or remove; if several are given they apply in that order. Tags are hierarchical using "/" - call list_tags first and reuse the vocabulary the user already has rather than inventing near-duplicates.',
     inputSchema: textSchema(
       {
         nodeId: {
@@ -1261,17 +1294,11 @@ export class McpToolService {
     const handlers: Record<string, ToolHandler> = {
       list_notes: (input) => this.listNotes(input),
       search_notes: (input) => this.searchNotes(input),
-      list_recent_notes: (input) => this.listRecentNotes(input),
       list_tags: (input) => this.listTags(input),
       list_directory: (input) => this.listDirectory(input),
       read_note: (input) => this.readNote(input),
       read_links: (input) => this.readLinks(input),
-      read_backlinks: (input) => this.readBacklinks(input),
-      read_page_frame: (input) => this.readPageFrame(input),
-      read_canvas_text: (input) => this.readCanvasText(input),
-      read_latex: (input) => this.readLatex(input),
-      read_image: (input) => this.readImage(input),
-      read_pdf: (input) => this.readPdf(input),
+      read_element: (input) => this.readElement(input),
       read_strokes: (input) => this.readStrokes(input),
       read_note_full: (input) => this.readNoteFull(input),
       screenshot_canvas: (input) => this.screenshotCanvas(input),
@@ -1279,6 +1306,7 @@ export class McpToolService {
       create_page_frame: (input) => this.createPageFrame(input),
       replace_page_frame_markdown: (input) =>
         this.replacePageFrameMarkdown(input),
+      edit_page_frame: (input) => this.editPageFrame(input),
       create_note: (input) => this.createNote(input),
       create_folder: (input) => this.createFolder(input),
       move_node: (input) => this.moveNode(input),
@@ -1307,7 +1335,6 @@ export class McpToolService {
     args: unknown,
   ): Promise<{ notes: McpNoteListItem[] }> {
     const input = objectArg(args);
-    const query = optionalString(input, 'query')?.trim();
     const tag = optionalString(input, 'tag')?.trim();
     const limit = optionalLimit(input);
     const folderId = await optionalFolderId(
@@ -1317,25 +1344,24 @@ export class McpToolService {
     );
     let notes: VFSFileNode[];
 
-    if (query) {
-      const results = await this.options.repository.searchNodes(query);
-      const candidates = results
-        .map((result) => result.node)
-        .filter((node): node is VFSFileNode => node.type === 'file')
+    if (optionalString(input, 'sort') === 'recent') {
+      const candidates = (
+        await this.options.repository.getRecentFiles(RECENT_NOTE_SCAN_LIMIT)
+      )
         .filter(isCanvasNote)
         .filter((node) => !tag || node.tags.includes(tag));
-      const scoped = folderId
-        ? (
-            await Promise.all(
-              candidates.map(async (note) =>
-                (await noteIsInFolder(this.options.repository, note, folderId))
-                  ? note
-                  : null,
-              ),
-            )
-          ).filter((note): note is VFSFileNode => note !== null)
-        : candidates;
-      notes = scoped.slice(0, limit);
+      notes = [];
+      for (const note of candidates) {
+        if (notes.length >= limit) {
+          break;
+        }
+        if (
+          !folderId ||
+          (await noteIsInFolder(this.options.repository, note, folderId))
+        ) {
+          notes.push(note);
+        }
+      }
     } else {
       notes = [];
       await collectDirectoryNotes(
@@ -1360,6 +1386,7 @@ export class McpToolService {
       score: number;
       contentSnippet: string | null;
       matchedTerms: string[];
+      pageFrames?: McpPageFrameListing[];
     }>;
   }> {
     const input = objectArg(args);
@@ -1377,26 +1404,18 @@ export class McpToolService {
 
     return {
       matches: await Promise.all(
-        matches.map(async (result) => ({
+        matches.map(async (result, index) => ({
           note: await noteListItem(this.options.repository, result.node),
           score: result.score,
           contentSnippet: result.contentSnippet,
           matchedTerms: [...result.matchedTerms],
+          ...(index < SEARCH_FRAME_LISTING_LIMIT && {
+            pageFrames: await listMcpPageFrames(
+              this.options.repository,
+              result.node.id,
+            ),
+          }),
         })),
-      ),
-    };
-  }
-
-  private async listRecentNotes(
-    args: unknown,
-  ): Promise<{ notes: McpNoteListItem[] }> {
-    const input = objectArg(args);
-    const limit = optionalLimit(input);
-    const files = await this.options.repository.getRecentFiles(200);
-    const notes = files.filter(isCanvasNote).slice(0, limit);
-    return {
-      notes: await Promise.all(
-        notes.map((note) => noteListItem(this.options.repository, note)),
       ),
     };
   }
@@ -1447,12 +1466,24 @@ export class McpToolService {
   private async readNote(args: unknown): Promise<unknown> {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
-    return buildMcpNoteReadModel(this.options.repository, noteId);
+    return buildMcpNoteReadModel(this.options.repository, noteId, this.readInk);
   }
 
   private async readLinks(args: unknown): Promise<unknown> {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
+    if (optionalString(input, 'direction') === 'incoming') {
+      await requireCanvasNote(this.options.repository, noteId);
+      const backlinks = await this.options.repository.getBacklinks(noteId);
+      return {
+        noteId,
+        backlinks: await Promise.all(
+          backlinks.map((backlink) =>
+            backlinkItem(this.options.repository, backlink),
+          ),
+        ),
+      };
+    }
     const { ydoc } = await loadMcpNote(this.options.repository, noteId);
     const links = extractStoredNoteLinks(ydoc.doc);
     return {
@@ -1463,65 +1494,17 @@ export class McpToolService {
     };
   }
 
-  private async readBacklinks(args: unknown): Promise<unknown> {
+  private async readElement(args: unknown): Promise<McpElementContent> {
     const input = objectArg(args);
-    const noteId = requiredString(input, 'noteId');
-    await requireCanvasNote(this.options.repository, noteId);
-    const backlinks = await this.options.repository.getBacklinks(noteId);
-    return {
-      noteId,
-      backlinks: await Promise.all(
-        backlinks.map((backlink) =>
-          backlinkItem(this.options.repository, backlink),
-        ),
-      ),
-    };
-  }
-
-  private async readPageFrame(args: unknown): Promise<unknown> {
-    const input = objectArg(args);
-    return readMcpPageFrame(
-      this.options.repository,
-      requiredString(input, 'noteId'),
-      requiredString(input, 'pageFrameId'),
-    );
-  }
-
-  private async readCanvasText(args: unknown): Promise<unknown> {
-    const input = objectArg(args);
-    return readMcpCanvasText(
+    return readMcpElement(
       this.options.repository,
       requiredString(input, 'noteId'),
       requiredString(input, 'elementId'),
     );
   }
 
-  private async readLatex(args: unknown): Promise<unknown> {
-    const input = objectArg(args);
-    return readMcpLatex(
-      this.options.repository,
-      requiredString(input, 'noteId'),
-      requiredString(input, 'elementId'),
-    );
-  }
-
-  private async readImage(args: unknown): Promise<unknown> {
-    const input = objectArg(args);
-    return readMcpImage(
-      this.options.repository,
-      requiredString(input, 'noteId'),
-      requiredString(input, 'elementId'),
-    );
-  }
-
-  private async readPdf(args: unknown): Promise<unknown> {
-    const input = objectArg(args);
-    return readMcpPdf(
-      this.options.repository,
-      requiredString(input, 'noteId'),
-      requiredString(input, 'elementId'),
-    );
-  }
+  private readonly readInk: McpInkReader = (noteId, ydoc) =>
+    readMcpInk(this.options.repository, noteId, ydoc);
 
   private async readStrokes(args: unknown): Promise<McpStrokesRead> {
     const input = objectArg(args);
@@ -1546,7 +1529,7 @@ export class McpToolService {
   private async readNoteFull(args: unknown): Promise<unknown> {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
-    return readMcpNoteFull(this.options.repository, noteId);
+    return readMcpNoteFull(this.options.repository, noteId, this.readInk);
   }
 
   private async screenshotCanvas(args: unknown): Promise<McpToolContentResult> {
@@ -1869,6 +1852,53 @@ export class McpToolService {
     } finally {
       await session?.close().catch(() => {});
     }
+  }
+
+  private async editPageFrame(args: unknown): Promise<unknown> {
+    this.assertWritesAllowed();
+    const input = objectArg(args);
+    const noteId = requiredString(input, 'noteId');
+    const pageFrameId = optionalString(input, 'pageFrameId');
+    const edits = textEditsArg(input);
+    const scope = pageFrameId ? 'the page frame' : "the note's page frames";
+
+    return this.editNote(noteId, async (ydoc) => {
+      const markdownById = pageFrameMarkdownById(ydoc, pageFrameId);
+      const changed = new Set<string>();
+      edits.forEach((edit, index) => {
+        const hits = [...markdownById].filter(([, markdown]) =>
+          markdown.includes(edit.oldText),
+        );
+        const count = hits.reduce(
+          (sum, [, markdown]) => sum + countOccurrences(markdown, edit.oldText),
+          0,
+        );
+        if (count === 0) {
+          throw new Error(
+            `edits[${index}].oldText was not found in ${scope}. It must match the Markdown exactly, including formatting; read_element shows it. Nothing was changed.`,
+          );
+        }
+        if (count > 1) {
+          throw new Error(
+            `edits[${index}].oldText matches ${count} times in ${scope}; include more surrounding text so it matches once. Nothing was changed.`,
+          );
+        }
+        const [id, markdown] = hits[0];
+        markdownById.set(
+          id,
+          markdown.replace(edit.oldText, () => edit.newText),
+        );
+        changed.add(id);
+      });
+      for (const id of changed) {
+        await writeMarkdownToPageFrameFragment(
+          markdownById.get(id)!,
+          ydoc.getXmlFragment(id),
+          { repository: this.options.repository },
+        );
+      }
+      return { noteId, editedPageFrameIds: [...changed] };
+    });
   }
 
   // Throws before opening a session if the id is not a canvas note.

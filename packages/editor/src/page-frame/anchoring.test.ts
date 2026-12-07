@@ -62,11 +62,12 @@ function laidOutFrame(figureAt?: number) {
     fragment,
   );
   const initial = initProseMirrorDoc(fragment, schema);
-  const layout = { shift: 0 };
+  // `pan` moves the whole page on screen; `shift` moves only its text.
+  const layout = { shift: 0, pan: 0 };
   const measure = () => {
     const lines: number[] = [];
     const gaps: { id: string; rect: DOMRect }[] = [];
-    let y = PAGE_PADDING + layout.shift;
+    let y = PAGE_PADDING + layout.shift + layout.pan;
     for (let k = 0; k <= 10; k++) {
       for (const gap of anchorGapsKey.getState(view.state) ?? []) {
         if (Math.floor(gap.pos / 4) === k) {
@@ -94,18 +95,28 @@ function laidOutFrame(figureAt?: number) {
     },
     posAtCoords: ({ top }: { top: number }) => {
       const { lines, bottom } = measure();
-      if (top < PAGE_PADDING + layout.shift || top >= bottom) {
+      if (top < PAGE_PADDING + layout.shift + layout.pan || top >= bottom) {
         return null;
       }
       return { pos: lines.findIndex((line) => top < line + 20) * 4 + 1 };
     },
-    coordsAtPos: (pos: number) => ({
-      left: 48,
-      top: measure().lines[Math.min(9, Math.floor(pos / 4))],
+    // Inside a figure is its uncaptioned, display:none caption.
+    coordsAtPos: (pos: number) =>
+      figureAt !== undefined && Math.floor(pos / 4) === figureAt && pos % 4
+        ? { left: 0, top: 0 }
+        : { left: 48, top: measure().lines[Math.min(9, Math.floor(pos / 4))] },
+    nodeDOM: (pos: number) => ({
+      getBoundingClientRect: () =>
+        new DOMRect(48, measure().lines[Math.floor(pos / 4)], 544, 20),
     }),
     dom: {
       getBoundingClientRect: () =>
-        new DOMRect(48, PAGE_PADDING + layout.shift, 544, measure().bottom),
+        new DOMRect(
+          48,
+          PAGE_PADDING + layout.shift + layout.pan,
+          544,
+          measure().bottom,
+        ),
       querySelectorAll: () =>
         measure().gaps.map(({ id, rect }) => ({
           dataset: { pageAnchor: id },
@@ -121,7 +132,7 @@ function laidOutFrame(figureAt?: number) {
     {} as HTMLDivElement,
     {
       offsetWidth: 640,
-      getBoundingClientRect: () => new DOMRect(0, 0, 640, 880),
+      getBoundingClientRect: () => new DOMRect(0, layout.pan, 640, 880),
     } as HTMLDivElement,
   );
   const image = stroke([100, 0, 0.5, 100, 60, 0.5]);
@@ -296,6 +307,17 @@ describe('page frame anchoring', () => {
 
     anchors.attachAtPosition(image, frame, 3 * 4 + 2, true);
     expect(positions()).toEqual([3 * 4]);
+  });
+
+  it('keeps ink on an uncaptioned figure at the figure while the page pans', () => {
+    const { image, anchors, frame, layout } = laidOutFrame(3);
+    image.setMakesSpace(false);
+
+    anchors.attachAtPosition(image, frame, 3 * 4 + 1, true);
+    layout.pan = -300;
+    anchors.refresh();
+
+    expect(image.offset.y).toBe(PAGE_PADDING + 3 * 20);
   });
 
   it('reflows text while dragging, keeps the element under the pointer, and rebinds it on drop', () => {

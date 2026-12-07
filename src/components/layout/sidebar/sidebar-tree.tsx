@@ -495,7 +495,11 @@ export function SidebarTree({
   };
 
   if (!ready) {
-    return null;
+    return (
+      <p className="px-3 py-2 text-sm text-text-muted">
+        {strings.library.explorerTree.repositorySetupRequired}
+      </p>
+    );
   }
 
   const notify = isFlat ? notifyFlat : notifyNested;

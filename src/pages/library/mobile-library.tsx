@@ -49,6 +49,7 @@ import {
   type ViewMode,
 } from './explorer/explorer-tree';
 import { useDropTarget } from './explorer/use-drop-target';
+import { useExplorerSetupState } from './explorer/use-explorer-setup-state';
 import { RecentCard } from './recent-card';
 
 const logger = new Logger('MobileLibrary');
@@ -66,6 +67,7 @@ export function MobileLibrary() {
   const locale = useLocale();
   const repository = useRepository();
   const repositoryStatus = useRepositoryStatus();
+  const setupState = useExplorerSetupState(repositoryStatus.config);
   const tabController = useTabController();
   const explorerRef = useRef<ExplorerTreeHandle>(null);
   const scrollRef = useRef<HTMLElement | null>(null);
@@ -465,39 +467,45 @@ export function MobileLibrary() {
                 />
               </div>
 
-              {recentFiles.length > 0 && (
-                <section>
-                  <h3 className="mb-4 font-heading font-normal text-2xl text-text-primary leading-8">
-                    {strings.library.recentlyOpened}
-                  </h3>
+              {setupState === 'setup-required' ? (
+                <p className="text-sm text-text-muted">
+                  {strings.library.explorerTree.repositorySetupRequired}
+                </p>
+              ) : (
+                recentFiles.length > 0 && (
+                  <section>
+                    <h3 className="mb-4 font-heading font-normal text-2xl text-text-primary leading-8">
+                      {strings.library.recentlyOpened}
+                    </h3>
 
-                  <div className="grid grid-cols-1 gap-4">
-                    {recentFiles.map((file, i) => (
-                      <div
-                        key={file.id}
-                        className="fade-in-0 slide-in-from-bottom-3 min-w-0 animate-in fill-mode-backwards duration-[400ms] ease-[cubic-bezier(0.25,0.1,0.25,1)]"
-                        style={{ animationDelay: `${i * 80}ms` }}
-                      >
-                        <RecentCard
-                          node={file}
-                          featured={i === 0}
-                          category={
-                            strings.library.fileTypes[
-                              file.fileType as keyof typeof strings.library.fileTypes
-                            ] ?? file.fileType
-                          }
-                          time={formatRelativeTime(file.modifiedAt, locale, {
-                            style: 'short',
-                          })}
-                          onClick={() =>
-                            openNote(tabController, file, file.name)
-                          }
-                          onChanged={refreshLibraryData}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </section>
+                    <div className="grid grid-cols-1 gap-4">
+                      {recentFiles.map((file, i) => (
+                        <div
+                          key={file.id}
+                          className="fade-in-0 slide-in-from-bottom-3 min-w-0 animate-in fill-mode-backwards duration-[400ms] ease-[cubic-bezier(0.25,0.1,0.25,1)]"
+                          style={{ animationDelay: `${i * 80}ms` }}
+                        >
+                          <RecentCard
+                            node={file}
+                            featured={i === 0}
+                            category={
+                              strings.library.fileTypes[
+                                file.fileType as keyof typeof strings.library.fileTypes
+                              ] ?? file.fileType
+                            }
+                            time={formatRelativeTime(file.modifiedAt, locale, {
+                              style: 'short',
+                            })}
+                            onClick={() =>
+                              openNote(tabController, file, file.name)
+                            }
+                            onChanged={refreshLibraryData}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )
               )}
             </div>
           </section>

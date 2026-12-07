@@ -6,11 +6,9 @@ import { YDocManager } from '@myelin/editor/ydoc-manager';
 import { TestRepository } from '@/test/test-repository';
 import {
   buildMcpNoteReadModel,
-  readMcpCanvasText,
-  readMcpLatex,
+  readMcpElement,
   readMcpNoteFull,
   readMcpPageFrame,
-  readMcpPdf,
 } from './read-model';
 
 async function createRepositoryNote(pdfText?: string[]) {
@@ -168,7 +166,7 @@ describe('MCP read model', () => {
   // A note can hold hundreds of strokes, so anything the model cannot act on is
   // pure context cost. Exact equality here is the point: it fails if per-stroke
   // ids, styles or wrapper objects creep back in.
-  it('collapses every stroke into one group of boxes, at one-decimal precision', async () => {
+  it('collapses every stroke into one group, at one-decimal precision', async () => {
     const { repository, noteId } = await createRepositoryNote();
 
     const note = await buildMcpNoteReadModel(repository, noteId);
@@ -178,10 +176,7 @@ describe('MCP read model', () => {
       reader: 'read_strokes',
       count: 2,
       bounds: { x: 9.8, y: 43.2, width: 112.7, height: 169.3 },
-      boxes: [
-        [9.8, 43.2, 25, 15],
-        [97.5, 197.5, 25, 15],
-      ],
+      blocks: null,
     });
   });
 
@@ -199,17 +194,17 @@ describe('MCP read model', () => {
     const { repository, noteId } = await createRepositoryNote();
 
     await expect(
-      readMcpCanvasText(repository, noteId, 'text-1'),
+      readMcpElement(repository, noteId, 'text-1'),
     ).resolves.toMatchObject({
       text: 'Floating text',
     });
     await expect(
-      readMcpLatex(repository, noteId, 'latex-1'),
+      readMcpElement(repository, noteId, 'latex-1'),
     ).resolves.toMatchObject({
       latex: 'E = mc^2',
     });
     await expect(
-      readMcpPdf(repository, noteId, 'pdf-1'),
+      readMcpElement(repository, noteId, 'pdf-1'),
     ).resolves.toMatchObject({
       fileName: 'Paper.pdf',
       textAvailable: false,
@@ -219,7 +214,7 @@ describe('MCP read model', () => {
   it('reads extracted PDF text per page, and none for a PDF without a text layer', async () => {
     const extracted = await createRepositoryNote(['Page one', '']);
     await expect(
-      readMcpPdf(extracted.repository, extracted.noteId, 'pdf-1'),
+      readMcpElement(extracted.repository, extracted.noteId, 'pdf-1'),
     ).resolves.toMatchObject({
       textAvailable: true,
       pageTexts: ['Page one', ''],
@@ -227,7 +222,7 @@ describe('MCP read model', () => {
 
     const scanned = await createRepositoryNote(['', ' ']);
     await expect(
-      readMcpPdf(scanned.repository, scanned.noteId, 'pdf-1'),
+      readMcpElement(scanned.repository, scanned.noteId, 'pdf-1'),
     ).resolves.toMatchObject({ textAvailable: false });
   });
 
@@ -239,9 +234,10 @@ describe('MCP read model', () => {
     expect(full.pageFrames).toEqual([
       expect.objectContaining({
         pageFrameId,
-        plainText: 'Heading\nFrame body',
+        markdown: expect.stringContaining('Frame body'),
       }),
     ]);
+    expect(full.pageFrames[0]).not.toHaveProperty('plainText');
     expect(full.canvasTexts).toEqual([
       expect.objectContaining({ elementId: 'text-1', text: 'Floating text' }),
     ]);

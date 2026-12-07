@@ -21,10 +21,11 @@ import { roundBounds } from './bounds';
 import type {
   McpBounds,
   McpCanvasTextContent,
+  McpElementContent,
   McpElementSummary,
-  McpImageContent,
   McpImageSummary,
   McpIndividualElementSummary,
+  McpInkBlock,
   McpLatexContent,
   McpLatexSummary,
   McpNoteElementSummary,
@@ -32,8 +33,8 @@ import type {
   McpNoteMetadata,
   McpNoteReadModel,
   McpPageFrameContent,
+  McpPageFrameListing,
   McpPageFrameSummary,
-  McpPdfContent,
   McpPdfSummary,
   McpStrokeGroupSummary,
   McpStrokeSummary,
@@ -42,6 +43,8 @@ import type {
 } from './types';
 
 const MAX_SNIPPET_LENGTH = 500;
+// Enough to recognise a frame by its opening line, not to read it.
+const LISTING_SNIPPET_LENGTH = 120;
 
 interface LoadedMcpNote {
   note: VFSFileNode;
@@ -73,15 +76,15 @@ function normalizeText(text: string): string {
     .trim();
 }
 
-function truncateSnippet(text: string): string {
+function truncateSnippet(text: string, maxLength = MAX_SNIPPET_LENGTH): string {
   const normalized = normalizeText(text);
-  if (normalized.length <= MAX_SNIPPET_LENGTH) {
+  if (normalized.length <= maxLength) {
     return normalized;
   }
 
-  const truncated = normalized.slice(0, MAX_SNIPPET_LENGTH - 3).trimEnd();
+  const truncated = normalized.slice(0, maxLength - 3).trimEnd();
   const wordBoundary = truncated.lastIndexOf(' ');
-  if (wordBoundary > MAX_SNIPPET_LENGTH * 0.7) {
+  if (wordBoundary > maxLength * 0.7) {
     return `${truncated.slice(0, wordBoundary).trimEnd()}...`;
   }
   return `${truncated}...`;
@@ -327,6 +330,28 @@ function pageFrameMarkdown(ydoc: YDocManager, pageFrameId: string): string {
   return serializeDocToMarkdown(pageFrameDoc(ydoc, pageFrameId));
 }
 
+/** Markdown of one page frame, or of every page frame in document order when no id is given. */
+export function pageFrameMarkdownById(
+  ydoc: YDocManager,
+  pageFrameId?: string,
+): Map<string, string> {
+  const yMaps = pageFrameId
+    ? [findElementMap(ydoc, pageFrameId)]
+    : ydoc.elements.toArray();
+  const markdownById = new Map<string, string>();
+  for (const yMap of yMaps) {
+    if (getElementType(yMap) !== ElementType.PAGE_FRAME) {
+      if (pageFrameId) {
+        throw new Error(`Element is not a page frame: ${pageFrameId}`);
+      }
+      continue;
+    }
+    const id = getElementId(yMap);
+    markdownById.set(id, pageFrameMarkdown(ydoc, id));
+  }
+  return markdownById;
+}
+
 function summarizePageFrame(
   ydoc: YDocManager,
   yMap: Y.Map<unknown>,
@@ -337,7 +362,7 @@ function summarizePageFrame(
     id,
     type: ElementType.PAGE_FRAME,
     bounds: getPageFrameBounds(yMap),
-    reader: 'read_page_frame',
+    reader: 'read_element',
     displayName: normalizePageFrameDisplayName(yMap.get('displayName')),
     layout: asPageLayout(yMap.get('pageLayout')),
     snippet: truncateSnippet(pageFramePlainText(ydoc, id)),
@@ -350,7 +375,7 @@ function summarizeText(yMap: Y.Map<unknown>): McpTextElementSummary {
     id: getElementId(yMap),
     type: ElementType.TEXT,
     bounds: getTextBounds(yMap),
-    reader: 'read_canvas_text',
+    reader: 'read_element',
     text: asString(yMap.get('text')) ?? '',
     style: {
       color: asString(yMap.get('color')),
@@ -373,7 +398,7 @@ function summarizeImage(
     id,
     type: ElementType.IMAGE,
     bounds: getImageBounds(yMap),
-    reader: 'read_image',
+    reader: 'read_element',
     naturalWidth: asNumber(yMap.get('naturalWidth')),
     naturalHeight: asNumber(yMap.get('naturalHeight')),
     crop:
@@ -399,7 +424,7 @@ function summarizePdf(noteId: VFSNodeId, yMap: Y.Map<unknown>): McpPdfSummary {
     id,
     type: ElementType.PDF,
     bounds: getPdfBounds(yMap),
-    reader: 'read_pdf',
+    reader: 'read_element',
     fileName: asString(yMap.get('fileName')),
     pageCount: pageSizes.length > 0 ? pageSizes.length : null,
     byteLength: data?.byteLength ?? null,
@@ -414,13 +439,14 @@ function summarizeLatex(yMap: Y.Map<unknown>): McpLatexSummary {
     id: getElementId(yMap),
     type: ElementType.LATEX,
     bounds: getLatexBounds(yMap),
-    reader: 'read_latex',
+    reader: 'read_element',
     latex: asString(yMap.get('latex')) ?? '',
   };
 }
 
 function summarizeStrokeGroup(
   boxes: [number, number, number, number][],
+  blocks: McpInkBlock[] | null,
 ): McpStrokeGroupSummary {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -443,7 +469,7 @@ function summarizeStrokeGroup(
       width: maxX - minX,
       height: maxY - minY,
     }),
-    boxes,
+    blocks,
   };
 }
 
@@ -507,7 +533,18 @@ export function summarizeMcpElement(
   return summarizeElement(noteId, ydoc, yMap);
 }
 
-function noteReadModelFromLoaded(loaded: LoadedMcpNote): McpNoteReadModel {
+/** Recognized ink for a loaded note; resolves `null` when this device cannot recognize handwriting. */
+export type McpInkReader = (
+  noteId: VFSNodeId,
+  ydoc: YDocManager,
+) => Promise<McpInkBlock[] | null>;
+
+const NO_INK_READER: McpInkReader = async () => null;
+
+async function noteReadModelFromLoaded(
+  loaded: LoadedMcpNote,
+  readInk: McpInkReader,
+): Promise<McpNoteReadModel> {
   const elements: McpNoteElementSummary[] = [];
   const strokeBoxes: [number, number, number, number][] = [];
   // Where the first stroke sat, so the collapsed group keeps document order.
@@ -529,7 +566,14 @@ function noteReadModelFromLoaded(loaded: LoadedMcpNote): McpNoteReadModel {
   }
 
   if (strokeBoxes.length > 0) {
-    elements.splice(strokeSlot, 0, summarizeStrokeGroup(strokeBoxes));
+    elements.splice(
+      strokeSlot,
+      0,
+      summarizeStrokeGroup(
+        strokeBoxes,
+        await readInk(loaded.metadata.id, loaded.ydoc),
+      ),
+    );
   }
 
   return {
@@ -541,8 +585,12 @@ function noteReadModelFromLoaded(loaded: LoadedMcpNote): McpNoteReadModel {
 export async function buildMcpNoteReadModel(
   repository: ReadableRepository,
   noteId: VFSNodeId,
+  readInk: McpInkReader = NO_INK_READER,
 ): Promise<McpNoteReadModel> {
-  return noteReadModelFromLoaded(await loadMcpNote(repository, noteId));
+  return noteReadModelFromLoaded(
+    await loadMcpNote(repository, noteId),
+    readInk,
+  );
 }
 
 function pageFrameContentFromYMap(
@@ -595,18 +643,6 @@ function canvasTextContentFromYMap(
   };
 }
 
-function canvasTextContentFromYDoc(
-  ydoc: YDocManager,
-  noteId: VFSNodeId,
-  elementId: string,
-): McpCanvasTextContent {
-  return canvasTextContentFromYMap(
-    noteId,
-    elementId,
-    findElementMap(ydoc, elementId),
-  );
-}
-
 function latexContentFromYMap(
   noteId: VFSNodeId,
   elementId: string,
@@ -623,18 +659,6 @@ function latexContentFromYMap(
   };
 }
 
-function latexContentFromYDoc(
-  ydoc: YDocManager,
-  noteId: VFSNodeId,
-  elementId: string,
-): McpLatexContent {
-  return latexContentFromYMap(
-    noteId,
-    elementId,
-    findElementMap(ydoc, elementId),
-  );
-}
-
 export async function readMcpPageFrame(
   repository: ReadableRepository,
   noteId: VFSNodeId,
@@ -644,63 +668,44 @@ export async function readMcpPageFrame(
   return pageFrameContentFromYDoc(ydoc, noteId, pageFrameId);
 }
 
-export async function readMcpCanvasText(
+export async function readMcpElement(
   repository: ReadableRepository,
   noteId: VFSNodeId,
   elementId: string,
-): Promise<McpCanvasTextContent> {
-  const { ydoc } = await loadMcpNote(repository, noteId);
-  return canvasTextContentFromYDoc(ydoc, noteId, elementId);
-}
-
-export async function readMcpLatex(
-  repository: ReadableRepository,
-  noteId: VFSNodeId,
-  elementId: string,
-): Promise<McpLatexContent> {
-  const { ydoc } = await loadMcpNote(repository, noteId);
-  return latexContentFromYDoc(ydoc, noteId, elementId);
-}
-
-export async function readMcpImage(
-  repository: ReadableRepository,
-  noteId: VFSNodeId,
-  elementId: string,
-): Promise<McpImageContent> {
+): Promise<McpElementContent> {
   const { ydoc } = await loadMcpNote(repository, noteId);
   const yMap = findElementMap(ydoc, elementId);
-  if (getElementType(yMap) !== ElementType.IMAGE) {
-    throw new Error(`Element is not an image: ${elementId}`);
+  switch (getElementType(yMap)) {
+    case ElementType.PAGE_FRAME:
+      return pageFrameContentFromYMap(ydoc, noteId, elementId, yMap);
+    case ElementType.TEXT:
+      return canvasTextContentFromYMap(noteId, elementId, yMap);
+    case ElementType.LATEX:
+      return latexContentFromYMap(noteId, elementId, yMap);
+    case ElementType.IMAGE:
+      return { noteId, ...summarizeImage(noteId, yMap) };
+    case ElementType.PDF:
+      return {
+        noteId,
+        ...summarizePdf(noteId, yMap),
+        pageTexts: getPdfPageTexts(yMap),
+      };
+    case ElementType.STROKE:
+      throw new Error(
+        `Element is a stroke; read it with read_strokes: ${elementId}`,
+      );
+    default:
+      throw new Error(`Element has no reader: ${elementId}`);
   }
-  return {
-    noteId,
-    ...summarizeImage(noteId, yMap),
-  };
-}
-
-export async function readMcpPdf(
-  repository: ReadableRepository,
-  noteId: VFSNodeId,
-  elementId: string,
-): Promise<McpPdfContent> {
-  const { ydoc } = await loadMcpNote(repository, noteId);
-  const yMap = findElementMap(ydoc, elementId);
-  if (getElementType(yMap) !== ElementType.PDF) {
-    throw new Error(`Element is not a PDF: ${elementId}`);
-  }
-  return {
-    noteId,
-    ...summarizePdf(noteId, yMap),
-    pageTexts: getPdfPageTexts(yMap),
-  };
 }
 
 export async function readMcpNoteFull(
   repository: ReadableRepository,
   noteId: VFSNodeId,
+  readInk: McpInkReader = NO_INK_READER,
 ): Promise<McpNoteFullReadModel> {
   const loaded = await loadMcpNote(repository, noteId);
-  const note = noteReadModelFromLoaded(loaded);
+  const note = await noteReadModelFromLoaded(loaded, readInk);
 
   // Index every element yMap once so the per-element content builders below
   // don't each re-scan ydoc.elements (which would be O(elements²)).
@@ -712,14 +717,15 @@ export async function readMcpNoteFull(
 
   const pageFrames = note.elements
     .filter((element) => element.kind === 'page-frame')
-    .map((element) =>
-      pageFrameContentFromYMap(
+    .map((element) => {
+      const { plainText: _, ...content } = pageFrameContentFromYMap(
         loaded.ydoc,
         noteId,
         element.id,
         yMapsById.get(element.id)!,
-      ),
-    );
+      );
+      return content;
+    });
   const canvasTexts = note.elements
     .filter((element) => element.kind === 'text')
     .map((element) =>
@@ -737,6 +743,27 @@ export async function readMcpNoteFull(
     canvasTexts,
     latexBlocks,
   };
+}
+
+export async function listMcpPageFrames(
+  repository: ReadableRepository,
+  noteId: VFSNodeId,
+): Promise<McpPageFrameListing[]> {
+  const { ydoc } = await loadMcpNote(repository, noteId);
+  return ydoc.elements
+    .toArray()
+    .filter((yMap) => getElementType(yMap) === ElementType.PAGE_FRAME)
+    .map((yMap) => {
+      const id = getElementId(yMap);
+      return {
+        id,
+        displayName: normalizePageFrameDisplayName(yMap.get('displayName')),
+        snippet: truncateSnippet(
+          pageFramePlainText(ydoc, id),
+          LISTING_SNIPPET_LENGTH,
+        ),
+      };
+    });
 }
 
 export { DEFAULT_PAGE_FRAME_DISPLAY_NAME };
