@@ -336,7 +336,7 @@ export function updateElement(
   if (!allowed) {
     throw new Error(
       kind === 'page-frame'
-        ? 'Page frames are edited with replace_page_frame_markdown.'
+        ? 'Page frames are edited with edit_page_frame or replace_page_frame_markdown.'
         : `${kind} elements cannot be edited through MCP.`,
     );
   }

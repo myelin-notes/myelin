@@ -208,7 +208,7 @@ describe('MCP element write tools', () => {
     });
 
     await expect(
-      service.callTool('read_canvas_text', { noteId, elementId }),
+      service.callTool('read_element', { noteId, elementId }),
     ).resolves.toMatchObject({
       text: 'Renamed\nlabel',
       bounds: { x: 150, y: 200 },
@@ -302,7 +302,7 @@ describe('MCP element write tools', () => {
       }),
     ).rejects.toThrow('delete_page_frame');
     await expect(
-      service.callTool('read_latex', { noteId, elementId: latex.element.id }),
+      service.callTool('read_element', { noteId, elementId: latex.element.id }),
     ).resolves.toMatchObject({ latex: 'e^{i\\pi}' });
 
     await expect(
@@ -315,7 +315,7 @@ describe('MCP element write tools', () => {
       deleted: [{ kind: 'latex', latex: 'e^{i\\pi}' }],
     });
     await expect(
-      service.callTool('read_latex', { noteId, elementId: latex.element.id }),
+      service.callTool('read_element', { noteId, elementId: latex.element.id }),
     ).rejects.toThrow('Element not found');
   });
 

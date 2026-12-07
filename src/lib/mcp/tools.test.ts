@@ -82,9 +82,9 @@ describe('MCP tool service', () => {
       ]),
     );
     await expect(
-      service.callTool('read_page_frame', {
+      service.callTool('read_element', {
         noteId,
-        pageFrameId: firstFrameId,
+        elementId: firstFrameId,
       }),
     ).resolves.toMatchObject({
       displayName: 'First',
@@ -123,16 +123,29 @@ describe('MCP tool service', () => {
             id: alpha.note.id,
             title: 'Alpha Knowledge',
           },
+          pageFrames: [{ snippet: 'Alpha\nBody' }],
         },
       ],
     });
     await expect(
-      service.callTool('list_recent_notes', { limit: 10 }),
+      service.callTool('list_notes', { sort: 'recent', limit: 10 }),
     ).resolves.toMatchObject({
       notes: expect.arrayContaining([
         expect.objectContaining({ id: alpha.note.id }),
         expect.objectContaining({ id: beta.note.id }),
       ]),
+    });
+    const folder = (await service.callTool('create_folder', {
+      name: 'Nested',
+    })) as { id: string };
+    const nested = (await service.callTool('create_note', {
+      title: 'Nested Note',
+      parentId: folder.id,
+    })) as { note: { id: string } };
+    await expect(
+      service.callTool('list_notes', { sort: 'recent', folderId: folder.id }),
+    ).resolves.toEqual({
+      notes: [expect.objectContaining({ id: nested.note.id })],
     });
 
     const tags = (await service.callTool('list_tags', {
@@ -215,7 +228,10 @@ describe('MCP tool service', () => {
       ],
     });
     await expect(
-      service.callTool('read_backlinks', { noteId: targetId }),
+      service.callTool('read_links', {
+        noteId: targetId,
+        direction: 'incoming',
+      }),
     ).resolves.toMatchObject({
       noteId: targetId,
       backlinks: [
@@ -295,9 +311,9 @@ describe('MCP tool service', () => {
       ),
     ).toHaveLength(3);
     expect(
-      await service.callTool('read_page_frame', {
+      await service.callTool('read_element', {
         noteId,
-        pageFrameId: (result as { pageFrameId: string }).pageFrameId,
+        elementId: (result as { pageFrameId: string }).pageFrameId,
       }),
     ).toMatchObject({
       plainText: 'Added\nNew body',
@@ -523,21 +539,73 @@ describe('MCP tool service', () => {
     });
 
     await expect(
-      service.callTool('read_page_frame', {
+      service.callTool('read_element', {
         noteId,
-        pageFrameId: firstFrameId,
+        elementId: firstFrameId,
       }),
     ).resolves.toMatchObject({
       plainText: 'Replacement',
     });
     await expect(
-      service.callTool('read_page_frame', {
+      service.callTool('read_element', {
         noteId,
-        pageFrameId: secondFrameId,
+        elementId: secondFrameId,
       }),
     ).resolves.toMatchObject({
       plainText: 'Second body',
     });
+  });
+
+  it('edits page frame text in place and applies nothing when any edit fails', async () => {
+    const { repository, noteId, firstFrameId, secondFrameId } =
+      await createRepositoryWithNote('# Original\n\nBody with **bold** text');
+    const service = new McpToolService({
+      repository,
+      allowDirectWrites: () => true,
+    });
+    const plainText = async (pageFrameId: string) =>
+      (
+        (await service.callTool('read_element', {
+          noteId,
+          elementId: pageFrameId,
+        })) as McpPageFrameContent
+      ).plainText;
+
+    await expect(
+      service.callTool('edit_page_frame', {
+        noteId,
+        edits: [
+          { oldText: 'Second', newText: 'Changed' },
+          { oldText: 'Body', newText: 'Missing' },
+          { oldText: 'not present', newText: 'x' },
+        ],
+      }),
+    ).rejects.toThrow('edits[2].oldText was not found');
+    expect(await plainText(firstFrameId)).toBe('Original\nBody with bold text');
+    expect(await plainText(secondFrameId)).toBe('Second body');
+
+    await expect(
+      service.callTool('edit_page_frame', {
+        noteId,
+        edits: [{ oldText: 'o', newText: '0' }],
+      }),
+    ).rejects.toThrow('matches');
+
+    await expect(
+      service.callTool('edit_page_frame', {
+        noteId,
+        edits: [
+          { oldText: '**bold**', newText: '*italic* $&' },
+          { oldText: 'Second', newText: 'Changed' },
+        ],
+      }),
+    ).resolves.toMatchObject({
+      editedPageFrameIds: expect.arrayContaining([firstFrameId, secondFrameId]),
+    });
+    expect(await plainText(firstFrameId)).toBe(
+      'Original\nBody with italic $& text',
+    );
+    expect(await plainText(secondFrameId)).toBe('Changed body');
   });
 
   it('clears a page frame with empty markdown', async () => {
@@ -555,9 +623,9 @@ describe('MCP tool service', () => {
     });
 
     await expect(
-      service.callTool('read_page_frame', {
+      service.callTool('read_element', {
         noteId,
-        pageFrameId: firstFrameId,
+        elementId: firstFrameId,
       }),
     ).resolves.toMatchObject({
       plainText: '',
@@ -603,9 +671,9 @@ describe('MCP tool service', () => {
       ]),
     );
     await expect(
-      service.callTool('read_page_frame', {
+      service.callTool('read_element', {
         noteId,
-        pageFrameId: firstFrameId,
+        elementId: firstFrameId,
       }),
     ).rejects.toThrow('Element not found');
   });
@@ -625,7 +693,7 @@ describe('MCP tool service', () => {
     });
 
     await expect(
-      service.callTool('read_latex', { noteId, elementId: 'latex-1' }),
+      service.callTool('read_element', { noteId, elementId: 'latex-1' }),
     ).resolves.toMatchObject({
       latex: 'x^2',
     });

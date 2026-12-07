@@ -185,8 +185,24 @@ export interface McpPdfContent extends McpPdfSummary {
   pageTexts: string[];
 }
 
+/** A page frame as search lists it: enough to target an edit without reading the note first. */
+export interface McpPageFrameListing {
+  id: string;
+  displayName: string;
+  snippet: string;
+}
+
+/** What read_element returns, by the element's kind. */
+export type McpElementContent =
+  | McpPageFrameContent
+  | McpCanvasTextContent
+  | McpLatexContent
+  | McpImageContent
+  | McpPdfContent;
+
 export interface McpNoteFullReadModel extends McpNoteReadModel {
-  pageFrames: McpPageFrameContent[];
+  /** Without plainText: the Markdown already carries the same words. */
+  pageFrames: Omit<McpPageFrameContent, 'plainText'>[];
   canvasTexts: McpCanvasTextContent[];
   latexBlocks: McpLatexContent[];
 }
