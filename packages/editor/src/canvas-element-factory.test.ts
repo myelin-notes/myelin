@@ -3,6 +3,7 @@ import { CanvasElementFactory } from './canvas-element-factory';
 import type { CanvasElementContext } from './elements/canvas-element-context';
 import { DrawableElement } from './elements/drawable-element';
 import { ElementType } from './elements/element-type';
+import { PageFrameElement } from './elements/page-frame-element';
 import { YDocManager } from './ydoc-manager';
 
 class ConfigurableElement extends DrawableElement {
@@ -122,5 +123,42 @@ describe('CanvasElementFactory', () => {
 
     expect(firstElement.configuredWith?.uiServices).toBe(firstUiServices);
     expect(secondElement.configuredWith?.uiServices).toBe(secondUiServices);
+  });
+
+  // The page count is measured from the DOM after load; a stale cache clamps panning above the
+  // frame's later pages.
+  it('invalidates content bounds when a page frame is re-measured', () => {
+    const ydoc = new YDocManager();
+    const frame = new PageFrameElement('frame');
+    const invalidateContentBounds = vi.fn();
+    const factory = new CanvasElementFactory({
+      ydoc,
+      getElements: () => [frame],
+      onChange: vi.fn(),
+      invalidateContentBounds,
+      requestRedraw: vi.fn(),
+      localPeerId: '',
+      audioRecordingOwnerId: '',
+      uiServices: {
+        openChromeMenu: vi.fn(),
+        openExportDialog: vi.fn(),
+        openPageSetupDialog: vi.fn(),
+      },
+    });
+    factory.initialize(
+      frame,
+      ydoc.createElementMap(
+        ElementType.PAGE_FRAME,
+        frame.uuid,
+        frame.getYMapProps(),
+      ),
+    );
+    invalidateContentBounds.mockClear();
+
+    frame.numPages = 3;
+    expect(invalidateContentBounds).toHaveBeenCalledOnce();
+
+    frame.setMeasuredContentHeight(4000);
+    expect(invalidateContentBounds).toHaveBeenCalledTimes(2);
   });
 });
