@@ -390,7 +390,7 @@ export class PageFrameElement
       return;
     }
     this._numPages = n;
-    this.onRedrawNeeded?.();
+    this.onTransformChanged?.();
   }
   // Pass `null` from paginated layouts so the geometry getters fall back to page math.
   public setMeasuredContentHeight(height: number | null): void {
@@ -398,7 +398,7 @@ export class PageFrameElement
       return;
     }
     this._measuredContentHeight = height;
-    this.onRedrawNeeded?.();
+    this.onTransformChanged?.();
   }
 
   public get totalWidth(): number {
