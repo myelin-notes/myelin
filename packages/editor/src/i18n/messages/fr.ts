@@ -156,11 +156,6 @@ const fr: typeof en = {
       cta: 'Nouveau canevas',
     },
     recentlyOpened: 'Ouverts récemment',
-    betaFeedback: {
-      title: 'Retours sur la bêta',
-      description:
-        'Un bug ou une idée ? Dites-le-nous dans un court formulaire.',
-    },
     searchPlaceholder: 'Rechercher dans le studio...',
     explorer: 'Explorateur',
     sortLabel: (label: string) => `Tri : ${label}`,

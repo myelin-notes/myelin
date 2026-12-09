@@ -26,7 +26,6 @@ import {
   type VFSNodeId,
 } from '@/lib/sync';
 import { useTabController } from '@/lib/tabs/context';
-import { BetaFeedbackBanner } from '@/pages/library/beta-feedback-banner';
 import { useExplorerSetupState } from '@/pages/library/explorer/use-explorer-setup-state';
 import { RecentCard } from '@/pages/library/recent-card';
 import { ThemeSlot } from '@/themes/theme-slot';
@@ -113,10 +112,6 @@ export function HomePage() {
         id="home-main"
         className="flex flex-1 flex-col overflow-y-auto px-6 pt-8 pb-12 sm:px-8 md:px-10 md:pt-12 lg:px-12"
       >
-        <div className="mb-8 max-w-xl">
-          <BetaFeedbackBanner />
-        </div>
-
         {setupState === 'setup-required' ? (
           <div className="flex flex-1 flex-col items-center justify-center text-center">
             <div className="flex size-16 items-center justify-center rounded-2xl bg-surface ring-1 ring-border-subtle/70">

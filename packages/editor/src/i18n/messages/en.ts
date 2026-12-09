@@ -150,10 +150,6 @@ const en = {
       cta: 'New Canvas',
     },
     recentlyOpened: 'Recently Opened',
-    betaFeedback: {
-      title: 'Beta feedback',
-      description: 'Hit a bug or have an idea? Tell us in a short form.',
-    },
     searchPlaceholder: 'Search studio...',
     explorer: 'Explorer',
     sortLabel: (label: string) => `Sort: ${label}`,

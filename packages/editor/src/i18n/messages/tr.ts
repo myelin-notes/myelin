@@ -151,11 +151,6 @@ const tr: typeof en = {
       cta: 'Yeni Tuval',
     },
     recentlyOpened: 'Son Açılanlar',
-    betaFeedback: {
-      title: 'Beta geri bildirimi',
-      description:
-        'Bir hata mı buldunuz, bir fikriniz mi var? Kısa bir formla bize iletin.',
-    },
     searchPlaceholder: 'Stüdyoda ara...',
     explorer: 'Gezgin',
     sortLabel: (label: string) => `Sıralama: ${label}`,

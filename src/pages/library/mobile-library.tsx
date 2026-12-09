@@ -40,7 +40,6 @@ import { useTabController } from '@/lib/tabs/context';
 import { IS_PHONE_BUILD } from '@/lib/viewport-scale';
 import { ImportHost } from '@/pages/library/import/import-host';
 import { useImports } from '@/pages/library/import/use-imports';
-import { BetaFeedbackBanner } from './beta-feedback-banner';
 import { CreateNewDropdown } from './create-new-dropdown';
 import type { ExplorerSortMode as SortMode } from './explorer/explorer-model';
 import {
@@ -260,10 +259,6 @@ export function MobileLibrary() {
                 </button>
               </div>
             )}
-          </div>
-
-          <div className="mt-6 max-w-xl">
-            <BetaFeedbackBanner />
           </div>
 
           <section className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
