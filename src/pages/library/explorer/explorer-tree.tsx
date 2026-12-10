@@ -5,6 +5,7 @@ import {
   useEffectEvent,
   useImperativeHandle,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { Import, Plus } from 'lucide-react';
@@ -116,15 +117,26 @@ export function ExplorerTree({
   const [renamePrefill, setRenamePrefill] = useState<string | undefined>();
   const isFiltering = filterTags && filterTags.length > 0;
   const isSearching = !!searchQuery?.trim();
+  const shownQueryRef = useRef<string | null>(null);
 
   const reload = useCallback(async () => {
     if (repositorySetupState !== 'ready') {
+      shownQueryRef.current = null;
       setNodes([]);
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    // Background refreshes (sync checks every ~30s, index revisions) must not swap the list for
+    // the spinner: that unmounts an open rename input, closing the iOS keyboard and resetting it.
+    const queryKey = JSON.stringify([
+      currentFolderId,
+      searchQuery ?? '',
+      filterTags ?? [],
+    ]);
+    if (shownQueryRef.current !== queryKey) {
+      setLoading(true);
+    }
     try {
       const result = await explorer.refresh({
         folderId: currentFolderId,
@@ -134,6 +146,7 @@ export function ExplorerTree({
       if (!result) {
         return;
       }
+      shownQueryRef.current = queryKey;
       setNodes(result.nodes);
       setSearchMatches(result.searchMatches);
       setLoading(false);
