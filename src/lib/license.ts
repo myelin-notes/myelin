@@ -7,7 +7,6 @@ import { tauriPlatform } from '@/platform/tauri';
 import {
   proEntitlement as appStoreEntitlement,
   purchasePro as appStorePurchase,
-  storefrontCountry,
 } from '@/platform/tauri/apple-compliance';
 import {
   proEntitlement as playEntitlement,
@@ -99,8 +98,11 @@ async function proCheckout(): Promise<ProCheckout> {
   switch (MOBILE_PLATFORM) {
     case 'ios': {
       // App Review 3.1.1 only allows linking out to the website checkout in the US storefront.
-      const country = await storefrontCountry().catch(() => null);
-      return country === 'USA' ? 'website' : 'store';
+      // but bitchass apple support fucks me in the ass and requires me to yield to them and
+      // call them daddy as they spank the shit out of me so ig i will for now bro
+      // const country = await storefrontCountry().catch(() => null);
+      // return country === 'USA' ? 'website' : 'store';
+      return 'store';
     }
     case 'android':
       return 'store';
