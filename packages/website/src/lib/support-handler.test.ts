@@ -43,7 +43,7 @@ describe('support form handler', () => {
     const [, init] = send.mock.calls[0];
     const payload = JSON.parse(String(init?.body));
     expect(payload).toMatchObject({
-      from: 'Myelin Support <support@trymyelin.app>',
+      from: 'Myelin Support <admin@trymyelin.app>',
       to: ['admin@trymyelin.app'],
       reply_to: 'reader@example.com',
       subject: '[Myelin Support] Trouble opening a note',

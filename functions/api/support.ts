@@ -1,5 +1,5 @@
 const SUPPORT_EMAIL = 'admin@trymyelin.app';
-const SUPPORT_FROM = 'Myelin Support <support@trymyelin.app>';
+const SUPPORT_FROM = 'Myelin Support <admin@trymyelin.app>';
 const MAX_EMAIL_LENGTH = 254;
 const MAX_SUBJECT_LENGTH = 160;
 const MAX_MESSAGE_LENGTH = 5000;

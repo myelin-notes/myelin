@@ -5,7 +5,7 @@ import type { Polar } from '@polar-sh/sdk/2026-10';
 import { polarFor } from './checkout';
 import { hmacKey, signLink, verifyLink } from './student';
 
-const RESTORE_FROM = 'Myelin Notes <support@trymyelin.app>';
+const RESTORE_FROM = 'Myelin Notes <admin@trymyelin.app>';
 // 8 digits over this window keeps brute force at >100k guesses/s per challenge.
 const CODE_TTL_MS = 15 * 60 * 1000;
 

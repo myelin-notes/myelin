@@ -20,7 +20,7 @@ yarn website:build    # production build
 `/support` posts to the Cloudflare Pages Function at
 `functions/api/support.ts`. The function sends through Resend and requires one
 Cloudflare Pages secret named `RESEND_API_KEY`. Verify `trymyelin.app` in Resend
-so the function can send from `support@trymyelin.app`.
+so the function can send from `admin@trymyelin.app`.
 
 The Pages project root must remain the repository root so Cloudflare finds the
 top-level `functions/` directory. The build output is

@@ -2,7 +2,7 @@
 // recognises. The link opens the pricing page, which hands the token to /api/checkout.
 const SWOT_DOMAINS =
   'https://raw.githubusercontent.com/JetBrains/swot/master/lib/domains';
-const STUDENT_FROM = 'Myelin Notes <support@trymyelin.app>';
+const STUDENT_FROM = 'Myelin Notes <admin@trymyelin.app>';
 const LINK_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_EMAIL_LENGTH = 254;
 
