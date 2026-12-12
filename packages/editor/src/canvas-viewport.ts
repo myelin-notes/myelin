@@ -8,6 +8,10 @@ const PAN_INERTIA_MIN_SPEED = 0.08;
 const PAN_INERTIA_STOP_SPEED = 0.01;
 const PAN_INERTIA_MAX_SPEED = 3;
 const PAN_INERTIA_DECAY_PER_MS = 0.0045;
+// Screen px a zoom-locked one-finger pan travels before its direction picks the axis; the
+// dominant axis must exceed the other by this ratio, or the pan stays free.
+const LOCKED_PAN_DECIDE_PX = 12;
+const LOCKED_PAN_AXIS_RATIO = 2;
 
 interface PanSample extends Vector2 {
   timeStamp: number;
@@ -63,6 +67,9 @@ export class CanvasViewport {
   private _onZoomChange?: (zoom: number) => void;
   private _viewListeners = new Set<() => void>();
   private _zoomLocked: boolean = false;
+  // `null` until the first one-finger pan after locking travels far enough to decide.
+  private _lockedPanAxis: EditModePanAxis | 'free' | null = null;
+  private _lockedPanProbe: Vector2 = { x: 0, y: 0 };
   private _contentBoundsProvider: (() => DOMRect | null) | null = null;
   private _touchSuppressedProvider: (() => boolean) | null = null;
 
@@ -273,6 +280,7 @@ export class CanvasViewport {
   }
   public setZoomLocked(locked: boolean): void {
     this._zoomLocked = locked;
+    this._lockedPanAxis = null;
   }
 
   // Clamps pan so content can go off-screen by a controlled amount but can't drift arbitrarily far
@@ -337,13 +345,45 @@ export class CanvasViewport {
     this.cancelAnimation();
     this._panPosition = { x: 0, y: 0 };
     this._panSamples = [{ x: 0, y: 0, timeStamp }];
+    this._lockedPanProbe = { x: 0, y: 0 };
   }
 
   // One-finger touch pan only; two-finger pan in the touch handlers stays free while zoom-locked.
   public panGestureBy(dx: number, dy: number, timeStamp: number): void {
-    const panX = this._zoomLocked ? 0 : dx * this._zoom;
-    this.applyScreenPan(panX, dy * this._zoom, timeStamp);
+    const screenDx = dx * this._zoom;
+    const screenDy = dy * this._zoom;
+    const axis = this._zoomLocked
+      ? this.resolveLockedPanAxis(screenDx, screenDy)
+      : 'free';
+    this.applyScreenPan(
+      axis === 'vertical' ? 0 : screenDx,
+      axis === 'horizontal' ? 0 : screenDy,
+      timeStamp,
+    );
     this.notifyViewChange();
+  }
+
+  private resolveLockedPanAxis(
+    screenDx: number,
+    screenDy: number,
+  ): EditModePanAxis | 'free' {
+    if (this._lockedPanAxis) {
+      return this._lockedPanAxis;
+    }
+    this._lockedPanProbe.x += screenDx;
+    this._lockedPanProbe.y += screenDy;
+    const ax = Math.abs(this._lockedPanProbe.x);
+    const ay = Math.abs(this._lockedPanProbe.y);
+    if (Math.hypot(ax, ay) < LOCKED_PAN_DECIDE_PX) {
+      return 'free';
+    }
+    this._lockedPanAxis =
+      ax >= ay * LOCKED_PAN_AXIS_RATIO
+        ? 'horizontal'
+        : ay >= ax * LOCKED_PAN_AXIS_RATIO
+          ? 'vertical'
+          : 'free';
+    return this._lockedPanAxis;
   }
 
   public endPanGesture(timeStamp: number): void {
