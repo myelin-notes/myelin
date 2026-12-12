@@ -8,4 +8,8 @@ permissions = [
   "allow-purchase-pro",
   "allow-pro-entitlement",
   "allow-storefront",
+  "allow-register-listener",
+  "allow-remove-listener",
+  "allow-registerListener",
+  "allow-removeListener",
 ]

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { addPluginListener, invoke } from '@tauri-apps/api/core';
 
 interface WebAuthenticationResult {
   callbackUrl: string;
@@ -49,6 +49,11 @@ export function proEntitlement(
     productId,
     sync,
   }).catch(toError);
+}
+
+/** Fires for App Store transactions that no `purchasePro` call is waiting for. */
+export function onTransactionUpdated(listener: () => void): Promise<unknown> {
+  return addPluginListener('apple-compliance', 'transactionUpdated', listener);
 }
 
 /** ISO 3166-1 alpha-3 App Store country, e.g. `USA`; `null` when the App Store is unreachable. */

@@ -44,9 +44,39 @@ class AppleCompliancePlugin: Plugin, ASWebAuthenticationPresentationContextProvi
   private var webAuthenticationSession: ASWebAuthenticationSession?
   private var webAuthenticationInvoke: Invoke?
   private var webAuthenticationID: String?
+  // Main-thread only. Interrupted purchases (e.g. new terms) can leave `product.purchase()`
+  // suspended and deliver the transaction on `Transaction.updates` instead, so either settles it.
+  private var pendingPurchase: (productId: String, invoke: Invoke)?
+  private var transactionUpdates: Task<Void, Never>?
 
   @objc public override func load(webview: WKWebView) {
     self.webview = webview
+    transactionUpdates = Task { [weak self] in
+      for await result in Transaction.updates {
+        guard case .verified(let transaction) = result else { continue }
+        await transaction.finish()
+        await self?.transactionUpdated(transaction)
+      }
+    }
+  }
+
+  // A transaction no purchase call is waiting for (refund, approved Ask to Buy, or one
+  // completed after `purchase()` already failed) is reported to JS to re-read entitlements.
+  @MainActor private func transactionUpdated(_ transaction: Transaction) {
+    if transaction.revocationDate == nil,
+      let invoke = takePendingPurchase(productId: transaction.productID)
+    {
+      invoke.resolve(
+        EntitlementResult(active: true, transactionId: String(transaction.originalID)))
+    } else {
+      trigger("transactionUpdated", data: [:])
+    }
+  }
+
+  @MainActor private func takePendingPurchase(productId: String) -> Invoke? {
+    guard let pending = pendingPurchase, pending.productId == productId else { return nil }
+    pendingPurchase = nil
+    return pending.invoke
   }
 
   @objc public func authenticateWeb(_ invoke: Invoke) {
@@ -54,7 +84,7 @@ class AppleCompliancePlugin: Plugin, ASWebAuthenticationPresentationContextProvi
     do {
       args = try invoke.parseArgs(WebAuthenticationArgs.self)
     } catch {
-      invoke.reject("Invalid web authentication request.", error: error)
+      invoke.reject("Invalid web authentication request. \(error.localizedDescription)")
       return
     }
 
@@ -115,7 +145,8 @@ class AppleCompliancePlugin: Plugin, ASWebAuthenticationPresentationContextProvi
     do {
       args = try invoke.parseArgs(CancelWebAuthenticationArgs.self)
     } catch {
-      invoke.reject("Invalid web authentication cancellation request.", error: error)
+      invoke.reject(
+        "Invalid web authentication cancellation request. \(error.localizedDescription)")
       return
     }
 
@@ -141,14 +172,20 @@ class AppleCompliancePlugin: Plugin, ASWebAuthenticationPresentationContextProvi
     do {
       args = try invoke.parseArgs(PurchaseArgs.self)
     } catch {
-      invoke.reject("Invalid purchase request.", error: error)
+      invoke.reject("Invalid purchase request. \(error.localizedDescription)")
       return
     }
 
-    Task {
+    Task { @MainActor in
+      guard pendingPurchase == nil else {
+        invoke.reject("A purchase is already in progress.")
+        return
+      }
+      pendingPurchase = (args.productId, invoke)
       do {
         guard let product = try await Product.products(for: [args.productId]).first else {
-          invoke.reject("Pro is not available in the App Store right now.")
+          takePendingPurchase(productId: args.productId)?.reject(
+            "Pro is not available in the App Store right now.")
           return
         }
         // Cancelled and pending (Ask to Buy) purchases resolve inactive; a pending one
@@ -156,14 +193,15 @@ class AppleCompliancePlugin: Plugin, ASWebAuthenticationPresentationContextProvi
         guard case .success(let verification) = try await product.purchase(),
           case .verified(let transaction) = verification
         else {
-          invoke.resolve(EntitlementResult(active: false))
+          takePendingPurchase(productId: args.productId)?.resolve(EntitlementResult(active: false))
           return
         }
         await transaction.finish()
-        invoke.resolve(
+        takePendingPurchase(productId: args.productId)?.resolve(
           EntitlementResult(active: true, transactionId: String(transaction.originalID)))
       } catch {
-        invoke.reject("The purchase failed.", error: error)
+        takePendingPurchase(productId: args.productId)?.reject(
+          "The purchase failed. \(error.localizedDescription)")
       }
     }
   }
@@ -173,7 +211,7 @@ class AppleCompliancePlugin: Plugin, ASWebAuthenticationPresentationContextProvi
     do {
       args = try invoke.parseArgs(EntitlementArgs.self)
     } catch {
-      invoke.reject("Invalid entitlement request.", error: error)
+      invoke.reject("Invalid entitlement request. \(error.localizedDescription)")
       return
     }
 
@@ -194,7 +232,7 @@ class AppleCompliancePlugin: Plugin, ASWebAuthenticationPresentationContextProvi
         }
         invoke.resolve(EntitlementResult(active: false))
       } catch {
-        invoke.reject("Could not restore purchases.", error: error)
+        invoke.reject("Could not restore purchases. \(error.localizedDescription)")
       }
     }
   }
@@ -227,7 +265,7 @@ class AppleCompliancePlugin: Plugin, ASWebAuthenticationPresentationContextProvi
       return
     }
     if let error = error {
-      invoke.reject("Web authentication failed.", error: error)
+      invoke.reject("Web authentication failed. \(error.localizedDescription)")
       return
     }
     guard let callbackUrl = callbackUrl else {

@@ -7,6 +7,7 @@ import { tauriPlatform } from '@/platform/tauri';
 import {
   proEntitlement as appStoreEntitlement,
   purchasePro as appStorePurchase,
+  onTransactionUpdated,
 } from '@/platform/tauri/apple-compliance';
 import {
   proEntitlement as playEntitlement,
@@ -151,6 +152,13 @@ export async function emailDesktopLicense(email: string): Promise<void> {
     MOBILE_PLATFORM === 'android' ? 'play-transfer' : 'app-store-transfer',
     { transactionId, email: email.trim() },
   );
+}
+
+// An interrupted purchase (e.g. new terms) can fail the purchase call and complete afterwards.
+export function watchStoreTransactions(): void {
+  if (MOBILE_PLATFORM === 'ios') {
+    void onTransactionUpdated(() => void refreshPlan());
+  }
 }
 
 // Offline or server errors keep the last known plan, so Pro keeps working without network.

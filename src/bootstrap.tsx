@@ -12,7 +12,7 @@ import {
 } from '@myelin/shared/logger';
 import { disableNativePinchZoom } from '@/lib/disable-native-pinch-zoom';
 import { markBootComplete, reportFatalError } from '@/lib/fatal-error';
-import { refreshPlan } from '@/lib/license';
+import { refreshPlan, watchStoreTransactions } from '@/lib/license';
 import { tauriPlatform } from '@/platform/tauri';
 import { writeLogs } from '@/platform/tauri/log-sink';
 import App from './App';
@@ -47,6 +47,7 @@ try {
   });
   initRustErrorReporting();
   void refreshPlan();
+  watchStoreTransactions();
   disableNativePinchZoom();
   // The only usage signal from people who don't sync; active-user counts depend on it.
   trackEvent('app_opened');

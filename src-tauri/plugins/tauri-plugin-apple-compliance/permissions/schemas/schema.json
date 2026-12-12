@@ -343,6 +343,54 @@
           "markdownDescription": "Denies the purchase_pro command without any pre-configured scope."
         },
         {
+          "description": "Enables the registerListener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-registerListener",
+          "markdownDescription": "Enables the registerListener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the registerListener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-registerListener",
+          "markdownDescription": "Denies the registerListener command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the register_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-register-listener",
+          "markdownDescription": "Enables the register_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the register_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-register-listener",
+          "markdownDescription": "Denies the register_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the removeListener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-removeListener",
+          "markdownDescription": "Enables the removeListener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the removeListener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-removeListener",
+          "markdownDescription": "Denies the removeListener command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-remove-listener",
+          "markdownDescription": "Enables the remove_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_listener command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-remove-listener",
+          "markdownDescription": "Denies the remove_listener command without any pre-configured scope."
+        },
+        {
           "description": "Enables the storefront command without any pre-configured scope.",
           "type": "string",
           "const": "allow-storefront",
@@ -355,10 +403,10 @@
           "markdownDescription": "Denies the storefront command without any pre-configured scope."
         },
         {
-          "description": "Allows Apple system authentication and App Store purchase APIs.\n#### This default permission set includes:\n\n- `allow-authenticate-web`\n- `allow-cancel-web-authentication`\n- `allow-purchase-pro`\n- `allow-pro-entitlement`\n- `allow-storefront`",
+          "description": "Allows Apple system authentication and App Store purchase APIs.\n#### This default permission set includes:\n\n- `allow-authenticate-web`\n- `allow-cancel-web-authentication`\n- `allow-purchase-pro`\n- `allow-pro-entitlement`\n- `allow-storefront`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-registerListener`\n- `allow-removeListener`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows Apple system authentication and App Store purchase APIs.\n#### This default permission set includes:\n\n- `allow-authenticate-web`\n- `allow-cancel-web-authentication`\n- `allow-purchase-pro`\n- `allow-pro-entitlement`\n- `allow-storefront`"
+          "markdownDescription": "Allows Apple system authentication and App Store purchase APIs.\n#### This default permission set includes:\n\n- `allow-authenticate-web`\n- `allow-cancel-web-authentication`\n- `allow-purchase-pro`\n- `allow-pro-entitlement`\n- `allow-storefront`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-registerListener`\n- `allow-removeListener`"
         }
       ]
     }
