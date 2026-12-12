@@ -52,27 +52,19 @@ export async function restoreCode(
   return value.toString().padStart(8, '0');
 }
 
-// `null` when no paid order for this email carries a license key.
+// `null` when no customer with this email holds a license key. Looks up customers, not
+// payments: $0 orders (admin grants, store transfers) grant a key but record no payment.
 async function findLicenseKey(
   polar: Polar,
   organizationId: string,
   email: string,
 ): Promise<string | null> {
-  const payments = await polar.payments.list({
+  const customers = await polar.customers.list({
     organization_id: organizationId,
-    customer_email: email,
-    status: 'succeeded',
+    email,
   });
-  for (const payment of payments.items) {
-    if (!payment.order_id) {
-      continue;
-    }
-    const order = await polar.orders.get(payment.order_id);
-    const key = await customerLicenseKey(
-      polar,
-      organizationId,
-      order.customer_id,
-    );
+  for (const customer of customers.items) {
+    const key = await customerLicenseKey(polar, organizationId, customer.id);
     if (key) {
       return key;
     }

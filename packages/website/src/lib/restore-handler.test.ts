@@ -12,23 +12,22 @@ const env = {
   RESTORE_SECRET: 'restore-secret',
 };
 
-// One buyer, ada@example.com, whose order granted license key `lk-1`.
+// ada@example.com paid; grace@example.com got Pro from a $0 order (admin grant or store
+// transfer), which Polar records with no payment. Both hold license key `lk-1`.
 function stubServices() {
   const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.hostname === 'api.resend.com') {
       return Response.json({ id: 'email-id' });
     }
-    if (url.pathname === '/v1/payments/') {
-      const bought =
-        url.searchParams.get('customer_email') === 'ada@example.com';
+    if (url.pathname === '/v1/customers/') {
+      const email = url.searchParams.get('email');
+      const customer =
+        email === 'ada@example.com' || email === 'grace@example.com';
       return Response.json({
-        items: bought ? [{ order_id: 'order-1' }] : [],
-        pagination: { total_count: bought ? 1 : 0, max_page: 1 },
+        items: customer ? [{ id: 'customer-1' }] : [],
+        pagination: { total_count: customer ? 1 : 0, max_page: 1 },
       });
-    }
-    if (url.pathname === '/v1/orders/order-1') {
-      return Response.json({ customer_id: 'customer-1' });
     }
     if (url.pathname === '/v1/benefit-grants/') {
       return Response.json({
@@ -78,6 +77,19 @@ describe('restore handler', () => {
 
     const wrong = String((Number(code) + 1) % 100_000_000).padStart(8, '0');
     expect((await post({ challenge, code: wrong })).status).toBe(400);
+
+    const restored = await post({ challenge, code });
+    expect(await restored.json()).toEqual({ key: 'MYELIN-KEY' });
+  });
+
+  it('restores Pro granted by a $0 order with no payment', async () => {
+    const fetch = stubServices();
+
+    const { challenge } = await (
+      await post({ email: 'grace@example.com' })
+    ).json();
+    const code = /\d{8}/.exec(sentEmails(fetch)[0].text)?.[0];
+    expect(code).toBeDefined();
 
     const restored = await post({ challenge, code });
     expect(await restored.json()).toEqual({ key: 'MYELIN-KEY' });
