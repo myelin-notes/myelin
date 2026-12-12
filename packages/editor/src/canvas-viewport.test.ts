@@ -226,16 +226,43 @@ describe('CanvasViewport pan inertia', () => {
     vi.unstubAllGlobals();
   });
 
-  it('keeps one-finger pan vertical while zoom-locked', () => {
+  it('locks one-finger pan to the axis of the first pan after zoom-locking', () => {
     vi.stubGlobal('requestAnimationFrame', vi.fn());
     const { viewport } = createViewport();
     viewport.setZoomLocked(true);
 
     viewport.beginPanGesture(0);
-    viewport.panGestureBy(5, 1, 16);
+    viewport.panGestureBy(1, 20, 16);
+    viewport.endPanGesture(200);
+    viewport.beginPanGesture(300);
+    viewport.panGestureBy(30, 2, 316);
+    viewport.endPanGesture(500);
+
+    expect(viewport.offset).toEqual({ x: 0, y: 22 });
+
+    viewport.setZoomLocked(true);
+    viewport.beginPanGesture(600);
+    viewport.panGestureBy(20, 1, 616);
+    viewport.panGestureBy(3, 10, 632);
+    viewport.endPanGesture(800);
+
+    expect(viewport.offset).toEqual({ x: 23, y: 22 });
+
+    vi.unstubAllGlobals();
+  });
+
+  it('leaves one-finger pan free when the first pan after zoom-locking is diagonal', () => {
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    const { viewport } = createViewport();
+    viewport.setZoomLocked(true);
+
+    viewport.beginPanGesture(0);
+    viewport.panGestureBy(15, 15, 16);
+    viewport.panGestureBy(0, 10, 32);
+    viewport.panGestureBy(10, 0, 48);
     viewport.endPanGesture(200);
 
-    expect(viewport.offset).toEqual({ x: 0, y: 1 });
+    expect(viewport.offset).toEqual({ x: 25, y: 25 });
 
     vi.unstubAllGlobals();
   });
