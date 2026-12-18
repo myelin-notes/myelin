@@ -49,7 +49,9 @@
 .pm-editor .ProseMirror .pm-md-inline-code.pm-selection,
 .pm-editor .ProseMirror .pm-selection .pm-md-inline-code,
 .pm-editor .ProseMirror .pm-md-inline-code .pm-selection {
-  background: Highlight;
+  background: linear-gradient(Highlight, Highlight) center / 100% var(--code-fill-height) no-repeat;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   border-radius: 0;
   color: HighlightText;
 }

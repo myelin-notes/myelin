@@ -122,11 +122,14 @@
 
 .pm-editor .ProseMirror .pm-md-inline-code {
   font-family: var(--font-mono);
+  font-size: 90%;
   vertical-align: baseline;
-  background: var(--bg-inline-code);
-  border-radius: 0.35rem;
+  /* Round the fill itself so the font box can't clip the corners or set its height. */
+  --code-line-height: var(--pm-heading-line-height, var(--pm-line-height, 22px));
+  --code-fill-height: min(1.3em, calc(var(--code-line-height) - 2px));
+  background: var(--inline-code-fill) center / 100% var(--code-fill-height) no-repeat;
   /* Keep the rounded ends outside the text without changing wrap points. */
-  padding: 0.08em 0.22em;
+  padding: 0.15em 0.22em;
   margin-inline: -0.22em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;

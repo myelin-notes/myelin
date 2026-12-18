@@ -185,17 +185,20 @@
 
 .pm-editor .ProseMirror h1 {
   font-size: 2.35em;
-  line-height: var(--pm-h1-line-height, 38px);
+  --pm-heading-line-height: var(--pm-h1-line-height, 38px);
+  line-height: var(--pm-heading-line-height);
 }
 
 .pm-editor .ProseMirror h2 {
   font-size: 1.8em;
-  line-height: var(--pm-h2-line-height, 29px);
+  --pm-heading-line-height: var(--pm-h2-line-height, 29px);
+  line-height: var(--pm-heading-line-height);
 }
 
 .pm-editor .ProseMirror h3 {
   font-size: 1.4em;
-  line-height: var(--pm-h3-line-height, 23px);
+  --pm-heading-line-height: var(--pm-h3-line-height, 23px);
+  line-height: var(--pm-heading-line-height);
 }
 
 .pm-editor .ProseMirror blockquote {
