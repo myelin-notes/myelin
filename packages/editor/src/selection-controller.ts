@@ -44,6 +44,7 @@ export class SelectionController {
 
   public constructor(
     private readonly getElements: () => readonly DrawableElement[],
+    private readonly getViewportRect?: () => DOMRect,
   ) {}
 
   public get selectedElements(): DrawableElement[] {
@@ -212,14 +213,16 @@ export class SelectionController {
     if (!bounds) {
       return [];
     }
+    const rotation = this.getAxisRotation(selected);
     const handles = getResizeHandles(
       bounds,
       this.getResizeHandleFlags(selected, zoom),
+      this.getViewportRect?.(),
+      rotation,
     );
     if (this.showsRotateKnob(selected)) {
       handles.push(getRotateKnobHandle(bounds));
     }
-    const rotation = this.getAxisRotation(selected);
     return handles.map((handle) => rotateHandle(handle, rotation));
   }
 
@@ -341,7 +344,8 @@ export class SelectionController {
     }
     const isEditing = selected.length === 1 && selected[0] === editingElement;
     ctx.save();
-    ctx.rotate(this.getAxisRotation(selected));
+    const rotation = this.getAxisRotation(selected);
+    ctx.rotate(rotation);
     drawSelectionBounds(
       ctx,
       bounds,
@@ -351,6 +355,8 @@ export class SelectionController {
         ? ResizeHandles.None
         : this.getResizeHandleFlags(selected, zoom),
       !isEditing && this.showsRotateKnob(selected),
+      this.getViewportRect?.(),
+      rotation,
     );
     ctx.restore();
     if (

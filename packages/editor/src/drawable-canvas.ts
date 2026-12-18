@@ -146,7 +146,10 @@ export class DrawableCanvas {
       onRemoteChange: () => this.invalidateContentBounds(),
       onElementRemoved: (element) => this.elementFactory.dispose(element),
     });
-    this.selection = new SelectionController(() => this.elements);
+    this.selection = new SelectionController(
+      () => this.elements,
+      () => this.viewport.getWorldRect(),
+    );
     this.editSession = new EditSessionController({
       drawableCanvas: this,
       canvas,
