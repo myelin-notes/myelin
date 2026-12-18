@@ -38,6 +38,24 @@ function createElement(uuid: string, bounds: DOMRect): DrawableElement {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('SelectionController', () => {
+  it('targets the visible midpoint only on sides longer than the viewport', () => {
+    const element = createElement('a', new DOMRect(100, 100, 200, 800));
+    let viewport = new DOMRect(0, 0, 220, 300);
+    const controller = new SelectionController(
+      () => [element],
+      () => viewport,
+    );
+    element.select();
+
+    expect(controller.hitHandle({ x: 96, y: 200 }, 1, 'mouse')?.anchorFy).toBe(
+      0.5,
+    );
+    expect(controller.hitHandle({ x: 200, y: 96 }, 1, 'mouse')).toBeTruthy();
+    viewport = new DOMRect(0, 200, 220, 300);
+    expect(controller.hitHandle({ x: 96, y: 350 }, 1, 'mouse')).toBeTruthy();
+    expect(controller.hitHandle({ x: 96, y: 500 }, 1, 'mouse')).toBeNull();
+  });
+
   it('skips locked elements in group selection but permits an explicit single selection', () => {
     const locked = createElement('locked', new DOMRect(0, 0, 20, 20));
     const free = createElement('free', new DOMRect(30, 0, 20, 20));

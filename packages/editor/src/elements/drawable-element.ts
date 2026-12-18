@@ -95,6 +95,55 @@ const HANDLE_SPECS: readonly HandleSpec[] = [
   { flag: ResizeHandles.BottomRight, fx: 1, fy: 1, cursor: 'nwse-resize' },
 ];
 
+function handlePosition(
+  box: DOMRect,
+  { fx, fy }: HandleSpec,
+  pad: number,
+  viewport: DOMRect | undefined,
+  rotation: number,
+): Vector2 {
+  const center = {
+    x: box.x + box.width * fx + (2 * fx - 1) * pad,
+    y: box.y + box.height * fy + (2 * fy - 1) * pad,
+  };
+  if (!viewport || (fx !== 0.5 && fy !== 0.5)) {
+    return center;
+  }
+
+  const horizontal = fx === 0.5;
+  const length = horizontal ? box.width : box.height;
+  const direction = rotateVector(
+    horizontal ? { x: 1, y: 0 } : { x: 0, y: 1 },
+    rotation,
+  );
+  if (
+    Math.abs(direction.x) * length <= viewport.width &&
+    Math.abs(direction.y) * length <= viewport.height
+  ) {
+    return center;
+  }
+
+  // Clip signed distances along the rotated edge against both viewport axes.
+  const world = rotateVector(center, rotation);
+  let start = -length / 2;
+  let end = length / 2;
+  for (const axis of ['x', 'y'] as const) {
+    const delta = direction[axis];
+    if (Math.abs(delta) < 1e-10) {
+      continue;
+    }
+    const a = (viewport[axis] - world[axis]) / delta;
+    const b =
+      ((axis === 'x' ? viewport.right : viewport.bottom) - world[axis]) / delta;
+    start = Math.max(start, Math.min(a, b));
+    end = Math.min(end, Math.max(a, b));
+  }
+  if (start < end) {
+    center[horizontal ? 'x' : 'y'] += (start + end) / 2;
+  }
+  return center;
+}
+
 /** Draw a selection envelope in world coordinates. */
 export function drawSelectionBounds(
   ctx: CanvasRenderingContext2D,
@@ -103,6 +152,8 @@ export function drawSelectionBounds(
   isEditing: boolean,
   resizeHandles: ResizeHandles,
   rotateKnob = false,
+  viewport?: DOMRect,
+  rotation = 0,
 ): void {
   const eased = 1 - (1 - progress) * (1 - progress);
   const pad = SELECTION_PADDING * eased;
@@ -151,8 +202,9 @@ export function drawSelectionBounds(
     if (!(resizeHandles & spec.flag)) {
       continue;
     }
-    const cx = x + w * spec.fx - half;
-    const cy = y + h * spec.fy - half;
+    const position = handlePosition(box, spec, pad, viewport, rotation);
+    const cx = position.x - half;
+    const cy = position.y - half;
 
     ctx.fillStyle = palette.surface;
     ctx.beginPath();
@@ -213,6 +265,8 @@ export function drawControlPoints(
 export function getResizeHandles(
   box: DOMRect,
   flags: ResizeHandles,
+  viewport?: DOMRect,
+  rotation = 0,
 ): ResizeHandle[] {
   if (flags === ResizeHandles.None) {
     return [];
@@ -226,10 +280,13 @@ export function getResizeHandles(
     const fxA = 1 - spec.fx;
     const fyA = 1 - spec.fy;
     result.push({
-      position: {
-        x: box.x + box.width * spec.fx + (2 * spec.fx - 1) * SELECTION_PADDING,
-        y: box.y + box.height * spec.fy + (2 * spec.fy - 1) * SELECTION_PADDING,
-      },
+      position: handlePosition(
+        box,
+        spec,
+        SELECTION_PADDING,
+        viewport,
+        rotation,
+      ),
       anchor: {
         x: box.x + box.width * fxA + (2 * fxA - 1) * SELECTION_PADDING,
         y: box.y + box.height * fyA + (2 * fyA - 1) * SELECTION_PADDING,
