@@ -31,7 +31,7 @@
 
   /* Code surfaces */
   --bg-code: rgba(242, 244, 246, 0.92);
-  --bg-inline-code: rgba(28, 39, 56, 0.08);
+  --inline-code-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' rx='3' fill='%231c2738' fill-opacity='0.08'/%3E%3C/svg%3E");
 
   /* Stronger hairline (blockquote rule) */
   --border-strong: rgba(195, 199, 202, 0.5);
@@ -70,7 +70,7 @@
   --bg-recording-hover: #e04444;
 
   --bg-code: rgba(35, 40, 48, 0.7);
-  --bg-inline-code: rgba(255, 255, 255, 0.1);
+  --inline-code-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25' rx='3' fill='%23ffffff' fill-opacity='0.1'/%3E%3C/svg%3E");
 
   --border-strong: rgba(255, 255, 255, 0.15);
 

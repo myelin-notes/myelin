@@ -46,10 +46,13 @@
   text-decoration-thickness: 0.12em;
 }
 
-.pm-editor .ProseMirror .pm-md-inline-code.pm-selection::before,
-.pm-editor .ProseMirror .pm-selection .pm-md-inline-code::before,
-.pm-editor .ProseMirror .pm-md-inline-code:has(.pm-selection)::before {
-  opacity: 0;
+.pm-editor .ProseMirror .pm-md-inline-code.pm-selection,
+.pm-editor .ProseMirror .pm-selection .pm-md-inline-code,
+.pm-editor .ProseMirror .pm-md-inline-code .pm-selection {
+  background: linear-gradient(Highlight, Highlight) center / 100% var(--code-fill-height) no-repeat;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  border-radius: 0;
 }
 
 /*
@@ -74,14 +77,10 @@
   background: transparent;
 }
 
-.pm-editor .ProseMirror .pm-md-inline-code.pm-selection,
 .pm-editor .ProseMirror .pm-note-link.pm-selection,
-.pm-editor .ProseMirror .pm-selection .pm-md-inline-code,
 .pm-editor .ProseMirror .pm-selection .pm-note-link,
 .pm-editor .ProseMirror .pm-selection a.pm-link,
-.pm-editor .ProseMirror .pm-md-inline-code:has(.pm-selection),
 .pm-editor .ProseMirror .pm-note-link:has(.pm-selection),
-.pm-editor .ProseMirror .pm-md-inline-code .pm-selection,
 .pm-editor .ProseMirror .pm-note-link .pm-selection,
 .pm-editor .ProseMirror a.pm-link .pm-selection {
   border-radius: 0;
