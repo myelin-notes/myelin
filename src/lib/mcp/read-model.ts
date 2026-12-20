@@ -460,11 +460,18 @@ function summarizeLatex(yMap: Y.Map<unknown>): McpLatexSummary {
   };
 }
 
+function widgetTitle(html: string): string | null {
+  const match = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
+  const title = match?.[1].replace(/\s+/g, ' ').trim();
+  return title ? title.slice(0, 120) : null;
+}
+
 function summarizeWidget(yMap: Y.Map<unknown>): McpWidgetSummary {
   return {
     kind: 'widget',
     id: getElementId(yMap),
     type: ElementType.WIDGET,
+    title: widgetTitle(asString(yMap.get('html')) ?? ''),
     bounds: getWidgetBounds(yMap),
     reader: 'read_element',
   };
@@ -692,10 +699,12 @@ function widgetContentFromYMap(
   yMap: Y.Map<unknown>,
 ): McpWidgetContent {
   const state = asString(yMap.get('state'));
+  const html = asString(yMap.get('html')) ?? '';
   return {
     noteId,
     elementId,
-    html: asString(yMap.get('html')) ?? '',
+    title: widgetTitle(html),
+    html,
     state: state === null ? null : JSON.parse(state),
     autoHeight: yMap.get('autoSize') !== false,
     bounds: getWidgetBounds(yMap),

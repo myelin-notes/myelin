@@ -83,7 +83,12 @@ import type {
   McpToolContentResult,
   McpToolDefinition,
 } from './types';
-import type { WidgetProbe } from './widget-probe';
+import { WIDGET_GUIDE } from './widget-guide';
+import type {
+  WidgetCheck,
+  WidgetProbe,
+  WidgetProbeInput,
+} from './widget-probe';
 
 type ToolHandler = (args: unknown) => Promise<unknown>;
 type CanvasNoteSearchResult = NodeSearchResult & { node: VFSFileNode };
@@ -171,18 +176,21 @@ interface TextEdit {
   newText: string;
 }
 
-function textEditsArg(args: Record<string, unknown>): TextEdit[] {
-  const value = args.edits;
+function textEditsArg(
+  args: Record<string, unknown>,
+  key = 'edits',
+): TextEdit[] {
+  const value = args[key];
   if (!Array.isArray(value) || value.length === 0) {
-    throw new Error('Expected a non-empty edits array');
+    throw new Error(`Expected a non-empty ${key} array`);
   }
   return value.map((item, index) => {
     const { oldText, newText } = objectArg(item);
     if (typeof oldText !== 'string' || oldText === '') {
-      throw new Error(`edits[${index}].oldText must be a non-empty string`);
+      throw new Error(`${key}[${index}].oldText must be a non-empty string`);
     }
     if (typeof newText !== 'string') {
-      throw new Error(`edits[${index}].newText must be a string`);
+      throw new Error(`${key}[${index}].newText must be a string`);
     }
     return { oldText, newText };
   });
@@ -571,6 +579,12 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
   },
   {
+    name: 'read_widget_guide',
+    description:
+      'Return how to write a widget: the window.myelin state API, the theme CSS variables, a template, and the sizing, state, and CDN pitfalls. Call it before create_widget, and before rewriting a widget you did not write in this conversation.',
+    inputSchema: textSchema({}),
+  },
+  {
     name: 'read_code_runner_guide',
     description:
       'Return how the user runs fenced code blocks in Myelin: supported languages, how Python output is displayed, and which plotting and interactive libraries work. Call it before writing code meant to run, especially charts, widgets, or anything interactive.',
@@ -822,20 +836,20 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   },
   {
     name: 'create_widget',
-    description: [
-      'Add an interactive HTML widget to a canvas note and return it, with widgetErrors: the errors, unhandled rejections, and console.error calls its scripts produced in their first 1.5 seconds. Only load-time errors are reported, so ask the user when something breaks during use.',
-      "The HTML runs in a sandboxed frame on a card the user can move and resize, on every device the note syncs to. Scripts run, and scripts, styles, and fonts can load from https CDNs and fetch can reach https URLs; it cannot reach Myelin, the user's files, cookies, or storage, and forms and popups are blocked.",
-      'The frame reloads whenever the note is opened or its HTML changes, losing everything not saved. Save what the user enters with window.myelin.setState(value), any JSON value up to 64 KiB, and restore it with window.myelin.getState() (null until first saved) on load. Call setState when a change is committed (change, pointerup), not on every input event or animation frame. myelin.onState(callback) receives state changed elsewhere - another device or update_element; the last write replaces the whole value.',
-      "myelin.theme is 'light' or 'dark' and <html data-theme> follows the app. The page is transparent over the card, so style text for both themes.",
-      'screenshot_canvas shows widgets as a blank placeholder; read_element returns the HTML and the saved state, which is how to see what the user did. Change it with update_element, which takes the whole HTML.',
-    ].join(' '),
+    description:
+      "Add an interactive HTML widget to a canvas note and return it with widgetCheck. Call read_widget_guide first: it has the window.myelin state API, the theme CSS variables, a template, and the pitfalls. widgetCheck comes from loading the HTML in both themes: load-time errors, console logs, content height, visible text, and warnings such as sizing that stops the card fitting or unreadable text. Fix what it reports with update_element's htmlEdits.",
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
         html: {
           type: 'string',
           description:
-            'A complete HTML document or a fragment, up to 256 KiB. Load libraries with <script src> from a CDN rather than inlining them.',
+            'A complete HTML document or a fragment, up to 256 KiB. Pass this or path.',
+        },
+        path: {
+          type: 'string',
+          description:
+            'Absolute path to an HTML file on this computer, instead of html. Myelin reads the file itself.',
         },
         ...positionProperties("the card's top-left corner"),
         width: {
@@ -848,7 +862,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
             'Fixed card height in canvas pixels, including a 16 pixel drag strip. Omit to fit the content, up to 800 pixels before the widget scrolls.',
         },
       },
-      ['noteId', 'html', 'x', 'y'],
+      ['noteId', 'x', 'y'],
     ),
   },
   {
@@ -969,10 +983,28 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
           description:
             'widget only: fixed card height, which stops it fitting the content.',
         },
+        htmlEdits: {
+          type: 'array',
+          description:
+            'widget only: exact find-and-replace on the HTML, applied in order and all-or-nothing; each oldText must match once. Prefer this to html for anything smaller than a rewrite. Reloads the widget, keeping its state; the result includes widgetCheck.',
+          items: {
+            type: 'object',
+            properties: {
+              oldText: { type: 'string' },
+              newText: { type: 'string' },
+            },
+            required: ['oldText', 'newText'],
+          },
+        },
         html: {
           type: 'string',
           description:
-            'widget only: replaces the whole HTML and reloads the widget, keeping its state. The result includes widgetErrors from loading it.',
+            'widget only: replaces the whole HTML and reloads the widget, keeping its state. The result includes widgetCheck.',
+        },
+        path: {
+          type: 'string',
+          description:
+            'widget only: absolute path to an HTML file on this computer that replaces the whole HTML, instead of html.',
         },
         state: {
           description:
@@ -1352,6 +1384,7 @@ export class McpToolService {
       read_note_full: (input) => this.readNoteFull(input),
       screenshot_canvas: (input) => this.screenshotCanvas(input),
       read_code_runner_guide: async () => ({ guide: CODE_RUNNER_GUIDE }),
+      read_widget_guide: async () => ({ guide: WIDGET_GUIDE }),
       create_page_frame: (input) => this.createPageFrame(input),
       replace_page_frame_markdown: (input) =>
         this.replacePageFrameMarkdown(input),
@@ -2018,11 +2051,14 @@ export class McpToolService {
     this.assertWritesAllowed();
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
-    const html = requiredString(input, 'html');
     const x = requiredNumber(input, 'x');
     const y = requiredNumber(input, 'y');
     const width = optionalPositiveNumber(input, 'width');
     const height = optionalPositiveNumber(input, 'height');
+    const html = await this.widgetHtmlArg(input);
+    if (html === undefined) {
+      throw new Error('create_widget needs html or path.');
+    }
     const result = await this.editNote(noteId, (ydoc) => ({
       noteId,
       element: summarizeMcpElement(
@@ -2033,21 +2069,40 @@ export class McpToolService {
     }));
     return {
       ...result,
-      widgetErrors: await this.probeWidget(
+      widgetCheck: await this.probeWidget({
         html,
-        null,
-        result.element.bounds.width,
-      ),
+        state: null,
+        width: result.element.bounds.width,
+        height: height === undefined ? null : result.element.bounds.height,
+      }),
     };
   }
 
-  // After the write, so the note's session isn't held open while the frame settles.
+  /** The `html` argument, or the file named by `path`; undefined when neither is given. */
+  private async widgetHtmlArg(
+    input: Record<string, unknown>,
+  ): Promise<string | undefined> {
+    const html = optionalString(input, 'html');
+    const path = optionalString(input, 'path');
+    if (html !== undefined && path !== undefined) {
+      throw new Error('Pass html or path, not both.');
+    }
+    if (path === undefined) {
+      return html;
+    }
+    const bytes = await this.readPathArgument();
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error(`${path} is not UTF-8 text.`);
+    }
+  }
+
+  // After the write, so the note's session isn't held open while the frames settle.
   private async probeWidget(
-    html: string,
-    state: string | null,
-    width: number,
-  ): Promise<string[] | null> {
-    return this.options.probeWidget?.(html, state, width) ?? null;
+    input: WidgetProbeInput,
+  ): Promise<WidgetCheck | null> {
+    return (await this.options.probeWidget?.(input)) ?? null;
   }
 
   private async createImage(args: unknown): Promise<McpElementWriteResult> {
@@ -2186,30 +2241,33 @@ export class McpToolService {
       height: optionalPositiveNumber(input, 'height'),
       text: optionalString(input, 'text'),
       latex: optionalString(input, 'latex'),
-      html: optionalString(input, 'html'),
+      html: await this.widgetHtmlArg(input),
+      htmlEdits:
+        input.htmlEdits === undefined
+          ? undefined
+          : textEditsArg(input, 'htmlEdits'),
       state: input.state,
       ...textStyleArgs(input),
     };
-    const { result, state } = await this.editNote(noteId, (ydoc) => {
+    const { result, probe } = await this.editNote(noteId, (ydoc) => {
       const yMap = findElementMap(ydoc, elementId);
       updateElement(ydoc, yMap, changes);
-      const stored = yMap.get('state');
+      const element = summarizeMcpElement(noteId, ydoc, yMap);
+      const state = yMap.get('state');
       return {
-        result: { noteId, element: summarizeMcpElement(noteId, ydoc, yMap) },
-        state: typeof stored === 'string' ? stored : null,
+        result: { noteId, element },
+        probe: {
+          html: String(yMap.get('html') ?? ''),
+          state: typeof state === 'string' ? state : null,
+          width: element.bounds.width,
+          height: yMap.get('autoSize') === false ? element.bounds.height : null,
+        },
       };
     });
-    if (changes.html === undefined) {
+    if (changes.html === undefined && changes.htmlEdits === undefined) {
       return result;
     }
-    return {
-      ...result,
-      widgetErrors: await this.probeWidget(
-        changes.html,
-        state,
-        result.element.bounds.width,
-      ),
-    };
+    return { ...result, widgetCheck: await this.probeWidget(probe) };
   }
 
   private async anchorElements(

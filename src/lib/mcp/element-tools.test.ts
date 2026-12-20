@@ -25,6 +25,7 @@ import type {
   McpFileImport,
   McpStrokesCreated,
 } from './types';
+import type { WidgetCheck, WidgetProbeInput } from './widget-probe';
 
 vi.mock('@myelin/editor/pdf-renderer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@myelin/editor/pdf-renderer')>()),
@@ -542,15 +543,25 @@ describe('MCP element write tools', () => {
   });
 
   describe('widgets', () => {
-    const html = '<button>Count</button><script>myelin.getState()</script>';
+    const html =
+      '<title>Counter</title><button>Count</button><script>myelin.getState()</script>';
+    const check: WidgetCheck = {
+      errors: ['ReferenceError: x is not defined'],
+      logs: [],
+      contentHeight: 40,
+      text: 'Count',
+      warnings: [],
+    };
 
-    function widgetWriter(repository: TestRepository) {
-      const probeWidget = vi.fn(async () => [
-        'ReferenceError: x is not defined',
-      ]);
+    function widgetWriter(
+      repository: TestRepository,
+      readPathArgument?: () => Promise<Uint8Array>,
+    ) {
+      const probeWidget = vi.fn(async (_input: WidgetProbeInput) => check);
       const service = new McpToolService({
         repository,
         allowDirectWrites: () => true,
+        readPathArgument,
         probeWidget,
       });
       return { service, probeWidget };
@@ -568,10 +579,13 @@ describe('MCP element write tools', () => {
         width: 500,
       })) as McpElementWriteResult;
 
-      expect(created.widgetErrors).toEqual([
-        'ReferenceError: x is not defined',
-      ]);
-      expect(probeWidget).toHaveBeenCalledWith(html, null, 500);
+      expect(created.widgetCheck).toEqual(check);
+      expect(probeWidget).toHaveBeenCalledWith({
+        html,
+        state: null,
+        width: 500,
+        height: null,
+      });
       expect(created.element).toMatchObject({
         kind: 'widget',
         bounds: { x: 100, y: 200, width: 500 },
@@ -580,8 +594,12 @@ describe('MCP element write tools', () => {
         elements: Record<string, unknown>[];
       };
       const listed = note.elements.find((e) => e.id === created.element.id);
-      expect(listed).toMatchObject({ kind: 'widget', reader: 'read_element' });
-      expect(JSON.stringify(listed)).not.toContain('Count');
+      expect(listed).toMatchObject({
+        kind: 'widget',
+        title: 'Counter',
+        reader: 'read_element',
+      });
+      expect(JSON.stringify(listed)).not.toContain('<button>');
       await expect(
         service.callTool('read_element', {
           noteId,
@@ -606,7 +624,7 @@ describe('MCP element write tools', () => {
         elementId,
         state: { count: 3 },
       })) as McpElementWriteResult;
-      expect(stateOnly.widgetErrors).toBeUndefined();
+      expect(stateOnly.widgetCheck).toBeUndefined();
       await expect(
         service.callTool('read_element', { noteId, elementId }),
       ).resolves.toMatchObject({ state: { count: 3 } });
@@ -616,14 +634,92 @@ describe('MCP element write tools', () => {
         elementId,
         html: '<p>v2</p>',
       });
-      expect(probeWidget).toHaveBeenLastCalledWith(
-        '<p>v2</p>',
-        '{"count":3}',
-        640,
-      );
+      expect(probeWidget).toHaveBeenLastCalledWith({
+        html: '<p>v2</p>',
+        state: '{"count":3}',
+        width: 640,
+        height: null,
+      });
       await expect(
         service.callTool('read_element', { noteId, elementId }),
       ).resolves.toMatchObject({ html: '<p>v2</p>', state: { count: 3 } });
+    });
+
+    it('applies htmlEdits to the stored HTML, all or nothing, and checks the result', async () => {
+      const { repository, noteId } = await createNote();
+      const { service, probeWidget } = widgetWriter(repository);
+      const created = (await service.callTool('create_widget', {
+        noteId,
+        html,
+        x: 0,
+        y: 0,
+      })) as McpElementWriteResult;
+      const elementId = created.element.id;
+
+      await expect(
+        service.callTool('update_element', {
+          noteId,
+          elementId,
+          htmlEdits: [
+            { oldText: '<button>Count', newText: '<button>Tally' },
+            { oldText: 'missing', newText: 'x' },
+          ],
+        }),
+      ).rejects.toThrow('htmlEdits[1].oldText was not found');
+      await expect(
+        service.callTool('update_element', {
+          noteId,
+          elementId,
+          htmlEdits: [{ oldText: 'Count', newText: 'Tally' }],
+        }),
+      ).rejects.toThrow('matches more than once');
+      await expect(
+        service.callTool('read_element', { noteId, elementId }),
+      ).resolves.toMatchObject({ html });
+
+      const edited = (await service.callTool('update_element', {
+        noteId,
+        elementId,
+        height: 300,
+        htmlEdits: [
+          { oldText: '<button>Count', newText: '<button>Add' },
+          { oldText: '<title>Counter', newText: '<title>Adder' },
+        ],
+      })) as McpElementWriteResult;
+      const expected =
+        '<title>Adder</title><button>Add</button><script>myelin.getState()</script>';
+      expect(edited.widgetCheck).toEqual(check);
+      expect(probeWidget).toHaveBeenLastCalledWith({
+        html: expected,
+        state: null,
+        width: 640,
+        height: 300,
+      });
+      await expect(
+        service.callTool('read_element', { noteId, elementId }),
+      ).resolves.toMatchObject({ html: expected, title: 'Adder' });
+    });
+
+    it('creates a widget from an HTML file named by path', async () => {
+      const { repository, noteId } = await createNote();
+      const fileHtml = '<p>Café</p>';
+      const { service } = widgetWriter(repository, async () =>
+        new TextEncoder().encode(fileHtml),
+      );
+
+      const created = (await service.callTool('create_widget', {
+        noteId,
+        path: '/tmp/widget.html',
+        x: 0,
+        y: 0,
+      })) as McpElementWriteResult;
+
+      await expect(
+        service.callTool('read_element', {
+          noteId,
+          elementId: created.element.id,
+        }),
+      ).resolves.toMatchObject({ html: fileHtml });
     });
 
     it('rejects oversized HTML and state without writing', async () => {

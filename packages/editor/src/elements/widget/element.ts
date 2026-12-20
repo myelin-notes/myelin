@@ -9,11 +9,12 @@ import { AnchorableElement } from '../anchorable-element';
 import { type ResizeHandle, ResizeHandles } from '../drawable-element';
 import { ElementType } from '../element-type';
 import {
-  currentWidgetTheme,
   utf8ByteLength,
   WIDGET_MAX_STATE_BYTES,
-  type WidgetTheme,
+  type WidgetAppearance,
+  widgetAppearance,
   widgetRenderMessage,
+  widgetThemeMessage,
 } from './protocol';
 import { WidgetStateSync } from './state-sync';
 
@@ -23,7 +24,8 @@ export const WIDGET_CHROME_HEIGHT = 16;
 /** Card height before the frame reports its content height. */
 export const WIDGET_DEFAULT_HEIGHT = 400 + WIDGET_CHROME_HEIGHT;
 const MIN_FRAME_HEIGHT = 24;
-const MAX_FRAME_HEIGHT = 800;
+/** Tallest a fitted frame grows; taller content scrolls inside it. */
+export const WIDGET_MAX_FRAME_HEIGHT = 800;
 const MIN_WIDTH = 160;
 const MIN_HEIGHT = WIDGET_CHROME_HEIGHT + MIN_FRAME_HEIGHT;
 
@@ -43,7 +45,7 @@ export class WidgetElement extends AnchorableElement {
   private _card: HTMLDivElement | null = null;
   private _frame: HTMLIFrameElement | null = null;
   private _themeUnsubscribe: (() => void) | null = null;
-  private _theme: WidgetTheme = 'light';
+  private _appearance: WidgetAppearance = { theme: 'light', tokens: {} };
 
   private readonly _state = new WidgetStateSync(
     (state) => {
@@ -67,7 +69,7 @@ export class WidgetElement extends AnchorableElement {
     const data = event.data;
     if (data?.type === 'ready') {
       frameWindow.postMessage(
-        widgetRenderMessage(this._html, this._state.value, this._theme),
+        widgetRenderMessage(this._html, this._state.value, this._appearance),
         '*',
       );
     } else if (data?.type === 'height' && typeof data.height === 'number') {
@@ -240,17 +242,20 @@ export class WidgetElement extends AnchorableElement {
     host.appendChild(root);
     this._root = root;
     this._card = card;
-    this._theme = currentWidgetTheme();
+    this._appearance = widgetAppearance();
     window.addEventListener('message', this._handleMessage);
     this._themeUnsubscribe = onCanvasThemeChange(() => {
-      const theme = currentWidgetTheme();
-      if (theme === this._theme) {
+      const appearance = widgetAppearance();
+      if (JSON.stringify(appearance) === JSON.stringify(this._appearance)) {
         return;
       }
-      this._theme = theme;
+      this._appearance = appearance;
       if (this._frame) {
-        this._frame.style.colorScheme = theme;
-        this._frame.contentWindow?.postMessage({ type: 'theme', theme }, '*');
+        this._frame.style.colorScheme = appearance.theme;
+        this._frame.contentWindow?.postMessage(
+          widgetThemeMessage(appearance),
+          '*',
+        );
       }
     });
     this.reloadFrame();
@@ -270,7 +275,7 @@ export class WidgetElement extends AnchorableElement {
     frame.sandbox.add('allow-scripts');
     frame.title = getMessages().canvas.widget.title;
     // Matching the frame's color-scheme keeps its background transparent over the card.
-    frame.style.colorScheme = this._theme;
+    frame.style.colorScheme = this._appearance.theme;
     frame.src = frameUrl;
     this._card.appendChild(frame);
     this._frame = frame;
@@ -282,7 +287,7 @@ export class WidgetElement extends AnchorableElement {
     }
     const frameHeight = Math.min(
       Math.max(contentHeight, MIN_FRAME_HEIGHT),
-      MAX_FRAME_HEIGHT,
+      WIDGET_MAX_FRAME_HEIGHT,
     );
     const height = frameHeight + WIDGET_CHROME_HEIGHT;
     if (height === this._height) {

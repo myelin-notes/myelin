@@ -217,6 +217,34 @@ function widgetStateJson(state: unknown): string | null {
   return json;
 }
 
+function asStoredString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function applyHtmlEdits(
+  html: string,
+  edits: { oldText: string; newText: string }[],
+): string {
+  return edits.reduce((current, edit, index) => {
+    const first = current.indexOf(edit.oldText);
+    if (first === -1) {
+      throw new Error(
+        `htmlEdits[${index}].oldText was not found in the widget HTML${index > 0 ? ' after the earlier edits' : ''}. It must match exactly, including whitespace; read_element shows the HTML. Nothing was changed.`,
+      );
+    }
+    if (current.indexOf(edit.oldText, first + 1) !== -1) {
+      throw new Error(
+        `htmlEdits[${index}].oldText matches more than once in the widget HTML; include more surrounding text so it matches once. Nothing was changed.`,
+      );
+    }
+    return (
+      current.slice(0, first) +
+      edit.newText +
+      current.slice(first + edit.oldText.length)
+    );
+  }, html);
+}
+
 export function insertWidget(
   ydoc: YDocManager,
   input: {
@@ -286,6 +314,8 @@ export interface McpElementChanges {
   text?: string;
   latex?: string;
   html?: string;
+  /** Find-and-replace on the stored HTML, applied in order, all or nothing. */
+  htmlEdits?: { oldText: string; newText: string }[];
   /** Any JSON value; null clears it. */
   state?: unknown;
   fontSize?: number;
@@ -311,7 +341,15 @@ const EDITABLE_FIELDS: Partial<
   [ElementType.IMAGE]: ['x', 'y', 'width'],
   [ElementType.PDF]: ['x', 'y', 'width'],
   [ElementType.STROKE]: ['x', 'y'],
-  [ElementType.WIDGET]: ['x', 'y', 'width', 'height', 'html', 'state'],
+  [ElementType.WIDGET]: [
+    'x',
+    'y',
+    'width',
+    'height',
+    'html',
+    'htmlEdits',
+    'state',
+  ],
 };
 
 function updateTextContent(
@@ -418,8 +456,15 @@ export function updateElement(
     );
   }
 
-  if (changes.html !== undefined) {
-    assertWidgetHtmlSize(changes.html);
+  if (changes.html !== undefined && changes.htmlEdits !== undefined) {
+    throw new Error('Pass html or htmlEdits, not both. Nothing was changed.');
+  }
+  const html =
+    changes.htmlEdits !== undefined
+      ? applyHtmlEdits(asStoredString(yMap.get('html')), changes.htmlEdits)
+      : changes.html;
+  if (html !== undefined) {
+    assertWidgetHtmlSize(html);
   }
   const stateJson =
     changes.state !== undefined ? widgetStateJson(changes.state) : undefined;
@@ -428,8 +473,8 @@ export function updateElement(
     if (type === ElementType.TEXT) {
       updateTextContent(yMap, changes);
     }
-    if (changes.html !== undefined) {
-      yMap.set('html', changes.html);
+    if (html !== undefined) {
+      yMap.set('html', html);
     }
     if (stateJson !== undefined) {
       yMap.set('state', stateJson);

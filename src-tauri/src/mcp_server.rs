@@ -24,7 +24,12 @@ const MCP_EVENT_TOOL_CALL: &str = "mcp-tool-call";
 const MCP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 /// Tools whose `path` argument names a local file for the frontend to embed.
-const MCP_FILE_TOOLS: &[&str] = &["create_image", "create_pdf"];
+const MCP_FILE_TOOLS: &[&str] = &[
+    "create_image",
+    "create_pdf",
+    "create_widget",
+    "update_element",
+];
 const MAX_MCP_FILE_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Clone)]
