@@ -84,10 +84,11 @@ import type {
   McpToolDefinition,
 } from './types';
 import { WIDGET_GUIDE } from './widget-guide';
-import type {
-  WidgetCheck,
-  WidgetProbe,
-  WidgetProbeInput,
+import {
+  type WidgetCheck,
+  type WidgetProbe,
+  type WidgetProbeInput,
+  widgetProbeInput,
 } from './widget-probe';
 
 type ToolHandler = (args: unknown) => Promise<unknown>;
@@ -2059,23 +2060,15 @@ export class McpToolService {
     if (html === undefined) {
       throw new Error('create_widget needs html or path.');
     }
-    const result = await this.editNote(noteId, (ydoc) => ({
-      noteId,
-      element: summarizeMcpElement(
-        noteId,
-        ydoc,
-        insertWidget(ydoc, { html, x, y, width, height }),
-      ),
-    }));
-    return {
-      ...result,
-      widgetCheck: await this.probeWidget({
-        html,
-        state: null,
-        width: result.element.bounds.width,
-        height: height === undefined ? null : result.element.bounds.height,
-      }),
-    };
+    const { result, probe } = await this.editNote(noteId, (ydoc) => {
+      const yMap = insertWidget(ydoc, { html, x, y, width, height });
+      const element = summarizeMcpElement(noteId, ydoc, yMap);
+      return {
+        result: { noteId, element },
+        probe: widgetProbeInput(yMap, element.bounds),
+      };
+    });
+    return { ...result, widgetCheck: await this.probeWidget(probe) };
   }
 
   /** The `html` argument, or the file named by `path`; undefined when neither is given. */
@@ -2249,25 +2242,21 @@ export class McpToolService {
       state: input.state,
       ...textStyleArgs(input),
     };
+    // Only widgets accept these, so a changed HTML means a widget to check.
+    const htmlChanged =
+      changes.html !== undefined || changes.htmlEdits !== undefined;
     const { result, probe } = await this.editNote(noteId, (ydoc) => {
       const yMap = findElementMap(ydoc, elementId);
       updateElement(ydoc, yMap, changes);
       const element = summarizeMcpElement(noteId, ydoc, yMap);
-      const state = yMap.get('state');
       return {
         result: { noteId, element },
-        probe: {
-          html: String(yMap.get('html') ?? ''),
-          state: typeof state === 'string' ? state : null,
-          width: element.bounds.width,
-          height: yMap.get('autoSize') === false ? element.bounds.height : null,
-        },
+        probe: htmlChanged ? widgetProbeInput(yMap, element.bounds) : null,
       };
     });
-    if (changes.html === undefined && changes.htmlEdits === undefined) {
-      return result;
-    }
-    return { ...result, widgetCheck: await this.probeWidget(probe) };
+    return probe
+      ? { ...result, widgetCheck: await this.probeWidget(probe) }
+      : result;
   }
 
   private async anchorElements(

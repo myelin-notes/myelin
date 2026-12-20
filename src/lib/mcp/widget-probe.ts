@@ -1,3 +1,4 @@
+import type * as Y from 'yjs';
 import {
   type FrameReport,
   listenToFrame,
@@ -13,6 +14,7 @@ import {
   type WidgetTheme,
   widgetAppearance,
 } from '@myelin/editor/elements/widget/protocol';
+import type { McpBounds } from './types';
 
 /** What loading a widget off-screen revealed; returned to the agent as `widgetCheck`. */
 export interface WidgetCheck {
@@ -37,6 +39,21 @@ export interface WidgetProbeInput {
 }
 
 export type WidgetProbe = (input: WidgetProbeInput) => Promise<WidgetCheck>;
+
+/** What the probe should load for a stored widget whose canvas bounds are `bounds`. */
+export function widgetProbeInput(
+  yMap: Y.Map<unknown>,
+  bounds: McpBounds,
+): WidgetProbeInput {
+  const html = yMap.get('html');
+  const state = yMap.get('state');
+  return {
+    html: typeof html === 'string' ? html : '',
+    state: typeof state === 'string' ? state : null,
+    width: bounds.width,
+    height: yMap.get('autoSize') === false ? bounds.height : null,
+  };
+}
 
 interface ThemeRun {
   theme: WidgetTheme;

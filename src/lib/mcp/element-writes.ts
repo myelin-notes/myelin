@@ -241,6 +241,55 @@ function applyHtmlEdits(
   }, html);
 }
 
+/** Widget fields resolved from {@link McpElementChanges}, ready to store. */
+interface WidgetWrites {
+  html?: string;
+  state?: string | null;
+  height?: number;
+}
+
+function prepareWidgetWrites(
+  yMap: Y.Map<unknown>,
+  changes: McpElementChanges,
+): WidgetWrites {
+  if (changes.html !== undefined && changes.htmlEdits !== undefined) {
+    throw new Error('Pass html or htmlEdits, not both. Nothing was changed.');
+  }
+  const currentHtml = yMap.get('html');
+  const html =
+    changes.htmlEdits !== undefined
+      ? applyHtmlEdits(
+          typeof currentHtml === 'string' ? currentHtml : '',
+          changes.htmlEdits,
+        )
+      : changes.html;
+  if (html !== undefined) {
+    assertWidgetHtmlSize(html);
+  }
+  return {
+    html,
+    state:
+      changes.state !== undefined ? widgetStateJson(changes.state) : undefined,
+    height:
+      changes.height !== undefined
+        ? changes.height / Math.abs(numberField(yMap, 'scaleY', 1))
+        : undefined,
+  };
+}
+
+function applyWidgetWrites(yMap: Y.Map<unknown>, writes: WidgetWrites): void {
+  if (writes.html !== undefined) {
+    yMap.set('html', writes.html);
+  }
+  if (writes.state !== undefined) {
+    yMap.set('state', writes.state);
+  }
+  if (writes.height !== undefined) {
+    yMap.set('height', writes.height);
+    yMap.set('autoSize', false);
+  }
+}
+
 export function insertWidget(
   ydoc: YDocManager,
   input: {
@@ -452,39 +501,16 @@ export function updateElement(
     );
   }
 
-  if (changes.html !== undefined && changes.htmlEdits !== undefined) {
-    throw new Error('Pass html or htmlEdits, not both. Nothing was changed.');
-  }
-  const currentHtml = yMap.get('html');
-  const html =
-    changes.htmlEdits !== undefined
-      ? applyHtmlEdits(
-          typeof currentHtml === 'string' ? currentHtml : '',
-          changes.htmlEdits,
-        )
-      : changes.html;
-  if (html !== undefined) {
-    assertWidgetHtmlSize(html);
-  }
-  const stateJson =
-    changes.state !== undefined ? widgetStateJson(changes.state) : undefined;
+  // Validated before the transaction so a bad edit or oversized value changes nothing.
+  const widgetWrites =
+    type === ElementType.WIDGET ? prepareWidgetWrites(yMap, changes) : null;
 
   ydoc.transact(() => {
     if (type === ElementType.TEXT) {
       updateTextContent(yMap, changes);
     }
-    if (html !== undefined) {
-      yMap.set('html', html);
-    }
-    if (stateJson !== undefined) {
-      yMap.set('state', stateJson);
-    }
-    if (changes.height !== undefined) {
-      yMap.set(
-        'height',
-        changes.height / Math.abs(numberField(yMap, 'scaleY', 1)),
-      );
-      yMap.set('autoSize', false);
+    if (widgetWrites) {
+      applyWidgetWrites(yMap, widgetWrites);
     }
     if (changes.latex !== undefined) {
       yMap.set('latex', changes.latex);
