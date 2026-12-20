@@ -1,13 +1,17 @@
 import {
+  type FrameReport,
+  listenToFrame,
+  OUTPUT_FRAME_MAX_HEIGHT,
+  postToFrame,
+} from '@myelin/editor/elements/output-frame';
+import {
   WIDGET_CHROME_HEIGHT,
   WIDGET_DEFAULT_HEIGHT,
-  WIDGET_MAX_FRAME_HEIGHT,
 } from '@myelin/editor/elements/widget/element';
 import {
   currentWidgetTheme,
   type WidgetTheme,
   widgetAppearance,
-  widgetRenderMessage,
 } from '@myelin/editor/elements/widget/protocol';
 
 /** What loading a widget off-screen revealed; returned to the agent as `widgetCheck`. */
@@ -33,19 +37,6 @@ export interface WidgetProbeInput {
 }
 
 export type WidgetProbe = (input: WidgetProbeInput) => Promise<WidgetCheck>;
-
-interface LowContrastSample {
-  text: string;
-  color: string;
-  background: string;
-  ratio: number;
-}
-
-interface FrameReport {
-  text: string;
-  logs: string[];
-  lowContrast: LowContrastSample[];
-}
 
 interface ThemeRun {
   theme: WidgetTheme;
@@ -86,46 +77,46 @@ function probeTheme(
 
     const finish = () => {
       timers.forEach(clearTimeout);
-      window.removeEventListener('message', handleMessage);
+      unsubscribe();
       frame.remove();
       resolve(run);
     };
-    const handleMessage = (event: MessageEvent) => {
-      const frameWindow = frame.contentWindow;
-      if (!frameWindow || event.source !== frameWindow) {
-        return;
+    const unsubscribe = listenToFrame(frame, (message, frameWindow) => {
+      switch (message.type) {
+        case 'ready':
+          if (run.loaded) {
+            return;
+          }
+          run.loaded = true;
+          postToFrame(frameWindow, {
+            type: 'render',
+            html: input.html,
+            widget: { state: input.state, ...widgetAppearance(theme) },
+          });
+          timers.push(
+            setTimeout(() => {
+              postToFrame(frameWindow, { type: 'inspect' });
+              timers.push(setTimeout(finish, REPORT_TIMEOUT_MS));
+            }, SETTLE_MS),
+          );
+          break;
+        case 'height':
+          run.contentHeight = Math.round(message.height);
+          break;
+        case 'report':
+          run.report = message.report;
+          finish();
+          break;
+        case 'error':
+          if (
+            run.errors.length < MAX_ERRORS &&
+            !run.errors.includes(message.message)
+          ) {
+            run.errors.push(message.message);
+          }
+          break;
       }
-      const data = event.data;
-      if (data?.type === 'ready' && !run.loaded) {
-        run.loaded = true;
-        frameWindow.postMessage(
-          widgetRenderMessage(input.html, input.state, widgetAppearance(theme)),
-          '*',
-        );
-        timers.push(
-          setTimeout(() => {
-            frameWindow.postMessage({ type: 'inspect' }, '*');
-            timers.push(setTimeout(finish, REPORT_TIMEOUT_MS));
-          }, SETTLE_MS),
-        );
-      } else if (data?.type === 'height' && typeof data.height === 'number') {
-        run.contentHeight = Math.round(data.height);
-      } else if (data?.type === 'report') {
-        run.report = {
-          text: typeof data.text === 'string' ? data.text : '',
-          logs: Array.isArray(data.logs) ? data.logs.map(String) : [],
-          lowContrast: Array.isArray(data.lowContrast) ? data.lowContrast : [],
-        };
-        finish();
-      } else if (
-        data?.type === 'error' &&
-        typeof data.message === 'string' &&
-        run.errors.length < MAX_ERRORS &&
-        !run.errors.includes(data.message)
-      ) {
-        run.errors.push(data.message);
-      }
-    };
+    });
     timers.push(
       setTimeout(() => {
         if (!run.loaded) {
@@ -134,7 +125,6 @@ function probeTheme(
       }, LOAD_TIMEOUT_MS),
     );
 
-    window.addEventListener('message', handleMessage);
     frame.src = frameUrl;
     document.body.appendChild(frame);
   });
@@ -153,7 +143,7 @@ function sizeWarnings(
       `The content is exactly as tall as the frame (${frameHeight}px), so the card cannot fit it: usually height or min-height of 100vh or 100% on html, body, or a wrapper. Let the content set its own height.`,
     ];
   }
-  const visible = fixedHeight ? frameHeight : WIDGET_MAX_FRAME_HEIGHT;
+  const visible = fixedHeight ? frameHeight : OUTPUT_FRAME_MAX_HEIGHT;
   if (contentHeight > visible) {
     return [
       `The content is ${contentHeight}px tall but the card shows ${visible}px, so it scrolls inside the card.`,

@@ -72,20 +72,3 @@ export function widgetAppearance(
   probe?.remove();
   return { theme, tokens: { ...tokens, ...FIXED_TOKENS } };
 }
-
-/**
- * Reply to the output frame's `ready`. The `widget` field installs `window.myelin`, the theme
- * tokens, and error reporting in the frame; `state` is the stored JSON string, or null when the
- * widget has none.
- */
-export function widgetRenderMessage(
-  html: string,
-  state: string | null,
-  appearance: WidgetAppearance,
-) {
-  return { type: 'render', html, widget: { state, ...appearance } };
-}
-
-export function widgetThemeMessage(appearance: WidgetAppearance) {
-  return { type: 'theme', ...appearance };
-}
