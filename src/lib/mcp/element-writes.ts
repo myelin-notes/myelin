@@ -217,10 +217,6 @@ function widgetStateJson(state: unknown): string | null {
   return json;
 }
 
-function asStoredString(value: unknown): string {
-  return typeof value === 'string' ? value : '';
-}
-
 function applyHtmlEdits(
   html: string,
   edits: { oldText: string; newText: string }[],
@@ -459,9 +455,13 @@ export function updateElement(
   if (changes.html !== undefined && changes.htmlEdits !== undefined) {
     throw new Error('Pass html or htmlEdits, not both. Nothing was changed.');
   }
+  const currentHtml = yMap.get('html');
   const html =
     changes.htmlEdits !== undefined
-      ? applyHtmlEdits(asStoredString(yMap.get('html')), changes.htmlEdits)
+      ? applyHtmlEdits(
+          typeof currentHtml === 'string' ? currentHtml : '',
+          changes.htmlEdits,
+        )
       : changes.html;
   if (html !== undefined) {
     assertWidgetHtmlSize(html);

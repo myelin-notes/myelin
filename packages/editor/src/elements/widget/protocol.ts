@@ -86,7 +86,6 @@ export function widgetRenderMessage(
   return { type: 'render', html, widget: { state, ...appearance } };
 }
 
-/** Pushes a theme change into a loaded frame. */
 export function widgetThemeMessage(appearance: WidgetAppearance) {
   return { type: 'theme', ...appearance };
 }
