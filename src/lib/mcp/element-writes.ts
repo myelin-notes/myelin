@@ -29,7 +29,7 @@ import {
   utf8ByteLength,
   WIDGET_MAX_HTML_BYTES,
   WIDGET_MAX_STATE_BYTES,
-} from '@myelin/editor/elements/widget/protocol';
+} from '@myelin/editor/elements/widget/limits';
 import type { PdfPageSize } from '@myelin/editor/pdf-renderer';
 import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import { getMcpElementBounds } from './read-model';

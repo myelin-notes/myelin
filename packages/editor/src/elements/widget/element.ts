@@ -15,11 +15,8 @@ import {
   postToFrame,
 } from '../output-frame';
 import { SizedCardElement } from '../sized-card-element';
-import {
-  WIDGET_MAX_STATE_BYTES,
-  type WidgetAppearance,
-  widgetAppearance,
-} from './protocol';
+import { type WidgetAppearance, widgetAppearance } from './appearance';
+import { WIDGET_MAX_STATE_BYTES } from './limits';
 import { WidgetStateSync } from './state-sync';
 
 export const WIDGET_DEFAULT_WIDTH = 640;

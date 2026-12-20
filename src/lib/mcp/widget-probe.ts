@@ -6,15 +6,15 @@ import {
   postToFrame,
 } from '@myelin/editor/elements/output-frame';
 import {
+  currentWidgetTheme,
+  type WidgetTheme,
+  widgetAppearance,
+} from '@myelin/editor/elements/widget/appearance';
+import {
   WIDGET_CHROME_HEIGHT,
   WIDGET_DEFAULT_HEIGHT,
 } from '@myelin/editor/elements/widget/element';
-import {
-  currentWidgetTheme,
-  WIDGET_MAX_STATE_BYTES,
-  type WidgetTheme,
-  widgetAppearance,
-} from '@myelin/editor/elements/widget/protocol';
+import { WIDGET_MAX_STATE_BYTES } from '@myelin/editor/elements/widget/limits';
 import type { McpBounds } from './types';
 
 /** What loading a widget off-screen revealed; returned to the agent as `widgetCheck`. */

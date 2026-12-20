@@ -1,8 +1,5 @@
-import {
-  utf8ByteLength,
-  WIDGET_MAX_STATE_BYTES,
-  type WidgetAppearance,
-} from './widget/protocol';
+import type { WidgetAppearance } from './widget/appearance';
+import { utf8ByteLength, WIDGET_MAX_STATE_BYTES } from './widget/limits';
 
 /** Frame heights in world px: the least a frame shrinks to, and the most it grows before scrolling. */
 export const OUTPUT_FRAME_MIN_HEIGHT = 24;

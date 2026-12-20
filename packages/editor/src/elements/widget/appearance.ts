@@ -1,8 +1,3 @@
-/** Largest widget HTML accepted, in UTF-8 bytes. It lives inline in the note's Yjs doc. */
-export const WIDGET_MAX_HTML_BYTES = 256 * 1024;
-/** Largest widget state, in UTF-8 bytes of its JSON. */
-export const WIDGET_MAX_STATE_BYTES = 64 * 1024;
-
 export type WidgetTheme = 'light' | 'dark';
 
 /** The theme and the `--myelin-*` CSS variables the frame defines on its root. */
@@ -36,10 +31,6 @@ const FIXED_TOKENS: Record<string, string> = {
   '--myelin-font-mono': 'ui-monospace, "SF Mono", Menlo, monospace',
   '--myelin-radius': '8px',
 };
-
-export function utf8ByteLength(text: string): number {
-  return new TextEncoder().encode(text).length;
-}
 
 export function currentWidgetTheme(): WidgetTheme {
   return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
