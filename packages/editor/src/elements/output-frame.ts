@@ -18,6 +18,10 @@ export function fitOutputFrameHeight(contentHeight: number): number {
 export interface WidgetFrameInit extends WidgetAppearance {
   /** The stored JSON string, or null when the widget has none. */
   state: string | null;
+  /** `myelin.setState` rejects state larger than this, in UTF-8 bytes of its JSON. */
+  maxStateBytes: number;
+  /** Also install the inspector that answers `inspect`. Only the off-screen probe sets it. */
+  inspect?: boolean;
 }
 
 export interface LowContrastSample {

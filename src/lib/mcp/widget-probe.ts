@@ -11,6 +11,7 @@ import {
 } from '@myelin/editor/elements/widget/element';
 import {
   currentWidgetTheme,
+  WIDGET_MAX_STATE_BYTES,
   type WidgetTheme,
   widgetAppearance,
 } from '@myelin/editor/elements/widget/protocol';
@@ -108,7 +109,12 @@ function probeTheme(
           postToFrame(frameWindow, {
             type: 'render',
             html: input.html,
-            widget: { state: input.state, ...widgetAppearance(theme) },
+            widget: {
+              state: input.state,
+              maxStateBytes: WIDGET_MAX_STATE_BYTES,
+              inspect: true,
+              ...widgetAppearance(theme),
+            },
           });
           timers.push(
             setTimeout(() => {

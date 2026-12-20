@@ -24,10 +24,22 @@
         '}, true);' +
         '})();<\/script>';
 
-      // Widgets only. Serialized into the written document: document.open() erases this window's
-      // listeners, so anything that must outlive the render has to run inside the new document.
-      function widgetRuntime(init) {
-        var MAX_STATE_BYTES = 65536;
+      // Widgets only. Each is serialized into the written document: document.open() erases this
+      // window's listeners, so anything that must outlive the render has to run inside it.
+      // formatArgs is passed to the others as source, since serialized functions share no scope.
+      function formatArgs(args) {
+        return Array.prototype.map.call(args, function (value) {
+          if (typeof value === 'string') return value;
+          if (value instanceof Error) return String(value);
+          try {
+            return JSON.stringify(value);
+          } catch (e) {
+            return String(value);
+          }
+        }).join(' ');
+      }
+
+      function widgetRuntime(init, format) {
         var state = init.state === null ? null : JSON.parse(init.state);
         var listeners = [];
         var themeListeners = [];
@@ -48,20 +60,70 @@
             ':where(:root){' + vars + 'color:var(--myelin-text);font:14px/1.5 var(--myelin-font);}' +
             ':where(a){color:var(--myelin-link);}';
         };
-        var format = function (args) {
-          return Array.prototype.map.call(args, function (value) {
-            if (typeof value === 'string') return value;
-            if (value instanceof Error) return String(value);
-            try {
-              return JSON.stringify(value);
-            } catch (e) {
-              return String(value);
-            }
-          }).join(' ');
-        };
         var report = function (message) {
           parent.postMessage({ type: 'error', message: String(message).slice(0, 2000) }, '*');
         };
+        var api = {
+          theme: init.theme,
+          getState: function () {
+            return copy(state);
+          },
+          setState: function (next) {
+            var json = JSON.stringify(next === undefined ? null : next);
+            if (new TextEncoder().encode(json).length > init.maxStateBytes) {
+              throw new Error('myelin.setState: state is over ' + init.maxStateBytes / 1024 + ' KiB as JSON; nothing was saved.');
+            }
+            state = JSON.parse(json);
+            parent.postMessage({ type: 'setState', state: json }, '*');
+          },
+          onState: function (callback) {
+            listeners.push(callback);
+            return function () {
+              listeners = listeners.filter(function (l) { return l !== callback; });
+            };
+          },
+          onTheme: function (callback) {
+            themeListeners.push(callback);
+            return function () {
+              themeListeners = themeListeners.filter(function (l) { return l !== callback; });
+            };
+          },
+        };
+        window.myelin = api;
+        applyTheme(init.theme, init.tokens);
+        addEventListener('message', function (event) {
+          var data = event.data;
+          if (event.source !== parent || !data) return;
+          if (data.type === 'state') {
+            state = data.state === null ? null : JSON.parse(data.state);
+            listeners.forEach(function (callback) { callback(copy(state)); });
+          } else if (data.type === 'theme') {
+            applyTheme(data.theme, data.tokens);
+            themeListeners.forEach(function (callback) { callback(data.theme); });
+          }
+        });
+        addEventListener('error', function (event) {
+          var target = event.target;
+          if (target && target.tagName === 'SCRIPT' && target.src) {
+            report("Couldn't load script " + target.src);
+          } else if (event.message) {
+            report(event.message + (event.lineno ? ' (line ' + event.lineno + ')' : ''));
+          }
+        }, true);
+        addEventListener('unhandledrejection', function (event) {
+          var reason = event.reason;
+          report('Unhandled rejection: ' + (reason && reason.message ? reason.message : reason));
+        });
+        var consoleError = console.error;
+        console.error = function () {
+          report(format(arguments));
+          return consoleError.apply(console, arguments);
+        };
+      }
+
+      // Probe only: records console output and checks text contrast for widgetCheck. Never
+      // injected into a widget on the canvas.
+      function widgetInspector(format) {
         var logs = [];
         ['log', 'info', 'warn'].forEach(function (level) {
           var original = console[level];
@@ -113,7 +175,7 @@
         // Visible text below 3:1 against what is behind it: unreadable, not merely below AA.
         var lowContrast = function () {
           var surface = rgba(getComputedStyle(document.documentElement).getPropertyValue('--myelin-surface'));
-          var backdrop = api.theme === 'dark' ? [0, 0, 0, 1] : [255, 255, 255, 1];
+          var backdrop = window.myelin.theme === 'dark' ? [0, 0, 0, 1] : [255, 255, 255, 1];
           surface = surface ? over(surface, backdrop) : backdrop;
           var found = [];
           var seen = new Set();
@@ -139,69 +201,15 @@
           }
           return found;
         };
-        var api = {
-          theme: init.theme,
-          getState: function () {
-            return copy(state);
-          },
-          setState: function (next) {
-            var json = JSON.stringify(next === undefined ? null : next);
-            if (new TextEncoder().encode(json).length > MAX_STATE_BYTES) {
-              throw new Error('myelin.setState: state is over 64 KiB as JSON; nothing was saved.');
-            }
-            state = JSON.parse(json);
-            parent.postMessage({ type: 'setState', state: json }, '*');
-          },
-          onState: function (callback) {
-            listeners.push(callback);
-            return function () {
-              listeners = listeners.filter(function (l) { return l !== callback; });
-            };
-          },
-          onTheme: function (callback) {
-            themeListeners.push(callback);
-            return function () {
-              themeListeners = themeListeners.filter(function (l) { return l !== callback; });
-            };
-          },
-        };
-        window.myelin = api;
-        applyTheme(init.theme, init.tokens);
         addEventListener('message', function (event) {
-          var data = event.data;
-          if (event.source !== parent || !data) return;
-          if (data.type === 'state') {
-            state = data.state === null ? null : JSON.parse(data.state);
-            listeners.forEach(function (callback) { callback(copy(state)); });
-          } else if (data.type === 'theme') {
-            applyTheme(data.theme, data.tokens);
-            themeListeners.forEach(function (callback) { callback(data.theme); });
-          } else if (data.type === 'inspect') {
-            parent.postMessage({
-              type: 'report',
-              text: document.body ? document.body.innerText.trim().slice(0, 500) : '',
-              logs: logs,
-              lowContrast: lowContrast(),
-            }, '*');
-          }
+          if (event.source !== parent || !event.data || event.data.type !== 'inspect') return;
+          parent.postMessage({
+            type: 'report',
+            text: document.body ? document.body.innerText.trim().slice(0, 500) : '',
+            logs: logs,
+            lowContrast: lowContrast(),
+          }, '*');
         });
-        addEventListener('error', function (event) {
-          var target = event.target;
-          if (target && target.tagName === 'SCRIPT' && target.src) {
-            report("Couldn't load script " + target.src);
-          } else if (event.message) {
-            report(event.message + (event.lineno ? ' (line ' + event.lineno + ')' : ''));
-          }
-        }, true);
-        addEventListener('unhandledrejection', function (event) {
-          var reason = event.reason;
-          report('Unhandled rejection: ' + (reason && reason.message ? reason.message : reason));
-        });
-        var consoleError = console.error;
-        console.error = function () {
-          report(format(arguments));
-          return consoleError.apply(console, arguments);
-        };
       }
 
       addEventListener('message', function (event) {
@@ -215,10 +223,15 @@
           html = '<!doctype html>' + html;
         }
         var helper = HELPER;
-        if (event.data.widget) {
+        var widget = event.data.widget;
+        if (widget) {
           // `<` escaped so neither value can close the script element early.
-          var init = JSON.stringify(event.data.widget).replace(/</g, '\\u003c');
-          helper += '<script>(' + widgetRuntime.toString() + ')(' + init + ');<\/script>';
+          var init = JSON.stringify(widget).replace(/</g, '\\u003c');
+          var format = formatArgs.toString();
+          helper += '<script>(' + widgetRuntime.toString() + ')(' + init + ', ' + format + ');<\/script>';
+          if (widget.inspect) {
+            helper += '<script>(' + widgetInspector.toString() + ')(' + format + ');<\/script>';
+          }
         }
         var head = /<head(\s[^>]*)?>/i.exec(html);
         if (head) {

@@ -15,7 +15,11 @@ import {
   postToFrame,
 } from '../output-frame';
 import { SizedCardElement } from '../sized-card-element';
-import { type WidgetAppearance, widgetAppearance } from './protocol';
+import {
+  WIDGET_MAX_STATE_BYTES,
+  type WidgetAppearance,
+  widgetAppearance,
+} from './protocol';
 import { WidgetStateSync } from './state-sync';
 
 export const WIDGET_DEFAULT_WIDTH = 640;
@@ -184,7 +188,11 @@ export class WidgetElement extends SizedCardElement {
         postToFrame(frameWindow, {
           type: 'render',
           html: this._html,
-          widget: { state: this._state.value, ...this._appearance },
+          widget: {
+            state: this._state.value,
+            maxStateBytes: WIDGET_MAX_STATE_BYTES,
+            ...this._appearance,
+          },
         });
         break;
       case 'height':
