@@ -87,6 +87,7 @@ describe('MCP element write tools', () => {
     for (const tool of [
       'create_canvas_text',
       'create_latex',
+      'create_widget',
       'create_image',
       'create_pdf',
       'import_file',
@@ -538,5 +539,129 @@ describe('MCP element write tools', () => {
         elementIds: [b.element.id],
       }),
     ).rejects.toThrow('is not a page frame or PDF');
+  });
+
+  describe('widgets', () => {
+    const html = '<button>Count</button><script>myelin.getState()</script>';
+
+    function widgetWriter(repository: TestRepository) {
+      const probeWidget = vi.fn(async () => [
+        'ReferenceError: x is not defined',
+      ]);
+      const service = new McpToolService({
+        repository,
+        allowDirectWrites: () => true,
+        probeWidget,
+      });
+      return { service, probeWidget };
+    }
+
+    it('creates a widget that read_note lists without its HTML and read_element reads in full', async () => {
+      const { repository, noteId } = await createNote();
+      const { service, probeWidget } = widgetWriter(repository);
+
+      const created = (await service.callTool('create_widget', {
+        noteId,
+        html,
+        x: 100,
+        y: 200,
+        width: 500,
+      })) as McpElementWriteResult;
+
+      expect(created.widgetErrors).toEqual([
+        'ReferenceError: x is not defined',
+      ]);
+      expect(probeWidget).toHaveBeenCalledWith(html, null, 500);
+      expect(created.element).toMatchObject({
+        kind: 'widget',
+        bounds: { x: 100, y: 200, width: 500 },
+      });
+      const note = (await service.callTool('read_note', { noteId })) as {
+        elements: Record<string, unknown>[];
+      };
+      const listed = note.elements.find((e) => e.id === created.element.id);
+      expect(listed).toMatchObject({ kind: 'widget', reader: 'read_element' });
+      expect(JSON.stringify(listed)).not.toContain('Count');
+      await expect(
+        service.callTool('read_element', {
+          noteId,
+          elementId: created.element.id,
+        }),
+      ).resolves.toMatchObject({ html, state: null, autoHeight: true });
+    });
+
+    it('writes state, and checks new HTML against the stored state', async () => {
+      const { repository, noteId } = await createNote();
+      const { service, probeWidget } = widgetWriter(repository);
+      const created = (await service.callTool('create_widget', {
+        noteId,
+        html,
+        x: 0,
+        y: 0,
+      })) as McpElementWriteResult;
+      const elementId = created.element.id;
+
+      const stateOnly = (await service.callTool('update_element', {
+        noteId,
+        elementId,
+        state: { count: 3 },
+      })) as McpElementWriteResult;
+      expect(stateOnly.widgetErrors).toBeUndefined();
+      await expect(
+        service.callTool('read_element', { noteId, elementId }),
+      ).resolves.toMatchObject({ state: { count: 3 } });
+
+      await service.callTool('update_element', {
+        noteId,
+        elementId,
+        html: '<p>v2</p>',
+      });
+      expect(probeWidget).toHaveBeenLastCalledWith(
+        '<p>v2</p>',
+        '{"count":3}',
+        640,
+      );
+      await expect(
+        service.callTool('read_element', { noteId, elementId }),
+      ).resolves.toMatchObject({ html: '<p>v2</p>', state: { count: 3 } });
+    });
+
+    it('rejects oversized HTML and state without writing', async () => {
+      const { repository, noteId } = await createNote();
+      const { service, probeWidget } = widgetWriter(repository);
+      const created = (await service.callTool('create_widget', {
+        noteId,
+        html,
+        x: 0,
+        y: 0,
+      })) as McpElementWriteResult;
+      probeWidget.mockClear();
+      const elementId = created.element.id;
+
+      await expect(
+        service.callTool('create_widget', {
+          noteId,
+          html: 'x'.repeat(256 * 1024 + 1),
+          x: 0,
+          y: 0,
+        }),
+      ).rejects.toThrow('limit is 256 KiB');
+      await expect(
+        service.callTool('update_element', {
+          noteId,
+          elementId,
+          html: '<p>new</p>',
+          state: { blob: 'x'.repeat(64 * 1024) },
+        }),
+      ).rejects.toThrow('over 64 KiB');
+
+      expect(probeWidget).not.toHaveBeenCalled();
+      const { ydoc } = await loadMcpNote(repository, noteId);
+      const widgets = ydoc.elements
+        .toArray()
+        .filter((yMap) => yMap.get('type') === ElementType.WIDGET);
+      expect(widgets).toHaveLength(1);
+      expect(widgets[0].get('html')).toBe(html);
+    });
   });
 });

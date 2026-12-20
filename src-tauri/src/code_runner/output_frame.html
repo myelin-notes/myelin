@@ -24,6 +24,74 @@
         '}, true);' +
         '})();<\/script>';
 
+      // Widgets only. Serialized into the written document: document.open() erases this window's
+      // listeners, so anything that must outlive the render has to run inside the new document.
+      function widgetRuntime(init) {
+        var MAX_STATE_BYTES = 65536;
+        var state = init.state === null ? null : JSON.parse(init.state);
+        var listeners = [];
+        var copy = function (value) {
+          return value === null ? null : JSON.parse(JSON.stringify(value));
+        };
+        var applyTheme = function (theme) {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          api.theme = theme;
+        };
+        var report = function (message) {
+          parent.postMessage({ type: 'error', message: String(message).slice(0, 2000) }, '*');
+        };
+        var api = {
+          theme: init.theme,
+          getState: function () {
+            return copy(state);
+          },
+          setState: function (next) {
+            var json = JSON.stringify(next === undefined ? null : next);
+            if (new TextEncoder().encode(json).length > MAX_STATE_BYTES) {
+              throw new Error('myelin.setState: state is over 64 KiB as JSON; nothing was saved.');
+            }
+            state = JSON.parse(json);
+            parent.postMessage({ type: 'setState', state: json }, '*');
+          },
+          onState: function (callback) {
+            listeners.push(callback);
+            return function () {
+              listeners = listeners.filter(function (l) { return l !== callback; });
+            };
+          },
+        };
+        window.myelin = api;
+        applyTheme(init.theme);
+        addEventListener('message', function (event) {
+          var data = event.data;
+          if (event.source !== parent || !data) return;
+          if (data.type === 'state') {
+            state = data.state === null ? null : JSON.parse(data.state);
+            listeners.forEach(function (callback) { callback(copy(state)); });
+          } else if (data.type === 'theme') {
+            applyTheme(data.theme);
+          }
+        });
+        addEventListener('error', function (event) {
+          var target = event.target;
+          if (target && target.tagName === 'SCRIPT' && target.src) {
+            report("Couldn't load script " + target.src);
+          } else if (event.message) {
+            report(event.message + (event.lineno ? ' (line ' + event.lineno + ')' : ''));
+          }
+        }, true);
+        addEventListener('unhandledrejection', function (event) {
+          var reason = event.reason;
+          report('Unhandled rejection: ' + (reason && reason.message ? reason.message : reason));
+        });
+        var consoleError = console.error;
+        console.error = function () {
+          report(Array.prototype.map.call(arguments, String).join(' '));
+          return consoleError.apply(console, arguments);
+        };
+      }
+
       addEventListener('message', function (event) {
         if (event.source !== parent || !event.data || event.data.type !== 'render') {
           return;
@@ -34,13 +102,19 @@
         if (!/^\s*<!doctype/i.test(html)) {
           html = '<!doctype html>' + html;
         }
+        var helper = HELPER;
+        if (event.data.widget) {
+          // `<` escaped so neither value can close the script element early.
+          var init = JSON.stringify(event.data.widget).replace(/</g, '\\u003c');
+          helper += '<script>(' + widgetRuntime.toString() + ')(' + init + ');<\/script>';
+        }
         var head = /<head(\s[^>]*)?>/i.exec(html);
         if (head) {
           var end = head.index + head[0].length;
-          html = html.slice(0, end) + HELPER + html.slice(end);
+          html = html.slice(0, end) + helper + html.slice(end);
         } else {
           var doctype = /^\s*<!doctype[^>]*>/i.exec(html)[0];
-          html = doctype + HELPER + html.slice(doctype.length);
+          html = doctype + helper + html.slice(doctype.length);
         }
         document.open();
         document.write(html);

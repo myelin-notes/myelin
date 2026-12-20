@@ -63,6 +63,11 @@ export interface McpLatexSummary extends McpElementBase {
   latex: string;
 }
 
+/** HTML and state are left to read_element: either can be tens of kilobytes. */
+export interface McpWidgetSummary extends McpElementBase {
+  kind: 'widget';
+}
+
 /** A cluster of nearby ink - a word, line, paragraph, or drawing - with its machine-recognized text. */
 export interface McpInkBlock {
   bounds: McpBounds;
@@ -96,6 +101,7 @@ export type McpIndividualElementSummary =
   | McpImageSummary
   | McpPdfSummary
   | McpLatexSummary
+  | McpWidgetSummary
   | McpUnknownElementSummary;
 
 export type McpNoteElementSummary =
@@ -112,6 +118,11 @@ export type McpElementSummary = McpIndividualElementSummary | McpStrokeSummary;
 export interface McpElementWriteResult {
   noteId: VFSNodeId;
   element: McpElementSummary;
+  /**
+   * Widgets only, when the HTML was written: errors its scripts raised while loading, or null when
+   * this build cannot load widgets to check.
+   */
+  widgetErrors?: string[] | null;
 }
 
 export interface McpStrokeStyle {
@@ -175,6 +186,17 @@ export interface McpLatexContent {
   bounds: McpBounds;
 }
 
+export interface McpWidgetContent {
+  noteId: VFSNodeId;
+  elementId: string;
+  html: string;
+  /** The JSON value the widget last saved with myelin.setState, or null. */
+  state: unknown;
+  /** True while the height follows the content, so `bounds` height is only the initial height. */
+  autoHeight: boolean;
+  bounds: McpBounds;
+}
+
 export interface McpImageContent extends McpImageSummary {
   noteId: VFSNodeId;
 }
@@ -197,6 +219,7 @@ export type McpElementContent =
   | McpPageFrameContent
   | McpCanvasTextContent
   | McpLatexContent
+  | McpWidgetContent
   | McpImageContent
   | McpPdfContent;
 

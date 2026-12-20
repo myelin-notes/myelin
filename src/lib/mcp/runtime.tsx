@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent } from 'react';
 import { toast } from 'sonner';
 import { useMessages } from '@myelin/editor/i18n';
+import { getPlatform } from '@myelin/editor/platform';
 import { Logger } from '@myelin/shared/logger';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -13,6 +14,7 @@ import type {
   McpBridgeToolResponse,
   McpToolContentResult,
 } from './types';
+import { createWidgetProbe } from './widget-probe';
 
 const logger = new Logger('McpRuntime');
 
@@ -80,10 +82,12 @@ export function McpRuntime() {
   });
 
   const handleToolCall = useEffectEvent((payload: McpBridgeToolCallPayload) => {
+    const frameUrl = getPlatform().codeRunner?.outputFrameUrl;
     const service = new McpToolService({
       repository,
       allowDirectWrites: () => allowDirectWrites,
       readPathArgument: () => readRequestFile(payload.requestId),
+      probeWidget: frameUrl ? createWidgetProbe(frameUrl) : undefined,
     });
     trackEvent('mcp_tool_invoked', { tool_name: payload.toolName });
     void service

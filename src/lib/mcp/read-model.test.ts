@@ -92,6 +92,13 @@ async function createRepositoryNote(pdfText?: string[]) {
   ydoc.createElementMap(ElementType.SHAPE, 'shape-1', {});
   ydoc.createElementMap(ElementType.AUDIO, 'audio-1', {});
   ydoc.createElementMap(ElementType.CODE_OUTPUT, 'code-output-1', {});
+  ydoc.createElementMap(ElementType.WIDGET, 'widget-1', {
+    offsetX: 10,
+    offsetY: 20,
+    html: '<p>hi</p>',
+    width: 300,
+    height: 200,
+  });
 
   const noteId = await repository.createFile(
     'MCP Note',
@@ -121,6 +128,7 @@ describe('MCP read model', () => {
       'unknown',
       'unknown',
       'unknown',
+      'widget',
     ]);
     expect(note.elements[0]).toMatchObject({
       kind: 'page-frame',

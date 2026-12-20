@@ -21,6 +21,15 @@ import {
   docFromText,
   textSchema,
 } from '@myelin/editor/elements/text/rich-text';
+import {
+  WIDGET_DEFAULT_HEIGHT,
+  WIDGET_DEFAULT_WIDTH,
+} from '@myelin/editor/elements/widget/element';
+import {
+  utf8ByteLength,
+  WIDGET_MAX_HTML_BYTES,
+  WIDGET_MAX_STATE_BYTES,
+} from '@myelin/editor/elements/widget/protocol';
 import type { PdfPageSize } from '@myelin/editor/pdf-renderer';
 import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import { getMcpElementBounds } from './read-model';
@@ -186,6 +195,53 @@ export function insertPdf(
   );
 }
 
+function assertWidgetHtmlSize(html: string): void {
+  const bytes = utf8ByteLength(html);
+  if (bytes > WIDGET_MAX_HTML_BYTES) {
+    throw new Error(
+      `Widget HTML is ${Math.ceil(bytes / 1024)} KiB; the limit is ${WIDGET_MAX_HTML_BYTES / 1024} KiB. Load libraries from a CDN with <script src> instead of inlining them. Nothing was changed.`,
+    );
+  }
+}
+
+function widgetStateJson(state: unknown): string | null {
+  if (state === null) {
+    return null;
+  }
+  const json = JSON.stringify(state);
+  if (utf8ByteLength(json) > WIDGET_MAX_STATE_BYTES) {
+    throw new Error(
+      `Widget state is over ${WIDGET_MAX_STATE_BYTES / 1024} KiB as JSON. Nothing was changed.`,
+    );
+  }
+  return json;
+}
+
+export function insertWidget(
+  ydoc: YDocManager,
+  input: {
+    html: string;
+    x: number;
+    y: number;
+    width?: number;
+    height?: number;
+  },
+): Y.Map<unknown> {
+  assertWidgetHtmlSize(input.html);
+  return insertElement(
+    ydoc,
+    ElementType.WIDGET,
+    { x: input.x, y: input.y },
+    {
+      html: input.html,
+      state: null,
+      autoSize: input.height === undefined,
+      width: input.width ?? WIDGET_DEFAULT_WIDTH,
+      height: input.height ?? WIDGET_DEFAULT_HEIGHT,
+    },
+  );
+}
+
 export interface McpStrokeInput {
   /** Flat `[x, y, pressure, ...]` in canvas coordinates. */
   points: number[];
@@ -226,8 +282,12 @@ export interface McpElementChanges {
   x?: number;
   y?: number;
   width?: number;
+  height?: number;
   text?: string;
   latex?: string;
+  html?: string;
+  /** Any JSON value; null clears it. */
+  state?: unknown;
   fontSize?: number;
   color?: string;
   fontFamily?: string;
@@ -251,6 +311,7 @@ const EDITABLE_FIELDS: Partial<
   [ElementType.IMAGE]: ['x', 'y', 'width'],
   [ElementType.PDF]: ['x', 'y', 'width'],
   [ElementType.STROKE]: ['x', 'y'],
+  [ElementType.WIDGET]: ['x', 'y', 'width', 'height', 'html', 'state'],
 };
 
 function updateTextContent(
@@ -296,6 +357,10 @@ function updateWidth(yMap: Y.Map<unknown>, width: number): void {
   const scaleX = numberField(yMap, 'scaleX', 1);
   if (type === ElementType.TEXT) {
     yMap.set('boxWidth', width / Math.abs(scaleX));
+    return;
+  }
+  if (type === ElementType.WIDGET) {
+    yMap.set('width', width / Math.abs(scaleX));
     return;
   }
 
@@ -353,9 +418,28 @@ export function updateElement(
     );
   }
 
+  if (changes.html !== undefined) {
+    assertWidgetHtmlSize(changes.html);
+  }
+  const stateJson =
+    changes.state !== undefined ? widgetStateJson(changes.state) : undefined;
+
   ydoc.transact(() => {
     if (type === ElementType.TEXT) {
       updateTextContent(yMap, changes);
+    }
+    if (changes.html !== undefined) {
+      yMap.set('html', changes.html);
+    }
+    if (stateJson !== undefined) {
+      yMap.set('state', stateJson);
+    }
+    if (changes.height !== undefined) {
+      yMap.set(
+        'height',
+        changes.height / Math.abs(numberField(yMap, 'scaleY', 1)),
+      );
+      yMap.set('autoSize', false);
     }
     if (changes.latex !== undefined) {
       yMap.set('latex', changes.latex);

@@ -9,6 +9,7 @@ export enum ElementType {
   AUDIO = 7,
   CODE_OUTPUT = 8,
   FLAG = 9,
+  WIDGET = 10,
 }
 
 /**
@@ -22,5 +23,9 @@ export function isBackgroundElement(type: ElementType): boolean {
 
 /** Opaque DOM cards with live controls, so they sit above the canvas to receive pointer input. */
 export function isCardElement(type: ElementType): boolean {
-  return type === ElementType.AUDIO || type === ElementType.CODE_OUTPUT;
+  return (
+    type === ElementType.AUDIO ||
+    type === ElementType.CODE_OUTPUT ||
+    type === ElementType.WIDGET
+  );
 }

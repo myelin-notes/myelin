@@ -28,6 +28,7 @@ const ANCHORABLE_TYPES = new Set([
   ElementType.AUDIO,
   ElementType.CODE_OUTPUT,
   ElementType.FLAG,
+  ElementType.WIDGET,
 ]);
 
 function numberField(yMap: Y.Map<unknown>, key: string, fallback: number) {

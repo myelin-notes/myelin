@@ -1006,6 +1006,9 @@ const es: typeof en = {
       next: 'Coincidencia siguiente',
       previous: 'Coincidencia anterior',
     },
+    widget: {
+      title: 'Widget',
+    },
     codeOutput: {
       title: 'Salida del código',
       detach: 'Separar del bloque de código',

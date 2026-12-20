@@ -991,6 +991,9 @@ const tr: typeof en = {
       next: 'Sonraki eşleşme',
       previous: 'Önceki eşleşme',
     },
+    widget: {
+      title: 'Widget',
+    },
     codeOutput: {
       title: 'Kod çıktısı',
       detach: 'Kod bloğundan ayır',

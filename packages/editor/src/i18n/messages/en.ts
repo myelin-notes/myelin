@@ -992,6 +992,9 @@ const en = {
       next: 'Next match',
       previous: 'Previous match',
     },
+    widget: {
+      title: 'Widget',
+    },
     codeOutput: {
       title: 'Code output',
       detach: 'Detach from code block',

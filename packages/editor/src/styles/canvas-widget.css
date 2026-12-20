@@ -1,0 +1,48 @@
+/* Agent-authored widget card, stacked above the canvas like the code output card and laid out
+   at world px, GPU-scaled to the zoom. */
+.canvas-widget {
+  position: absolute;
+  transform-origin: 0 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.canvas-widget__card {
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.04),
+    0 8px 24px -8px rgb(var(--shadow-rgb-elevated) / 0.1);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+/* pointer-events: none so drags fall through to the canvas (select/move). Height + the card's
+   borders must equal WIDGET_CHROME_HEIGHT. */
+.canvas-widget__strip {
+  pointer-events: none;
+  flex-shrink: 0;
+  height: 14px;
+  border-bottom: 1px solid var(--border-ghost);
+  box-sizing: border-box;
+}
+
+.canvas-widget__frame {
+  pointer-events: none;
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  border: none;
+  background: transparent;
+}
+
+[data-select-tool] .canvas-widget__frame {
+  pointer-events: auto;
+}

@@ -44,6 +44,7 @@ import {
   insertLatex,
   insertPdf,
   insertStrokes,
+  insertWidget,
   type McpElementChanges,
   type McpStrokeInput,
   updateElement,
@@ -82,6 +83,7 @@ import type {
   McpToolContentResult,
   McpToolDefinition,
 } from './types';
+import type { WidgetProbe } from './widget-probe';
 
 type ToolHandler = (args: unknown) => Promise<unknown>;
 type CanvasNoteSearchResult = NodeSearchResult & { node: VFSFileNode };
@@ -475,7 +477,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'read_element',
     description:
-      'Read one element in full by its id from read_note. A page frame returns its Markdown (what edit_page_frame matches against) and plain text; floating text and LaTeX return their source; an image returns dimensions, crop, and byte size but no pixels - screenshot_canvas its bounds to see it. A PDF returns pageTexts, one string per page; it has no text until its note has been opened in Myelin, and scanned PDFs never do, so when textAvailable is false do not claim to know its contents - screenshot one page instead (about the element height divided by pageCount). Strokes are read with read_strokes.',
+      'Read one element in full by its id from read_note. A page frame returns its Markdown (what edit_page_frame matches against) and plain text; floating text and LaTeX return their source; a widget returns its HTML and the state it saved; an image returns dimensions, crop, and byte size but no pixels - screenshot_canvas its bounds to see it. A PDF returns pageTexts, one string per page; it has no text until its note has been opened in Myelin, and scanned PDFs never do, so when textAvailable is false do not claim to know its contents - screenshot one page instead (about the element height divided by pageCount). Strokes are read with read_strokes.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -819,6 +821,37 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     ),
   },
   {
+    name: 'create_widget',
+    description: [
+      'Add an interactive HTML widget to a canvas note and return it, with widgetErrors: the errors, unhandled rejections, and console.error calls its scripts produced in their first 1.5 seconds. Only load-time errors are reported, so ask the user when something breaks during use.',
+      "The HTML runs in a sandboxed frame on a card the user can move and resize, on every device the note syncs to. Scripts run, and scripts, styles, and fonts can load from https CDNs and fetch can reach https URLs; it cannot reach Myelin, the user's files, cookies, or storage, and forms and popups are blocked.",
+      'The frame reloads whenever the note is opened or its HTML changes, losing everything not saved. Save what the user enters with window.myelin.setState(value), any JSON value up to 64 KiB, and restore it with window.myelin.getState() (null until first saved) on load. Call setState when a change is committed (change, pointerup), not on every input event or animation frame. myelin.onState(callback) receives state changed elsewhere - another device or update_element; the last write replaces the whole value.',
+      "myelin.theme is 'light' or 'dark' and <html data-theme> follows the app. The page is transparent over the card, so style text for both themes.",
+      'screenshot_canvas shows widgets as a blank placeholder; read_element returns the HTML and the saved state, which is how to see what the user did. Change it with update_element, which takes the whole HTML.',
+    ].join(' '),
+    inputSchema: textSchema(
+      {
+        noteId: NOTE_ID_PROPERTY,
+        html: {
+          type: 'string',
+          description:
+            'A complete HTML document or a fragment, up to 256 KiB. Load libraries with <script src> from a CDN rather than inlining them.',
+        },
+        ...positionProperties("the card's top-left corner"),
+        width: {
+          type: 'number',
+          description: 'Card width in canvas pixels. Defaults to 640.',
+        },
+        height: {
+          type: 'number',
+          description:
+            'Fixed card height in canvas pixels, including a 16 pixel drag strip. Omit to fit the content, up to 800 pixels before the widget scrolls.',
+        },
+      },
+      ['noteId', 'html', 'x', 'y'],
+    ),
+  },
+  {
     name: 'create_image',
     description:
       'Add an image file from this computer to a canvas note and return it. Raster formats the system can decode are accepted, such as PNG, JPEG, GIF, and WebP.',
@@ -907,7 +940,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'update_element',
     description:
-      "Change a floating element - text, latex, image, pdf, or stroke - and return it. Pass only the fields to change; a field that does not apply to the element's kind is an error. Page frames are edited with edit_page_frame or replace_page_frame_markdown.",
+      "Change a floating element - text, latex, image, pdf, widget, or stroke - and return it. Pass only the fields to change; a field that does not apply to the element's kind is an error. Page frames are edited with edit_page_frame or replace_page_frame_markdown.",
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -929,7 +962,21 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
         width: {
           type: 'number',
           description:
-            'text: wrap width. image and pdf: displayed width, keeping the aspect ratio.',
+            'text: wrap width. image and pdf: displayed width, keeping the aspect ratio. widget: card width.',
+        },
+        height: {
+          type: 'number',
+          description:
+            'widget only: fixed card height, which stops it fitting the content.',
+        },
+        html: {
+          type: 'string',
+          description:
+            'widget only: replaces the whole HTML and reloads the widget, keeping its state. The result includes widgetErrors from loading it.',
+        },
+        state: {
+          description:
+            'widget only: replaces the saved state with this JSON value, or clears it with null. A loaded widget receives it through myelin.onState.',
         },
         text: {
           type: 'string',
@@ -979,7 +1026,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'delete_elements',
     description:
-      'Permanently delete floating elements - text, latex, image, pdf, or stroke - from one canvas note and return what was removed. Text and LaTeX can be recreated from the result; images, PDFs, and strokes cannot, so confirm with the user before deleting those. Page frames are rejected; use delete_page_frame. Nothing is deleted if any id is invalid.',
+      'Permanently delete floating elements - text, latex, image, pdf, widget, or stroke - from one canvas note and return what was removed. Text and LaTeX can be recreated from the result; images, PDFs, widgets (and the state the user saved in them), and strokes cannot, so confirm with the user before deleting those. Page frames are rejected; use delete_page_frame. Nothing is deleted if any id is invalid.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -1281,6 +1328,8 @@ export class McpToolService {
        * itself, keyed to the request, so the webview never reads a path of its own choosing.
        */
       readPathArgument?: () => Promise<Uint8Array>;
+      /** Loads widget HTML off-screen for its errors; absent where widgets can't run. */
+      probeWidget?: WidgetProbe;
     },
   ) {
     this.allowDirectWrites = options.allowDirectWrites ?? (() => false);
@@ -1315,6 +1364,7 @@ export class McpToolService {
       delete_page_frame: (input) => this.deletePageFrame(input),
       create_canvas_text: (input) => this.createCanvasText(input),
       create_latex: (input) => this.createLatex(input),
+      create_widget: (input) => this.createWidget(input),
       create_image: (input) => this.createImage(input),
       create_pdf: (input) => this.createPdf(input),
       import_file: (input) => this.importFile(input),
@@ -1964,6 +2014,42 @@ export class McpToolService {
     }));
   }
 
+  private async createWidget(args: unknown): Promise<McpElementWriteResult> {
+    this.assertWritesAllowed();
+    const input = objectArg(args);
+    const noteId = requiredString(input, 'noteId');
+    const html = requiredString(input, 'html');
+    const x = requiredNumber(input, 'x');
+    const y = requiredNumber(input, 'y');
+    const width = optionalPositiveNumber(input, 'width');
+    const height = optionalPositiveNumber(input, 'height');
+    const result = await this.editNote(noteId, (ydoc) => ({
+      noteId,
+      element: summarizeMcpElement(
+        noteId,
+        ydoc,
+        insertWidget(ydoc, { html, x, y, width, height }),
+      ),
+    }));
+    return {
+      ...result,
+      widgetErrors: await this.probeWidget(
+        html,
+        null,
+        result.element.bounds.width,
+      ),
+    };
+  }
+
+  // After the write, so the note's session isn't held open while the frame settles.
+  private async probeWidget(
+    html: string,
+    state: string | null,
+    width: number,
+  ): Promise<string[] | null> {
+    return this.options.probeWidget?.(html, state, width) ?? null;
+  }
+
   private async createImage(args: unknown): Promise<McpElementWriteResult> {
     this.assertWritesAllowed();
     const input = objectArg(args);
@@ -2097,15 +2183,33 @@ export class McpToolService {
       x: optionalNumber(input, 'x'),
       y: optionalNumber(input, 'y'),
       width: optionalPositiveNumber(input, 'width'),
+      height: optionalPositiveNumber(input, 'height'),
       text: optionalString(input, 'text'),
       latex: optionalString(input, 'latex'),
+      html: optionalString(input, 'html'),
+      state: input.state,
       ...textStyleArgs(input),
     };
-    return this.editNote(noteId, (ydoc) => {
+    const { result, state } = await this.editNote(noteId, (ydoc) => {
       const yMap = findElementMap(ydoc, elementId);
       updateElement(ydoc, yMap, changes);
-      return { noteId, element: summarizeMcpElement(noteId, ydoc, yMap) };
+      const stored = yMap.get('state');
+      return {
+        result: { noteId, element: summarizeMcpElement(noteId, ydoc, yMap) },
+        state: typeof stored === 'string' ? stored : null,
+      };
     });
+    if (changes.html === undefined) {
+      return result;
+    }
+    return {
+      ...result,
+      widgetErrors: await this.probeWidget(
+        changes.html,
+        state,
+        result.element.bounds.width,
+      ),
+    };
   }
 
   private async anchorElements(
