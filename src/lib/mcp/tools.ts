@@ -1991,22 +1991,31 @@ export class McpToolService {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
     const elementId = requiredString(input, 'elementId');
-    const changes: McpElementChanges = {
-      x: optionalNumber(input, 'x'),
-      y: optionalNumber(input, 'y'),
-      width: optionalPositiveNumber(input, 'width'),
-      text: optionalString(input, 'text'),
-      latex: optionalString(input, 'latex'),
-      ...(await widgetChangeArgs(input, () => this.readPathArgument())),
-      ...textStyleArgs(input),
-    };
-    // Only widgets accept these, so a changed HTML means a widget to check.
-    const htmlChanged =
-      changes.html !== undefined || changes.htmlEdits !== undefined;
-    const { result, probe } = await this.editNote(noteId, (ydoc) => {
+    const { result, probe } = await this.editNote(noteId, async (ydoc) => {
       const yMap = findElementMap(ydoc, elementId);
+      // Checked before reading, so a path sent to the wrong element doesn't read the file first.
+      const readHtmlFile = () => {
+        if (yMap.get('type') !== ElementType.WIDGET) {
+          throw new Error(
+            'path only applies to widget elements. Nothing was changed.',
+          );
+        }
+        return this.readPathArgument();
+      };
+      const changes: McpElementChanges = {
+        x: optionalNumber(input, 'x'),
+        y: optionalNumber(input, 'y'),
+        width: optionalPositiveNumber(input, 'width'),
+        text: optionalString(input, 'text'),
+        latex: optionalString(input, 'latex'),
+        ...(await widgetChangeArgs(input, readHtmlFile)),
+        ...textStyleArgs(input),
+      };
       updateElement(ydoc, yMap, changes);
       const element = summarizeMcpElement(noteId, ydoc, yMap);
+      // Only widgets accept these, so a changed HTML means a widget to check.
+      const htmlChanged =
+        changes.html !== undefined || changes.htmlEdits !== undefined;
       return {
         result: { noteId, element },
         probe: htmlChanged ? widgetProbeInput(yMap, element.bounds) : null,

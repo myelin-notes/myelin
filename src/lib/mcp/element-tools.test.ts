@@ -722,6 +722,27 @@ describe('MCP element write tools', () => {
       ).resolves.toMatchObject({ html: fileHtml });
     });
 
+    it('rejects path on a non-widget element without reading the file', async () => {
+      const { repository, noteId } = await createNote();
+      const readPathArgument = vi.fn(async () => new Uint8Array());
+      const { service } = widgetWriter(repository, readPathArgument);
+      const text = (await service.callTool('create_canvas_text', {
+        noteId,
+        text: 'Hello',
+        x: 0,
+        y: 0,
+      })) as McpElementWriteResult;
+
+      await expect(
+        service.callTool('update_element', {
+          noteId,
+          elementId: text.element.id,
+          path: '/tmp/widget.html',
+        }),
+      ).rejects.toThrow('path only applies to widget elements');
+      expect(readPathArgument).not.toHaveBeenCalled();
+    });
+
     it('rejects oversized HTML and state without writing', async () => {
       const { repository, noteId } = await createNote();
       const { service, probeWidget } = widgetWriter(repository);
