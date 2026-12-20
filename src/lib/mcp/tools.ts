@@ -33,6 +33,19 @@ import {
 } from '@/lib/sync/repo/rename-note-references';
 import { importStoragePath } from '@/pages/library/import/files';
 import { anchorElements } from './anchor-writes';
+import {
+  objectArg,
+  optionalBoolean,
+  optionalNumber,
+  optionalPositiveNumber,
+  optionalString,
+  optionalStringArray,
+  requiredNumber,
+  requiredString,
+  requiredText,
+  requiredTrimmedString,
+  textEditsArg,
+} from './args';
 import { roundBounds } from './bounds';
 import { CODE_RUNNER_GUIDE } from './code-runner-guide';
 import {
@@ -63,6 +76,7 @@ import {
   readMcpPageFrame,
   summarizeMcpElement,
 } from './read-model';
+import { NOTE_ID_PROPERTY, positionProperties, textSchema } from './schema';
 import { clampScreenshotMaxSize, renderMcpScreenshot } from './screenshot';
 import { parseStrokePoints, readMcpStrokes } from './strokes';
 import type {
@@ -84,12 +98,14 @@ import type {
   McpToolDefinition,
 } from './types';
 import { WIDGET_GUIDE } from './widget-guide';
+import { type WidgetProbe, widgetProbeInput } from './widget-probe';
 import {
-  type WidgetCheck,
-  type WidgetProbe,
-  type WidgetProbeInput,
-  widgetProbeInput,
-} from './widget-probe';
+  CREATE_WIDGET_TOOL,
+  createWidgetArgs,
+  READ_WIDGET_GUIDE_TOOL,
+  WIDGET_UPDATE_PROPERTIES,
+  widgetChangeArgs,
+} from './widget-tools';
 
 type ToolHandler = (args: unknown) => Promise<unknown>;
 type CanvasNoteSearchResult = NodeSearchResult & { node: VFSFileNode };
@@ -102,101 +118,6 @@ const CREATE_FRAME_GAP = 48;
 const DEFAULT_STROKE_LIMIT = 200;
 const MAX_STROKE_LIMIT = 2000;
 
-function objectArg(args: unknown): Record<string, unknown> {
-  if (!args || typeof args !== 'object' || Array.isArray(args)) {
-    return {};
-  }
-  return args as Record<string, unknown>;
-}
-
-function optionalString(
-  args: Record<string, unknown>,
-  key: string,
-): string | undefined {
-  const value = args[key];
-  return typeof value === 'string' ? value : undefined;
-}
-
-function requiredString(args: Record<string, unknown>, key: string): string {
-  const value = optionalString(args, key);
-  if (!value) {
-    throw new Error(`Missing required string argument: ${key}`);
-  }
-  return value;
-}
-
-// Unlike requiredString, allows the empty string (e.g. clearing a frame).
-function requiredText(args: Record<string, unknown>, key: string): string {
-  const value = optionalString(args, key);
-  if (value === undefined) {
-    throw new Error(`Missing required string argument: ${key}`);
-  }
-  return value;
-}
-
-function requiredTrimmedString(
-  args: Record<string, unknown>,
-  key: string,
-): string {
-  const value = requiredString(args, key).trim();
-  if (!value) {
-    throw new Error(`Missing required string argument: ${key}`);
-  }
-  return value;
-}
-
-function optionalBoolean(
-  args: Record<string, unknown>,
-  key: string,
-): boolean | undefined {
-  const value = args[key];
-  return typeof value === 'boolean' ? value : undefined;
-}
-
-function optionalStringArray(
-  args: Record<string, unknown>,
-  key: string,
-): string[] | undefined {
-  if (!(key in args)) {
-    return undefined;
-  }
-  const value = args[key];
-  if (!Array.isArray(value)) {
-    throw new Error(`Expected string array argument: ${key}`);
-  }
-  return value.map((item) => {
-    if (typeof item !== 'string') {
-      throw new Error(`Expected string array argument: ${key}`);
-    }
-    return item;
-  });
-}
-
-interface TextEdit {
-  oldText: string;
-  newText: string;
-}
-
-function textEditsArg(
-  args: Record<string, unknown>,
-  key = 'edits',
-): TextEdit[] {
-  const value = args[key];
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(`Expected a non-empty ${key} array`);
-  }
-  return value.map((item, index) => {
-    const { oldText, newText } = objectArg(item);
-    if (typeof oldText !== 'string' || oldText === '') {
-      throw new Error(`${key}[${index}].oldText must be a non-empty string`);
-    }
-    if (typeof newText !== 'string') {
-      throw new Error(`${key}[${index}].newText must be a string`);
-    }
-    return { oldText, newText };
-  });
-}
-
 function countOccurrences(text: string, search: string): number {
   let count = 0;
   for (
@@ -207,35 +128,6 @@ function countOccurrences(text: string, search: string): number {
     count += 1;
   }
   return count;
-}
-
-function optionalNumber(
-  args: Record<string, unknown>,
-  key: string,
-): number | undefined {
-  const value = args[key];
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
-function requiredNumber(args: Record<string, unknown>, key: string): number {
-  const value = optionalNumber(args, key);
-  if (value === undefined) {
-    throw new Error(`Missing required number argument: ${key}`);
-  }
-  return value;
-}
-
-function optionalPositiveNumber(
-  args: Record<string, unknown>,
-  key: string,
-): number | undefined {
-  const value = optionalNumber(args, key);
-  if (value !== undefined && value <= 0) {
-    throw new Error(`${key} must be greater than zero.`);
-  }
-  return value;
 }
 
 function optionalRegion(args: Record<string, unknown>): McpBounds | null {
@@ -321,27 +213,9 @@ function optionalLimit(args: Record<string, unknown>): number {
   return Math.max(1, Math.min(Math.trunc(limit), 200));
 }
 
-function textSchema(
-  properties: Record<string, unknown>,
-  required: string[] = [],
-) {
-  return {
-    type: 'object',
-    properties,
-    required,
-    additionalProperties: false,
-  };
-}
-
 function stringArraySchema(description: string): Record<string, unknown> {
   return { type: 'array', items: { type: 'string' }, description };
 }
-
-const NOTE_ID_PROPERTY = {
-  type: 'string',
-  description:
-    'Canvas note id from search_notes, list_notes, or list_directory; titles are not accepted.',
-};
 
 const PAGE_FRAME_ID_PROPERTY = {
   type: 'string',
@@ -376,19 +250,6 @@ const MARKDOWN_SYNTAX_PROPERTY = {
   description:
     'Page frame body as Markdown. Supported: ATX headings, paragraphs, "- " and "1. " lists (indent nested items by two spaces), "- [ ]" / "- [x]" tasks, blockquotes and "> [!note]" callouts, fenced code blocks (the user can run these; call read_code_runner_guide before writing code meant to run), "$$" math blocks and "$...$" inline math, pipe tables, "---" rules, **bold**, *italic*, <u>underline</u>, ~~strikethrough~~, `code`, [links](url), wiki-style "[[Note Title]]" or "[[Note Title#Page Frame]]" links to other Myelin notes (resolved against note titles at import time), and "![alt](/Folder/image.png)" on its own line to show a library image or video inline - get that line from import_file. Anything else is imported as plain text.',
 };
-
-function positionProperties(subject: string): Record<string, unknown> {
-  return {
-    x: {
-      type: 'number',
-      description: `Canvas x of ${subject} in pixels.`,
-    },
-    y: {
-      type: 'number',
-      description: `Canvas y of ${subject} in pixels; y increases downward.`,
-    },
-  };
-}
 
 const FILE_PATH_PROPERTY = {
   type: 'string',
@@ -579,12 +440,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       'Read everything textual in one note at once: the same inventory as read_note, plus the complete Markdown of every page frame and the full text of every canvas text and LaTeX element. Recognized handwriting is in the stroke-group blocks as in read_note; images add no text, and PDF text is left to read_element. Prefer read_note plus read_element when the note is large, since this response is not paginated or truncated and can be very long.',
     inputSchema: textSchema({ noteId: NOTE_ID_PROPERTY }, ['noteId']),
   },
-  {
-    name: 'read_widget_guide',
-    description:
-      'Return how to write a widget: the window.myelin state API, the theme CSS variables, a template, and the sizing, state, and CDN pitfalls. Call it before create_widget, and before rewriting a widget you did not write in this conversation.',
-    inputSchema: textSchema({}),
-  },
+  READ_WIDGET_GUIDE_TOOL,
   {
     name: 'read_code_runner_guide',
     description:
@@ -835,37 +691,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       ['noteId', 'latex', 'x', 'y'],
     ),
   },
-  {
-    name: 'create_widget',
-    description:
-      "Add an interactive HTML widget to a canvas note and return it with widgetCheck. Call read_widget_guide first: it has the window.myelin state API, the theme CSS variables, a template, and the pitfalls. widgetCheck comes from loading the HTML in both themes: load-time errors, console logs, content height, visible text, and warnings such as sizing that stops the card fitting or unreadable text. Fix what it reports with update_element's htmlEdits.",
-    inputSchema: textSchema(
-      {
-        noteId: NOTE_ID_PROPERTY,
-        html: {
-          type: 'string',
-          description:
-            'A complete HTML document or a fragment, up to 256 KiB. Pass this or path.',
-        },
-        path: {
-          type: 'string',
-          description:
-            'Absolute path to an HTML file on this computer, instead of html. Myelin reads the file itself.',
-        },
-        ...positionProperties("the card's top-left corner"),
-        width: {
-          type: 'number',
-          description: 'Card width in canvas pixels. Defaults to 640.',
-        },
-        height: {
-          type: 'number',
-          description:
-            'Fixed card height in canvas pixels, including a 16 pixel drag strip. Omit to fit the content, up to 800 pixels before the widget scrolls.',
-        },
-      },
-      ['noteId', 'x', 'y'],
-    ),
-  },
+  CREATE_WIDGET_TOOL,
   {
     name: 'create_image',
     description:
@@ -979,38 +805,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
           description:
             'text: wrap width. image and pdf: displayed width, keeping the aspect ratio. widget: card width.',
         },
-        height: {
-          type: 'number',
-          description:
-            'widget only: fixed card height, which stops it fitting the content.',
-        },
-        htmlEdits: {
-          type: 'array',
-          description:
-            'widget only: exact find-and-replace on the HTML, applied in order and all-or-nothing; each oldText must match once. Prefer this to html for anything smaller than a rewrite. Reloads the widget, keeping its state; the result includes widgetCheck.',
-          items: {
-            type: 'object',
-            properties: {
-              oldText: { type: 'string' },
-              newText: { type: 'string' },
-            },
-            required: ['oldText', 'newText'],
-          },
-        },
-        html: {
-          type: 'string',
-          description:
-            'widget only: replaces the whole HTML and reloads the widget, keeping its state. The result includes widgetCheck.',
-        },
-        path: {
-          type: 'string',
-          description:
-            'widget only: absolute path to an HTML file on this computer that replaces the whole HTML, instead of html.',
-        },
-        state: {
-          description:
-            'widget only: replaces the saved state with this JSON value, or clears it with null. A loaded widget receives it through myelin.onState.',
-        },
+        ...WIDGET_UPDATE_PROPERTIES,
         text: {
           type: 'string',
           description:
@@ -2050,54 +1845,23 @@ export class McpToolService {
 
   private async createWidget(args: unknown): Promise<McpElementWriteResult> {
     this.assertWritesAllowed();
-    const input = objectArg(args);
-    const noteId = requiredString(input, 'noteId');
-    const x = requiredNumber(input, 'x');
-    const y = requiredNumber(input, 'y');
-    const width = optionalPositiveNumber(input, 'width');
-    const height = optionalPositiveNumber(input, 'height');
-    const html = await this.widgetHtmlArg(input);
-    if (html === undefined) {
-      throw new Error('create_widget needs html or path.');
-    }
+    const { noteId, ...widget } = await createWidgetArgs(objectArg(args), () =>
+      this.readPathArgument(),
+    );
     const { result, probe } = await this.editNote(noteId, (ydoc) => {
-      const yMap = insertWidget(ydoc, { html, x, y, width, height });
+      const yMap = insertWidget(ydoc, widget);
       const element = summarizeMcpElement(noteId, ydoc, yMap);
       return {
         result: { noteId, element },
         probe: widgetProbeInput(yMap, element.bounds),
       };
     });
-    return { ...result, widgetCheck: await this.probeWidget(probe) };
+    // After editNote, so the note's session isn't held open while the probe frames settle.
+    return {
+      ...result,
+      widgetCheck: (await this.options.probeWidget?.(probe)) ?? null,
+    };
   }
-
-  /** The `html` argument, or the file named by `path`; undefined when neither is given. */
-  private async widgetHtmlArg(
-    input: Record<string, unknown>,
-  ): Promise<string | undefined> {
-    const html = optionalString(input, 'html');
-    const path = optionalString(input, 'path');
-    if (html !== undefined && path !== undefined) {
-      throw new Error('Pass html or path, not both.');
-    }
-    if (path === undefined) {
-      return html;
-    }
-    const bytes = await this.readPathArgument();
-    try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-      throw new Error(`${path} is not UTF-8 text.`);
-    }
-  }
-
-  // After the write, so the note's session isn't held open while the frames settle.
-  private async probeWidget(
-    input: WidgetProbeInput,
-  ): Promise<WidgetCheck | null> {
-    return (await this.options.probeWidget?.(input)) ?? null;
-  }
-
   private async createImage(args: unknown): Promise<McpElementWriteResult> {
     this.assertWritesAllowed();
     const input = objectArg(args);
@@ -2231,15 +1995,9 @@ export class McpToolService {
       x: optionalNumber(input, 'x'),
       y: optionalNumber(input, 'y'),
       width: optionalPositiveNumber(input, 'width'),
-      height: optionalPositiveNumber(input, 'height'),
       text: optionalString(input, 'text'),
       latex: optionalString(input, 'latex'),
-      html: await this.widgetHtmlArg(input),
-      htmlEdits:
-        input.htmlEdits === undefined
-          ? undefined
-          : textEditsArg(input, 'htmlEdits'),
-      state: input.state,
+      ...(await widgetChangeArgs(input, () => this.readPathArgument())),
       ...textStyleArgs(input),
     };
     // Only widgets accept these, so a changed HTML means a widget to check.
@@ -2255,7 +2013,10 @@ export class McpToolService {
       };
     });
     return probe
-      ? { ...result, widgetCheck: await this.probeWidget(probe) }
+      ? {
+          ...result,
+          widgetCheck: (await this.options.probeWidget?.(probe)) ?? null,
+        }
       : result;
   }
 
