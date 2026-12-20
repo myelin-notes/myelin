@@ -12,13 +12,9 @@ import {
 } from '../../page-frame/pm/code-block/run-store';
 import { PM_EDITOR_CLASS } from '../../page-frame/pm/constants';
 import { mapPmRectToScreen } from '../../page-frame/pm/screen-rect';
-import { AnchorableElement } from '../anchorable-element';
-import {
-  type ResizeHandle,
-  ResizeHandles,
-  type SelectionToolbarItem,
-} from '../drawable-element';
+import { ResizeHandles, type SelectionToolbarItem } from '../drawable-element';
 import { ElementType } from '../element-type';
+import { SizedCardElement } from '../sized-card-element';
 import { type CardFitSize, CodeOutputCardView } from './card-view';
 import { trimForStorage } from './output-item';
 
@@ -54,16 +50,12 @@ interface WorldRect {
  * frame (in-memory only — Yjs offset is written on drag), so it follows document edits and frame
  * moves; the first user drag detaches its position for good.
  */
-export class CodeOutputElement extends AnchorableElement {
+export class CodeOutputElement extends SizedCardElement {
   private _frameUuid: string;
   private _blockId: string;
   /** Position only; the block link is severed by `_savedOutput`. */
   private _detached = false;
   private _savedOutput: CodeRunOutput | null = null;
-  /** Size follows content until the user resizes. Fitted sizes stay in memory, like the derived offset. */
-  private _autoSize = true;
-  private _width = CODE_OUTPUT_DEFAULT_WIDTH;
-  private _height = CODE_OUTPUT_DEFAULT_HEIGHT;
 
   private _root: HTMLDivElement | null = null;
   private _reactRoot: Root | null = null;
@@ -74,9 +66,6 @@ export class CodeOutputElement extends AnchorableElement {
   private _anchorWorldRect: WorldRect | null = null;
   private _lastZoom = 1;
   private _dashPhase = 0;
-
-  private _resizeBaseWidth = 0;
-  private _resizeBaseHeight = 0;
 
   private _storeUnsubscribe: (() => void) | null = null;
   private _lastStoreVersion = -1;
@@ -111,7 +100,12 @@ export class CodeOutputElement extends AnchorableElement {
   };
 
   constructor(uuid: string, frameUuid = '', blockId = '') {
-    super(uuid, ElementType.CODE_OUTPUT);
+    super(uuid, ElementType.CODE_OUTPUT, {
+      defaultWidth: CODE_OUTPUT_DEFAULT_WIDTH,
+      defaultHeight: CODE_OUTPUT_DEFAULT_HEIGHT,
+      minWidth: MIN_WIDTH,
+      minHeight: MIN_HEIGHT,
+    });
     this._frameUuid = frameUuid;
     this._blockId = blockId;
   }
@@ -129,9 +123,7 @@ export class CodeOutputElement extends AnchorableElement {
       blockId: this._blockId,
       detached: this._detached,
       savedOutput: this._savedOutput,
-      autoSize: this._autoSize,
-      width: this._width,
-      height: this._height,
+      ...this.sizeYMapProps(),
     };
   }
 
@@ -155,18 +147,8 @@ export class CodeOutputElement extends AnchorableElement {
         this._savedOutput = v as CodeRunOutput | null;
         this.render();
       },
-      autoSize: (v) => {
-        this._autoSize = v !== false;
-      },
-      width: (v) => {
-        this._width = typeof v === 'number' ? v : CODE_OUTPUT_DEFAULT_WIDTH;
-        this.render();
-      },
-      height: (v) => {
-        this._height = typeof v === 'number' ? v : CODE_OUTPUT_DEFAULT_HEIGHT;
-        this.render();
-      },
     });
+    this.bindSizeYFields(yMap);
   }
 
   public override syncFromYMap(keys: Iterable<string>): void {
@@ -241,40 +223,7 @@ export class CodeOutputElement extends AnchorableElement {
       : ResizeHandles.Right | ResizeHandles.Bottom | ResizeHandles.BottomRight;
   }
 
-  public override beginResize(): void {
-    this._resizeBaseWidth = this._width;
-    this._resizeBaseHeight = this._height;
-  }
-
-  // Resize adjusts width/height (text gains room, not size); scale stays 1.
-  public override applyResize(opts: {
-    handle: ResizeHandle;
-    originalScale: Vector2;
-    originalOffset: Vector2;
-    ratioX: number;
-    ratioY: number;
-    anchorWorld: Vector2;
-  }): void {
-    const { handle: h, originalOffset, ratioX, ratioY, anchorWorld } = opts;
-    if (h.scaleX) {
-      this._width = Math.max(MIN_WIDTH, this._resizeBaseWidth * ratioX);
-    }
-    if (h.scaleY) {
-      this._height = Math.max(MIN_HEIGHT, this._resizeBaseHeight * ratioY);
-    }
-    this._autoSize = false;
-    this.syncToYMap({
-      width: this._width,
-      height: this._height,
-      autoSize: false,
-    });
-    const newOffsetX = h.scaleX
-      ? anchorWorld.x - h.anchorPad.x - this._width * h.anchorFx
-      : originalOffset.x;
-    const newOffsetY = h.scaleY
-      ? anchorWorld.y - h.anchorPad.y - this._height * h.anchorFy
-      : originalOffset.y;
-    this.setOffset(newOffsetX, newOffsetY);
+  protected override onCardSizeChanged(): void {
     this.render();
   }
 
@@ -285,16 +234,6 @@ export class CodeOutputElement extends AnchorableElement {
       this.syncToYMap({ detached: true });
     }
   }
-
-  public get localBoundingBox(): DOMRect {
-    return new DOMRect(0, 0, this._width, this._height);
-  }
-
-  protected isOverLocal(x: number, y: number): boolean {
-    return x >= 0 && x <= this._width && y >= 0 && y <= this._height;
-  }
-
-  protected updateBoundingBox(): void {}
 
   // DOM-backed card; the canvas pass only paints the connector spline to the source block.
   protected draw2D(ctx: CanvasRenderingContext2D, deltaTime: number): void {
@@ -420,26 +359,7 @@ export class CodeOutputElement extends AnchorableElement {
     }
 
     const root = this._root ?? this.createRootElement(host);
-    const screen = viewport.worldToScreen({
-      x: this.offset.x,
-      y: this.offset.y,
-    });
-    root.style.left = `${screen.x}px`;
-    root.style.top = `${screen.y}px`;
-    const width = `${this._width}px`;
-    if (root.style.width !== width) {
-      root.style.width = width;
-    }
-    const height = `${this._height}px`;
-    if (root.style.height !== height) {
-      root.style.height = height;
-    }
-    // Layout at world px, GPU-scale to the zoom: the virtualizer's measured row
-    // heights stay zoom-independent (transform doesn't affect offsetHeight).
-    const transform = `scale(${viewport.zoom * this.scale.x}, ${viewport.zoom * this.scale.y})`;
-    if (root.style.transform !== transform) {
-      root.style.transform = transform;
-    }
+    this.placeCardRoot(root, viewport);
     // Mount after the geometry lands: React's first render must see a sized card, or the body's
     // flex height is unconstrained and the card view's initial scroll-to-bottom is a no-op.
     if (!this._reactRoot) {
