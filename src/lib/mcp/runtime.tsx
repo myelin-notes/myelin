@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { trackEvent } from '@/lib/analytics';
 import { useRepository } from '@/lib/sync';
+import { useIsPro } from '@/lib/use-is-pro';
 import { useUserPref } from '@/lib/use-user-pref';
 import { MCP_TOOL_DEFINITIONS, McpToolService } from './tools';
 import type {
@@ -69,8 +70,8 @@ async function respond(
 export function McpRuntime() {
   const repository = useRepository();
   const strings = useMessages();
-  const plan = useUserPref('plan');
-  const enabled = useUserPref('mcpEnabled') && plan === 'pro';
+  const pro = useIsPro();
+  const enabled = useUserPref('mcpEnabled') && pro;
   const port = useUserPref('mcpPort');
   const allowDirectWrites = useUserPref('mcpAllowDirectWrites');
 

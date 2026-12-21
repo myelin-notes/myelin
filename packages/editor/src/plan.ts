@@ -8,12 +8,8 @@ export const PLAN_LIMITS = {
   pro: { flagTypes: 8, penPresets: MAX_PEN_PRESETS, flagsPerNote: Infinity },
 };
 
-export function isPro(): boolean {
-  if (IS_DEV) {
-    return true;
-  }
-
-  return UserPrefs.get('plan') === 'pro';
+export function isPro(plan = UserPrefs.get('plan')): boolean {
+  return IS_DEV || plan === 'pro';
 }
 
 export function planLimit(limit: PlanLimit): number {

@@ -6,6 +6,7 @@ import { UserPrefs } from '@myelin/editor/user-prefs';
 import { Button } from '@myelin/ui/button';
 import { useResettableTimeout } from '@/hooks/use-resettable-timeout';
 import { trackEvent } from '@/lib/analytics';
+import { useIsPro } from '@/lib/use-is-pro';
 import { useUserPref } from '@/lib/use-user-pref';
 import { ToggleRow } from '../components/toggle-row';
 
@@ -14,8 +15,8 @@ const MAX_PORT = 65535;
 
 export function McpSection() {
   const strings = useMessages();
-  const plan = useUserPref('plan');
-  const mcpEnabled = useUserPref('mcpEnabled') && plan === 'pro';
+  const pro = useIsPro();
+  const mcpEnabled = useUserPref('mcpEnabled') && pro;
   const mcpPort = useUserPref('mcpPort');
   const mcpAllowDirectWrites = useUserPref('mcpAllowDirectWrites');
   const [portDraft, setPortDraft] = useState<string | null>(null);
