@@ -27,6 +27,15 @@ These CSS variables are defined on :root and follow the user's theme. Use them i
 
 Canvas-drawn charts (Chart.js, ECharts, a 2D canvas) can't use CSS variables. Read them with getComputedStyle(document.documentElement).getPropertyValue('--myelin-text').trim() and redraw in myelin.onTheme.
 
+## Math
+KaTeX ships with Myelin, the same build notes use, and works offline. Load it with these relative URLs instead of a CDN:
+\`\`\`html
+<link rel="stylesheet" href="katex/katex.min.css">
+<script src="katex/katex.min.js"></script>
+<script src="katex/contrib/auto-render.min.js"></script>
+\`\`\`
+Then katex.render('\\\\frac{a}{b}', el, { throwOnError: false }), or renderMathInElement(document.body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }] }) after the content is in the DOM. Math takes the surrounding text color, so it follows the theme.
+
 ## Template
 \`\`\`html
 <!doctype html>
