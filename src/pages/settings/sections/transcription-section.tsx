@@ -10,6 +10,7 @@ import { Button } from '@myelin/ui/button';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { trackEvent } from '@/lib/analytics';
+import { useIsPro } from '@/lib/use-is-pro';
 import { useUserPref } from '@/lib/use-user-pref';
 
 const logger = new Logger('TranscriptionModels');
@@ -32,7 +33,7 @@ export function TranscriptionSection() {
   const strings = useMessages();
   const sectionStrings = strings.settings.transcription;
   const selectedModel = useUserPref('transcriptionModel');
-  const pro = useUserPref('plan') === 'pro';
+  const pro = useIsPro();
   const [models, setModels] = useState<TranscriptionModelInfo[]>([]);
   const [progress, setProgress] = useState<Record<string, number>>({});
 
