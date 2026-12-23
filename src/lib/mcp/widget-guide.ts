@@ -4,7 +4,7 @@ export const WIDGET_GUIDE = `# Myelin widgets
 A widget is an HTML page on a card in a canvas note. It runs in a sandboxed frame on every device the note syncs to, and reloads whenever the note opens or its HTML changes.
 
 ## The frame
-- Scripts run. Scripts, styles, and fonts load from https CDNs; fetch reaches https URLs.
+- Scripts run. Styles, fonts, and images load from https URLs. On desktop and Android, scripts also load from https CDNs and fetch reaches https URLs. On iPhone and iPad both are blocked: only inline scripts and the bundled libraries below run.
 - It cannot reach Myelin, the user's files, cookies, localStorage, or IndexedDB (they throw). Forms, popups, and alert/confirm/prompt are blocked.
 - The card is 640px wide unless you pass width; lay out to whatever width the frame has. Its height fits the content, up to 800px, then scrolls.
 - The page is transparent over the card. Leave the body background unset.
@@ -35,6 +35,16 @@ KaTeX ships with Myelin, the same build notes use, and works offline. Load it wi
 <script src="katex/contrib/auto-render.min.js"></script>
 \`\`\`
 Then katex.render('\\\\frac{a}{b}', el, { throwOnError: false }), or renderMathInElement(document.body, { delimiters: [{ left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }] }) after the content is in the DOM. Math takes the surrounding text color, so it follows the theme.
+
+## Charts
+Chart.js 4 and Vega 6 (with Vega-Lite 6 and Vega-Embed 7) ship with Myelin and work offline and on every device. Load them with these relative URLs instead of a CDN:
+\`\`\`html
+<script src="chart.js/chart.umd.min.js"></script>
+
+<script src="vega/vega.min.js"></script>
+<script src="vega/vega-lite.min.js"></script>
+<script src="vega/vega-embed.min.js"></script>
+\`\`\`
 
 ## Template
 \`\`\`html
@@ -76,7 +86,7 @@ Then katex.render('\\\\frac{a}{b}', el, { throwOnError: false }), or renderMathI
 ## Pitfalls
 - Do not size html, body, or a wrapper with 100vh or height: 100%. The frame is as tall as the content, so the content then never shrinks or grows and the card stays at its starting height. Give charts, maps, and canvases a fixed pixel height instead (a 320px wrapper for a responsive chart).
 - position: fixed content does not count toward the height.
-- Pin exact CDN versions (https://cdn.jsdelivr.net/npm/chart.js@4.4.1), never @latest or an unversioned URL: the widget reloads for as long as the note exists. CDN scripts also fail offline, so keep core logic inline when it is small.
+- Prefer inline code and the bundled libraries. A CDN script or fetch fails offline and always fails on iPhone and iPad, so tell the user when a widget depends on one. Embed data in the HTML where you can. Pin exact CDN versions (https://cdn.jsdelivr.net/npm/d3@7.9.0), never @latest or an unversioned URL: the widget reloads for as long as the note exists.
 - Keep state small and plain: what the user entered or chose, not derived or rendered data. Code that reads state must tolerate fields missing or added by other versions of the HTML.
 - Give the page a <title>. read_note lists widgets by it.
 

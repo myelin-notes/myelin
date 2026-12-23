@@ -18,7 +18,7 @@
         'addEventListener("error", function (e) {' +
         '  var t = e.target; if (warned || !t || t.tagName !== "SCRIPT" || !t.src) return; warned = true;' +
         '  var note = document.createElement("div");' +
-        '  note.textContent = "Couldn\'t load " + t.src + " — this output may need an internet connection.";' +
+        '  note.textContent = "Couldn\'t load " + t.src + " — this output may need an internet connection, or a desktop device.";' +
         '  note.style.cssText = "font: 12px system-ui, sans-serif; color: #b42318; padding: 6px 0;";' +
         '  (document.body || document.documentElement).prepend(note);' +
         '}, true);' +
@@ -222,6 +222,11 @@
         if (!/^\s*<!doctype/i.test(html)) {
           html = '<!doctype html>' + html;
         }
+        // Altair 6 hardcodes these URLs in its output; the bundled copies work offline and on iOS.
+        html = html.replace(
+          /https:\/\/cdn\.jsdelivr\.net\/npm\/(vega@6|vega-lite@6|vega-embed@7)[\d.]*\?noext/g,
+          function (_, lib) { return 'vega/' + lib.split('@')[0] + '.min.js'; }
+        );
         var helper = HELPER;
         var widget = event.data.widget;
         if (widget) {

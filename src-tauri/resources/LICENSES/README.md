@@ -16,6 +16,15 @@ third-party assets redistributed with Myelin Notes.
 | `scribble-models/ggml-base-q5_1.bin` | `Whisper-MIT.txt` | https://raw.githubusercontent.com/openai/whisper/main/LICENSE |
 | `scribble-models/ggml-base-q5_1.bin` | `WhisperCpp-MIT.txt` | https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/LICENSE |
 
+## Chart libraries
+
+| Bundled asset | License file | Upstream license source |
+| --- | --- | --- |
+| `vega.min.js` | `Vega-BSD-3-Clause.txt` | https://raw.githubusercontent.com/vega/vega/main/LICENSE |
+| `vega-lite.min.js` | `VegaLite-BSD-3-Clause.txt` | https://raw.githubusercontent.com/vega/vega-lite/main/LICENSE |
+| `vega-embed.min.js` | `VegaEmbed-BSD-3-Clause.txt` | https://raw.githubusercontent.com/vega/vega-embed/main/LICENSE |
+| `chart.umd.min.js` | `ChartJs-MIT.txt` | https://raw.githubusercontent.com/chartjs/Chart.js/master/LICENSE.md |
+
 ## Embedding models
 
 | Bundled asset | License file | Upstream license source |
