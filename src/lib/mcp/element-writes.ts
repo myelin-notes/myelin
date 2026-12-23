@@ -21,6 +21,15 @@ import {
   docFromText,
   textSchema,
 } from '@myelin/editor/elements/text/rich-text';
+import {
+  WIDGET_DEFAULT_HEIGHT,
+  WIDGET_DEFAULT_WIDTH,
+} from '@myelin/editor/elements/widget/element';
+import {
+  utf8ByteLength,
+  WIDGET_MAX_HTML_BYTES,
+  WIDGET_MAX_STATE_BYTES,
+} from '@myelin/editor/elements/widget/limits';
 import type { PdfPageSize } from '@myelin/editor/pdf-renderer';
 import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import { getMcpElementBounds } from './read-model';
@@ -186,6 +195,126 @@ export function insertPdf(
   );
 }
 
+function assertWidgetHtmlSize(html: string): void {
+  const bytes = utf8ByteLength(html);
+  if (bytes > WIDGET_MAX_HTML_BYTES) {
+    throw new Error(
+      `Widget HTML is ${Math.ceil(bytes / 1024)} KiB; the limit is ${WIDGET_MAX_HTML_BYTES / 1024} KiB. Load libraries from a CDN with <script src> instead of inlining them. Nothing was changed.`,
+    );
+  }
+}
+
+function widgetStateJson(state: unknown): string | null {
+  if (state === null) {
+    return null;
+  }
+  const json = JSON.stringify(state);
+  if (utf8ByteLength(json) > WIDGET_MAX_STATE_BYTES) {
+    throw new Error(
+      `Widget state is over ${WIDGET_MAX_STATE_BYTES / 1024} KiB as JSON. Nothing was changed.`,
+    );
+  }
+  return json;
+}
+
+function applyHtmlEdits(
+  html: string,
+  edits: { oldText: string; newText: string }[],
+): string {
+  return edits.reduce((current, edit, index) => {
+    const first = current.indexOf(edit.oldText);
+    if (first === -1) {
+      throw new Error(
+        `htmlEdits[${index}].oldText was not found in the widget HTML${index > 0 ? ' after the earlier edits' : ''}. It must match exactly, including whitespace; read_element shows the HTML. Nothing was changed.`,
+      );
+    }
+    if (current.indexOf(edit.oldText, first + 1) !== -1) {
+      throw new Error(
+        `htmlEdits[${index}].oldText matches more than once in the widget HTML; include more surrounding text so it matches once. Nothing was changed.`,
+      );
+    }
+    return (
+      current.slice(0, first) +
+      edit.newText +
+      current.slice(first + edit.oldText.length)
+    );
+  }, html);
+}
+
+/** Widget fields resolved from {@link McpElementChanges}, ready to store. */
+interface WidgetWrites {
+  html?: string;
+  state?: string | null;
+  height?: number;
+}
+
+function prepareWidgetWrites(
+  yMap: Y.Map<unknown>,
+  changes: McpElementChanges,
+): WidgetWrites {
+  if (changes.html !== undefined && changes.htmlEdits !== undefined) {
+    throw new Error('Pass html or htmlEdits, not both. Nothing was changed.');
+  }
+  const currentHtml = yMap.get('html');
+  const html =
+    changes.htmlEdits !== undefined
+      ? applyHtmlEdits(
+          typeof currentHtml === 'string' ? currentHtml : '',
+          changes.htmlEdits,
+        )
+      : changes.html;
+  if (html !== undefined) {
+    assertWidgetHtmlSize(html);
+  }
+  return {
+    html,
+    state:
+      changes.state !== undefined ? widgetStateJson(changes.state) : undefined,
+    height:
+      changes.height !== undefined
+        ? changes.height / Math.abs(numberField(yMap, 'scaleY', 1))
+        : undefined,
+  };
+}
+
+function applyWidgetWrites(yMap: Y.Map<unknown>, writes: WidgetWrites): void {
+  if (writes.html !== undefined) {
+    yMap.set('html', writes.html);
+  }
+  if (writes.state !== undefined) {
+    yMap.set('state', writes.state);
+  }
+  if (writes.height !== undefined) {
+    yMap.set('height', writes.height);
+    yMap.set('autoSize', false);
+  }
+}
+
+export function insertWidget(
+  ydoc: YDocManager,
+  input: {
+    html: string;
+    x: number;
+    y: number;
+    width?: number;
+    height?: number;
+  },
+): Y.Map<unknown> {
+  assertWidgetHtmlSize(input.html);
+  return insertElement(
+    ydoc,
+    ElementType.WIDGET,
+    { x: input.x, y: input.y },
+    {
+      html: input.html,
+      state: null,
+      autoSize: input.height === undefined,
+      width: input.width ?? WIDGET_DEFAULT_WIDTH,
+      height: input.height ?? WIDGET_DEFAULT_HEIGHT,
+    },
+  );
+}
+
 export interface McpStrokeInput {
   /** Flat `[x, y, pressure, ...]` in canvas coordinates. */
   points: number[];
@@ -226,8 +355,14 @@ export interface McpElementChanges {
   x?: number;
   y?: number;
   width?: number;
+  height?: number;
   text?: string;
   latex?: string;
+  html?: string;
+  /** Find-and-replace on the stored HTML, applied in order, all or nothing. */
+  htmlEdits?: { oldText: string; newText: string }[];
+  /** Any JSON value; null clears it. */
+  state?: unknown;
   fontSize?: number;
   color?: string;
   fontFamily?: string;
@@ -251,6 +386,15 @@ const EDITABLE_FIELDS: Partial<
   [ElementType.IMAGE]: ['x', 'y', 'width'],
   [ElementType.PDF]: ['x', 'y', 'width'],
   [ElementType.STROKE]: ['x', 'y'],
+  [ElementType.WIDGET]: [
+    'x',
+    'y',
+    'width',
+    'height',
+    'html',
+    'htmlEdits',
+    'state',
+  ],
 };
 
 function updateTextContent(
@@ -296,6 +440,10 @@ function updateWidth(yMap: Y.Map<unknown>, width: number): void {
   const scaleX = numberField(yMap, 'scaleX', 1);
   if (type === ElementType.TEXT) {
     yMap.set('boxWidth', width / Math.abs(scaleX));
+    return;
+  }
+  if (type === ElementType.WIDGET) {
+    yMap.set('width', width / Math.abs(scaleX));
     return;
   }
 
@@ -353,9 +501,16 @@ export function updateElement(
     );
   }
 
+  // Validated before the transaction so a bad edit or oversized value changes nothing.
+  const widgetWrites =
+    type === ElementType.WIDGET ? prepareWidgetWrites(yMap, changes) : null;
+
   ydoc.transact(() => {
     if (type === ElementType.TEXT) {
       updateTextContent(yMap, changes);
+    }
+    if (widgetWrites) {
+      applyWidgetWrites(yMap, widgetWrites);
     }
     if (changes.latex !== undefined) {
       yMap.set('latex', changes.latex);

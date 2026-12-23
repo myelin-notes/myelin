@@ -1013,6 +1013,9 @@ const fr: typeof en = {
       next: 'Résultat suivant',
       previous: 'Résultat précédent',
     },
+    widget: {
+      title: 'Widget',
+    },
     codeOutput: {
       title: 'Sortie du code',
       detach: 'Détacher du bloc de code',

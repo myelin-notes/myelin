@@ -952,6 +952,9 @@ const zhHans: typeof en = {
       next: '下一个匹配',
       previous: '上一个匹配',
     },
+    widget: {
+      title: '小组件',
+    },
     codeOutput: {
       title: '代码输出',
       detach: '与代码块分离',

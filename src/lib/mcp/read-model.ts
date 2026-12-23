@@ -13,6 +13,10 @@ import {
   PAGE_WIDTH,
   type PageLayout,
 } from '@myelin/editor/elements/page-frame-constants';
+import {
+  WIDGET_DEFAULT_HEIGHT,
+  WIDGET_DEFAULT_WIDTH,
+} from '@myelin/editor/elements/widget/element';
 import { serializeDocToMarkdown } from '@myelin/editor/page-frame/markdown/serializer';
 import { schema } from '@myelin/editor/page-frame/pm/schema';
 import { YDocManager } from '@myelin/editor/ydoc-manager';
@@ -40,6 +44,8 @@ import type {
   McpStrokeSummary,
   McpTextElementSummary,
   McpUnknownElementSummary,
+  McpWidgetContent,
+  McpWidgetSummary,
 } from './types';
 
 const MAX_SNIPPET_LENGTH = 500;
@@ -173,6 +179,14 @@ function getPdfBounds(yMap: Y.Map<unknown>): McpBounds {
   return scaleBounds(yMap, width, height);
 }
 
+function getWidgetBounds(yMap: Y.Map<unknown>): McpBounds {
+  return scaleBounds(
+    yMap,
+    asNumber(yMap.get('width')) ?? WIDGET_DEFAULT_WIDTH,
+    asNumber(yMap.get('height')) ?? WIDGET_DEFAULT_HEIGHT,
+  );
+}
+
 function getLatexBounds(yMap: Y.Map<unknown>): McpBounds {
   return scaleBounds(yMap, 0, 0);
 }
@@ -225,6 +239,8 @@ export function getMcpElementBounds(yMap: Y.Map<unknown>): McpBounds {
       return getLatexBounds(yMap);
     case ElementType.STROKE:
       return getStrokeBounds(yMap);
+    case ElementType.WIDGET:
+      return getWidgetBounds(yMap);
     default:
       return getUnknownBounds(yMap);
   }
@@ -444,6 +460,23 @@ function summarizeLatex(yMap: Y.Map<unknown>): McpLatexSummary {
   };
 }
 
+function widgetTitle(html: string): string | null {
+  const match = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
+  const title = match?.[1].replace(/\s+/g, ' ').trim();
+  return title ? title.slice(0, 120) : null;
+}
+
+function summarizeWidget(yMap: Y.Map<unknown>): McpWidgetSummary {
+  return {
+    kind: 'widget',
+    id: getElementId(yMap),
+    type: ElementType.WIDGET,
+    title: widgetTitle(asString(yMap.get('html')) ?? ''),
+    bounds: getWidgetBounds(yMap),
+    reader: 'read_element',
+  };
+}
+
 function summarizeStrokeGroup(
   boxes: [number, number, number, number][],
   blocks: McpInkBlock[] | null,
@@ -496,6 +529,7 @@ const EXTERNAL_SUMMARY_PROVIDERS = {
   image: (noteId, _ydoc, yMap) => summarizeImage(noteId, yMap),
   pdf: (noteId, _ydoc, yMap) => summarizePdf(noteId, yMap),
   latex: (_noteId, _ydoc, yMap) => summarizeLatex(yMap),
+  widget: (_noteId, _ydoc, yMap) => summarizeWidget(yMap),
 } satisfies Readonly<
   Record<SupportedExternalSummaryElementName, ExternalSummaryProvider>
 >;
@@ -659,6 +693,24 @@ function latexContentFromYMap(
   };
 }
 
+function widgetContentFromYMap(
+  noteId: VFSNodeId,
+  elementId: string,
+  yMap: Y.Map<unknown>,
+): McpWidgetContent {
+  const state = asString(yMap.get('state'));
+  const html = asString(yMap.get('html')) ?? '';
+  return {
+    noteId,
+    elementId,
+    title: widgetTitle(html),
+    html,
+    state: state === null ? null : JSON.parse(state),
+    autoHeight: yMap.get('autoSize') !== false,
+    bounds: getWidgetBounds(yMap),
+  };
+}
+
 export async function readMcpPageFrame(
   repository: ReadableRepository,
   noteId: VFSNodeId,
@@ -682,6 +734,8 @@ export async function readMcpElement(
       return canvasTextContentFromYMap(noteId, elementId, yMap);
     case ElementType.LATEX:
       return latexContentFromYMap(noteId, elementId, yMap);
+    case ElementType.WIDGET:
+      return widgetContentFromYMap(noteId, elementId, yMap);
     case ElementType.IMAGE:
       return { noteId, ...summarizeImage(noteId, yMap) };
     case ElementType.PDF:

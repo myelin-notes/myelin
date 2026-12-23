@@ -18,11 +18,199 @@
         'addEventListener("error", function (e) {' +
         '  var t = e.target; if (warned || !t || t.tagName !== "SCRIPT" || !t.src) return; warned = true;' +
         '  var note = document.createElement("div");' +
-        '  note.textContent = "Couldn\'t load " + t.src + " — this output may need an internet connection.";' +
+        '  note.textContent = "Couldn\'t load " + t.src + " — this output may need an internet connection, or a desktop device.";' +
         '  note.style.cssText = "font: 12px system-ui, sans-serif; color: #b42318; padding: 6px 0;";' +
         '  (document.body || document.documentElement).prepend(note);' +
         '}, true);' +
         '})();<\/script>';
+
+      // Widgets only. Each is serialized into the written document: document.open() erases this
+      // window's listeners, so anything that must outlive the render has to run inside it.
+      // formatArgs is passed to the others as source, since serialized functions share no scope.
+      function formatArgs(args) {
+        return Array.prototype.map.call(args, function (value) {
+          if (typeof value === 'string') return value;
+          if (value instanceof Error) return String(value);
+          try {
+            return JSON.stringify(value);
+          } catch (e) {
+            return String(value);
+          }
+        }).join(' ');
+      }
+
+      function widgetRuntime(init, format) {
+        var state = init.state === null ? null : JSON.parse(init.state);
+        var listeners = [];
+        var themeListeners = [];
+        var copy = function (value) {
+          return value === null ? null : JSON.parse(JSON.stringify(value));
+        };
+        // :where() keeps these at zero specificity, so any widget rule overrides them.
+        var baseStyle = document.createElement('style');
+        (document.head || document.documentElement).appendChild(baseStyle);
+        var applyTheme = function (theme, tokens) {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          api.theme = theme;
+          var vars = Object.keys(tokens).map(function (name) {
+            return name + ':' + tokens[name] + ';';
+          }).join('');
+          baseStyle.textContent =
+            ':where(:root){' + vars + 'color:var(--myelin-text);font:14px/1.5 var(--myelin-font);}' +
+            ':where(a){color:var(--myelin-link);}';
+        };
+        var report = function (message) {
+          parent.postMessage({ type: 'error', message: String(message).slice(0, 2000) }, '*');
+        };
+        var api = {
+          theme: init.theme,
+          getState: function () {
+            return copy(state);
+          },
+          setState: function (next) {
+            var json = JSON.stringify(next === undefined ? null : next);
+            if (new TextEncoder().encode(json).length > init.maxStateBytes) {
+              throw new Error('myelin.setState: state is over ' + init.maxStateBytes / 1024 + ' KiB as JSON; nothing was saved.');
+            }
+            state = JSON.parse(json);
+            parent.postMessage({ type: 'setState', state: json }, '*');
+          },
+          onState: function (callback) {
+            listeners.push(callback);
+            return function () {
+              listeners = listeners.filter(function (l) { return l !== callback; });
+            };
+          },
+          onTheme: function (callback) {
+            themeListeners.push(callback);
+            return function () {
+              themeListeners = themeListeners.filter(function (l) { return l !== callback; });
+            };
+          },
+        };
+        window.myelin = api;
+        applyTheme(init.theme, init.tokens);
+        addEventListener('message', function (event) {
+          var data = event.data;
+          if (event.source !== parent || !data) return;
+          if (data.type === 'state') {
+            state = data.state === null ? null : JSON.parse(data.state);
+            listeners.forEach(function (callback) { callback(copy(state)); });
+          } else if (data.type === 'theme') {
+            applyTheme(data.theme, data.tokens);
+            themeListeners.forEach(function (callback) { callback(data.theme); });
+          }
+        });
+        addEventListener('error', function (event) {
+          var target = event.target;
+          if (target && target.tagName === 'SCRIPT' && target.src) {
+            report("Couldn't load script " + target.src);
+          } else if (event.message) {
+            report(event.message + (event.lineno ? ' (line ' + event.lineno + ')' : ''));
+          }
+        }, true);
+        addEventListener('unhandledrejection', function (event) {
+          var reason = event.reason;
+          report('Unhandled rejection: ' + (reason && reason.message ? reason.message : reason));
+        });
+        var consoleError = console.error;
+        console.error = function () {
+          report(format(arguments));
+          return consoleError.apply(console, arguments);
+        };
+      }
+
+      // Probe only: records console output and checks text contrast for widgetCheck. Never
+      // injected into a widget on the canvas.
+      function widgetInspector(format) {
+        var logs = [];
+        ['log', 'info', 'warn'].forEach(function (level) {
+          var original = console[level];
+          console[level] = function () {
+            logs.push((level === 'log' ? '' : level + ': ') + format(arguments).slice(0, 300));
+            if (logs.length > 20) logs.shift();
+            return original.apply(console, arguments);
+          };
+        });
+        var swatch = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        // [r, g, b, a] with a in 0-1, or null for a color the canvas can't parse.
+        var rgba = function (color) {
+          swatch.fillStyle = '#010203';
+          swatch.fillStyle = color;
+          if (swatch.fillStyle === '#010203' && !/^#010203$/i.test(color)) return null;
+          swatch.clearRect(0, 0, 1, 1);
+          swatch.fillRect(0, 0, 1, 1);
+          var d = swatch.getImageData(0, 0, 1, 1).data;
+          return [d[0], d[1], d[2], d[3] / 255];
+        };
+        var over = function (top, bottom) {
+          var a = top[3];
+          return [0, 1, 2].map(function (i) { return top[i] * a + bottom[i] * (1 - a); }).concat(1);
+        };
+        var luminance = function (c) {
+          var lin = c.slice(0, 3).map(function (v) {
+            v /= 255;
+            return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        };
+        // Composited background behind `el`, or null when an image or gradient makes it unknowable.
+        var backgroundOf = function (el, surface) {
+          var layers = [];
+          for (var e = el; e; e = e.parentElement) {
+            var s = getComputedStyle(e);
+            if (s.backgroundImage !== 'none') return null;
+            var c = rgba(s.backgroundColor);
+            if (c && c[3] > 0) {
+              layers.push(c);
+              if (c[3] >= 1) break;
+            }
+          }
+          return layers.reduceRight(function (bg, layer) { return over(layer, bg); }, surface);
+        };
+        var cssRgb = function (c) {
+          return 'rgb(' + c.slice(0, 3).map(Math.round).join(', ') + ')';
+        };
+        // Visible text below 3:1 against what is behind it: unreadable, not merely below AA.
+        var lowContrast = function () {
+          var surface = rgba(getComputedStyle(document.documentElement).getPropertyValue('--myelin-surface'));
+          var backdrop = window.myelin.theme === 'dark' ? [0, 0, 0, 1] : [255, 255, 255, 1];
+          surface = surface ? over(surface, backdrop) : backdrop;
+          var found = [];
+          var seen = new Set();
+          var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+          for (var node = walker.nextNode(); node && seen.size < 300 && found.length < 20; node = walker.nextNode()) {
+            var el = node.parentElement;
+            var text = node.textContent.trim();
+            if (!el || !text || seen.has(el) || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.tagName)) continue;
+            seen.add(el);
+            var rect = el.getBoundingClientRect();
+            var s = getComputedStyle(el);
+            if (!rect.width || !rect.height || s.visibility === 'hidden' || Number(s.opacity) === 0) continue;
+            var bg = backgroundOf(el, surface);
+            var fg = rgba(s.color);
+            if (!bg || !fg) continue;
+            fg = over(fg, bg);
+            var l1 = luminance(fg);
+            var l2 = luminance(bg);
+            var ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+            if (ratio < 3) {
+              found.push({ text: text.slice(0, 40), color: cssRgb(fg), background: cssRgb(bg), ratio: Math.round(ratio * 10) / 10 });
+            }
+          }
+          return found;
+        };
+        addEventListener('message', function (event) {
+          if (event.source !== parent || !event.data || event.data.type !== 'inspect') return;
+          parent.postMessage({
+            type: 'report',
+            text: document.body ? document.body.innerText.trim().slice(0, 500) : '',
+            logs: logs,
+            lowContrast: lowContrast(),
+          }, '*');
+        });
+      }
 
       addEventListener('message', function (event) {
         if (event.source !== parent || !event.data || event.data.type !== 'render') {
@@ -34,13 +222,29 @@
         if (!/^\s*<!doctype/i.test(html)) {
           html = '<!doctype html>' + html;
         }
+        // Altair 6 hardcodes these URLs in its output; the bundled copies work offline and on iOS.
+        html = html.replace(
+          /https:\/\/cdn\.jsdelivr\.net\/npm\/(vega@6|vega-lite@6|vega-embed@7)[\d.]*\?noext/g,
+          function (_, lib) { return 'vega/' + lib.split('@')[0] + '.min.js'; }
+        );
+        var helper = HELPER;
+        var widget = event.data.widget;
+        if (widget) {
+          // `<` escaped so neither value can close the script element early.
+          var init = JSON.stringify(widget).replace(/</g, '\\u003c');
+          var format = formatArgs.toString();
+          helper += '<script>(' + widgetRuntime.toString() + ')(' + init + ', ' + format + ');<\/script>';
+          if (widget.inspect) {
+            helper += '<script>(' + widgetInspector.toString() + ')(' + format + ');<\/script>';
+          }
+        }
         var head = /<head(\s[^>]*)?>/i.exec(html);
         if (head) {
           var end = head.index + head[0].length;
-          html = html.slice(0, end) + HELPER + html.slice(end);
+          html = html.slice(0, end) + helper + html.slice(end);
         } else {
           var doctype = /^\s*<!doctype[^>]*>/i.exec(html)[0];
-          html = doctype + HELPER + html.slice(doctype.length);
+          html = doctype + helper + html.slice(doctype.length);
         }
         document.open();
         document.write(html);

@@ -2,11 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { getMessages } from '../../i18n';
 import type { CodeRunItem } from '../../page-frame/pm/code-block/run-store';
 import { getPlatform } from '../../platform';
+import {
+  fitOutputFrameHeight,
+  listenToFrame,
+  postToFrame,
+} from '../output-frame';
 import { type DataResource, DataTable } from './data-table';
 
-/** Frame height before its content reports in, and the most it grows to before scrolling. */
+/** Frame height before its content reports in. */
 const FRAME_INITIAL_HEIGHT = 400;
-const FRAME_MAX_HEIGHT = 800;
 /** Card content width for HTML output, whose natural width the sandboxed frame can't report. */
 export const FRAME_FIT_WIDTH = 640;
 
@@ -107,22 +111,17 @@ function HtmlFrame({ html }: { html: string }) {
   const frameUrl = getPlatform().codeRunner?.outputFrameUrl;
 
   useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      const frameWindow = frameRef.current?.contentWindow;
-      if (!frameWindow || event.source !== frameWindow) {
-        return;
+    const frame = frameRef.current;
+    if (!frame) {
+      return;
+    }
+    return listenToFrame(frame, (message, frameWindow) => {
+      if (message.type === 'ready') {
+        postToFrame(frameWindow, { type: 'render', html });
+      } else if (message.type === 'height') {
+        setHeight(fitOutputFrameHeight(message.height));
       }
-      if (event.data?.type === 'ready') {
-        frameWindow.postMessage({ type: 'render', html }, '*');
-      } else if (
-        event.data?.type === 'height' &&
-        typeof event.data.height === 'number'
-      ) {
-        setHeight(Math.min(Math.max(event.data.height, 24), FRAME_MAX_HEIGHT));
-      }
-    };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
+    });
   }, [html]);
 
   if (!frameUrl) {

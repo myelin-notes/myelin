@@ -110,6 +110,10 @@ pub async fn run_code(
     language: String,
     source: String,
 ) -> Result<(), String> {
+    if cfg!(mobile) {
+        return Err("Running code is only available on desktop.".to_string());
+    }
+
     let dir = app
         .path()
         .temp_dir()
@@ -259,21 +263,117 @@ pub async fn release_run(
     Ok(())
 }
 
-/// Frame CSP: output may load its chart libraries from a CDN. No `ipc:` source, and the app embeds
-/// this page with `sandbox="allow-scripts"` (opaque origin), so output can't reach Tauri commands.
-const OUTPUT_FRAME_CSP: &str =
-    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https:; \
-     style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; \
-     connect-src https:; worker-src blob:";
+/// Where the frame may load scripts from and connect to, besides its own scheme. Empty on iOS, where
+/// App Review guideline 2.5.2 bars running downloaded code.
+const REMOTE_CODE_SOURCE: &str = if cfg!(target_os = "ios") {
+    ""
+} else {
+    "https:"
+};
+
+/// Frame CSP: output may load its chart libraries from a CDN, except on iOS. No `ipc:` source, and
+/// the app embeds this page with `sandbox="allow-scripts"` (opaque origin), so output can't reach
+/// Tauri commands.
+fn output_frame_csp(remote_code: &str) -> String {
+    format!(
+        "default-src 'none'; \
+         script-src 'unsafe-inline' 'unsafe-eval' {remote_code} myelin-output: http://myelin-output.localhost; \
+         style-src 'unsafe-inline' https: myelin-output: http://myelin-output.localhost; \
+         img-src data: blob: https:; \
+         font-src data: https: myelin-output: http://myelin-output.localhost; \
+         connect-src {remote_code}; worker-src blob:"
+    )
+}
+
+macro_rules! katex_asset {
+    ($path:literal, $mime:literal) => {
+        (
+            concat!("/katex/", $path),
+            $mime,
+            include_bytes!(concat!("../../../node_modules/katex/dist/", $path)).as_slice(),
+        )
+    };
+}
+
+macro_rules! script_asset {
+    ($path:literal, $file:literal) => {
+        (
+            $path,
+            "text/javascript",
+            include_bytes!(concat!("../../../node_modules/", $file)).as_slice(),
+        )
+    };
+}
+
+/// Chart libraries. output_frame.html points Altair 6's CDN URLs at the Vega ones.
+const CHART_ASSETS: &[(&str, &str, &[u8])] = &[
+    script_asset!("/vega/vega.min.js", "vega/build/vega.min.js"),
+    script_asset!("/vega/vega-lite.min.js", "vega-lite/build/vega-lite.min.js"),
+    script_asset!(
+        "/vega/vega-embed.min.js",
+        "vega-embed/build/vega-embed.min.js"
+    ),
+    script_asset!(
+        "/chart.js/chart.umd.min.js",
+        "chart.js/dist/chart.umd.min.js"
+    ),
+];
+
+/// The editor's KaTeX build, so widgets render math offline in the version notes use. Fonts are
+/// woff2 only: katex.min.css lists it first and every supported webview loads it.
+const KATEX_ASSETS: &[(&str, &str, &[u8])] = &[
+    katex_asset!("katex.min.js", "text/javascript"),
+    katex_asset!("katex.min.css", "text/css"),
+    katex_asset!("contrib/auto-render.min.js", "text/javascript"),
+    katex_asset!("fonts/KaTeX_AMS-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Caligraphic-Bold.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Caligraphic-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Fraktur-Bold.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Fraktur-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Main-Bold.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Main-BoldItalic.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Main-Italic.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Main-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Math-BoldItalic.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Math-Italic.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_SansSerif-Bold.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_SansSerif-Italic.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_SansSerif-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Script-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Size1-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Size2-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Size3-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Size4-Regular.woff2", "font/woff2"),
+    katex_asset!("fonts/KaTeX_Typewriter-Regular.woff2", "font/woff2"),
+];
 
 /// Serves the host page for rich HTML output on the `myelin-output` scheme, its own origin, so the
-/// page's CSP (not the app's) applies. The app posts the output HTML into it.
-pub fn output_frame_response() -> tauri::http::Response<Vec<u8>> {
-    tauri::http::Response::builder()
-        .header("Content-Type", "text/html; charset=utf-8")
-        .header("Content-Security-Policy", OUTPUT_FRAME_CSP)
-        .body(include_bytes!("output_frame.html").to_vec())
-        .expect("static response is valid")
+/// page's CSP (not the app's) applies. The app posts the output HTML into it. Output documents keep
+/// the frame's URL, so `katex/...` and `vega/...` resolve here relatively on every platform.
+pub fn output_frame_response(path: &str) -> tauri::http::Response<Vec<u8>> {
+    let builder = tauri::http::Response::builder();
+    let response = if path == "/" {
+        builder
+            .header("Content-Type", "text/html; charset=utf-8")
+            .header(
+                "Content-Security-Policy",
+                output_frame_csp(REMOTE_CODE_SOURCE),
+            )
+            .body(include_bytes!("output_frame.html").to_vec())
+    } else {
+        match KATEX_ASSETS
+            .iter()
+            .chain(CHART_ASSETS)
+            .find(|(asset, _, _)| *asset == path)
+        {
+            Some((_, mime, bytes)) => builder
+                .header("Content-Type", *mime)
+                .header("Access-Control-Allow-Origin", "*")
+                .body(bytes.to_vec()),
+            None => builder.status(404).body(Vec::new()),
+        }
+    };
+    response.expect("static response is valid")
 }
 
 async fn run_to_completion(

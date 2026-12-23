@@ -10,6 +10,7 @@ import { PdfElement } from './pdf';
 import { ShapeElement } from './shape-element';
 import { StrokeElement } from './stroke-element';
 import { TextElement } from './text/element';
+import { WidgetElement } from './widget/element';
 
 export type ElementFactory = (uuid: string) => DrawableElement;
 export type ExternalSummaryPolicy =
@@ -92,6 +93,12 @@ export const ELEMENT_DESCRIPTORS = [
     name: 'flag',
     create: (uuid) => new FlagElement(uuid),
     externalSummary: 'unknown-compatible',
+  },
+  {
+    type: ElementType.WIDGET,
+    name: 'widget',
+    create: (uuid) => new WidgetElement(uuid),
+    externalSummary: 'supported',
   },
 ] as const satisfies readonly ElementDescriptor[];
 
