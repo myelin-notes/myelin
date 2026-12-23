@@ -5,7 +5,8 @@ use std::sync::{
 };
 use yrs::{
     updates::{decoder::Decode, encoder::Encode},
-    Any, Array, Doc, Map, Out, ReadTxn, StateVector, Text, Transact, Update, XmlFragment, XmlOut,
+    Any, Array, Doc, Map, Out, ReadTxn, StateVector, Text, Transact, Update, Xml, XmlElementRef,
+    XmlFragment, XmlOut,
 };
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Doc, String> {
@@ -66,14 +67,6 @@ pub(super) fn merge(remote: &[u8], local: &[u8]) -> Result<Vec<u8>, String> {
     Ok(bytes(&doc))
 }
 
-pub(super) fn string(value: &Any) -> Option<&str> {
-    if let Any::String(value) = value {
-        Some(value)
-    } else {
-        None
-    }
-}
-
 fn xml_text<T: ReadTxn>(txn: &T, node: &XmlOut) -> String {
     match node {
         XmlOut::Text(text) => text
@@ -86,6 +79,9 @@ fn xml_text<T: ReadTxn>(txn: &T, node: &XmlOut) -> String {
             .collect(),
         XmlOut::Element(element) if matches!(element.tag().as_ref(), "hardBreak" | "mention") => {
             " ".into()
+        }
+        XmlOut::Element(element) if element.tag().as_ref() == "noteLink" => {
+            attribute(txn, element, "title").map_or_else(String::new, |title| link_label(&title))
         }
         XmlOut::Element(element) => element
             .children(txn)
@@ -111,70 +107,84 @@ fn snippet(text: String) -> String {
     format!("{short}...")
 }
 
-fn block_links<T: ReadTxn>(txn: &T, children: Vec<XmlOut>, snippet: &str, links: &mut Vec<Value>) {
-    let mut previous = Value::Null;
-    for child in children {
-        let XmlOut::Text(text) = child else {
-            previous = Value::Null;
-            continue;
-        };
-        for part in text.diff(txn, |_| ()) {
-            let attrs = part
-                .attributes
-                .as_ref()
-                .and_then(|attrs| attrs.get("noteLink"));
-            let Some(Any::Map(attrs)) = attrs else {
-                previous = Value::Null;
-                continue;
-            };
-            let Some(title) = attrs
-                .get("title")
-                .and_then(string)
-                .filter(|title| !title.is_empty())
-            else {
-                previous = Value::Null;
-                continue;
-            };
-            let link = json!({
-                "targetId": attrs.get("noteId").and_then(string).filter(|value| !value.is_empty()),
-                "pageFrameId": attrs.get("pageFrameId").and_then(string).filter(|value| !value.is_empty()),
-                "title": title, "snippet": snippet
-            });
-            if link != previous {
-                links.push(link.clone());
-            }
-            previous = link;
-        }
+pub(super) fn attribute<T: ReadTxn>(
+    txn: &T,
+    element: &XmlElementRef,
+    name: &str,
+) -> Option<String> {
+    match element.get_attribute(txn, name) {
+        Some(Out::Any(Any::String(value))) if !value.is_empty() => Some(value.to_string()),
+        _ => None,
     }
 }
 
-fn walk_links<T: ReadTxn>(txn: &T, node: XmlOut, links: &mut Vec<Value>) {
-    match node {
-        XmlOut::Element(element) => {
-            let name = element.tag();
-            if matches!(
-                name.as_ref(),
-                "paragraph"
-                    | "heading"
-                    | "bulletListItem"
-                    | "orderedListItem"
-                    | "checkListItem"
-                    | "blockquote"
-            ) {
-                let context = snippet(xml_text(txn, &XmlOut::Element(element.clone())));
-                block_links(txn, element.children(txn).collect(), &context, links);
-            } else if !matches!(name.as_ref(), "codeBlock" | "mathBlock") {
-                for child in element.children(txn) {
-                    walk_links(txn, child, links);
-                }
-            }
+/// Byte index of the unescaped `#` that starts the page-frame part of a link title.
+pub(super) fn frame_index(title: &str) -> Option<usize> {
+    let mut escaped = false;
+    title.char_indices().find_map(|(index, ch)| {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '#' {
+            return Some(index);
         }
-        XmlOut::Fragment(fragment) => {
-            for child in fragment.children(txn) {
-                walk_links(txn, child, links);
-            }
+        None
+    })
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        out.push(if ch == '\\' {
+            chars.next().unwrap_or(ch)
+        } else {
+            ch
+        });
+    }
+    out
+}
+
+// Mirrors `noteLinkLabel` in packages/editor/src/page-frame/note-link/label.ts.
+fn link_label(title: &str) -> String {
+    if let Some((_, alias)) = title.rsplit_once('|') {
+        if !alias.trim().is_empty() {
+            return alias.trim().into();
         }
-        XmlOut::Text(_) => {}
+    }
+    match frame_index(title) {
+        Some(index) => format!(
+            "{} › {}",
+            unescape(&title[..index]),
+            unescape(&title[index + 1..])
+        ),
+        None => unescape(title),
+    }
+}
+
+fn walk_links<T: ReadTxn>(txn: &T, node: &XmlOut, links: &mut Vec<Value>) {
+    let children: Vec<XmlOut> = match node {
+        XmlOut::Element(element) => element.children(txn).collect(),
+        XmlOut::Fragment(fragment) => fragment.children(txn).collect(),
+        XmlOut::Text(_) => return,
+    };
+    let mut context = None;
+    for child in children {
+        match &child {
+            XmlOut::Element(link) if link.tag().as_ref() == "noteLink" => {
+                let Some(title) = attribute(txn, link, "title") else {
+                    continue;
+                };
+                let context = context.get_or_insert_with(|| snippet(xml_text(txn, node)));
+                links.push(json!({
+                    "targetId": attribute(txn, link, "noteId"),
+                    "pageFrameId": attribute(txn, link, "pageFrameId"),
+                    "title": title, "snippet": context
+                }));
+            }
+            _ => walk_links(txn, &child, links),
+        }
     }
 }
 
@@ -192,7 +202,7 @@ pub(super) fn links(doc: &Doc) -> Vec<Value> {
             }
             if let Some(Out::Any(Any::String(uuid))) = element.get(&txn, "uuid") {
                 if let Some(fragment) = txn.get_xml_fragment(format!("pf-{uuid}").as_str()) {
-                    walk_links(&txn, XmlOut::Fragment(fragment), &mut links);
+                    walk_links(&txn, &XmlOut::Fragment(fragment), &mut links);
                 }
             }
         }

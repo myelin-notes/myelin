@@ -145,6 +145,7 @@ impl Snapshot {
                         }
                     })
                     .collect(),
+                link_index_version: 0,
             },
         })
     }
@@ -761,6 +762,12 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                 .iter()
                 .any(|op| op["kind"] == "push-note" && op["nodeId"] == *id)
         {
+            // Links derive from the file, which is unchanged here; the remote's copy may come from
+            // a device with an older extractor.
+            if node.is_canvas() && node.system.is_none() {
+                let links = previous.links_by_source.get(id).cloned();
+                canvas_links.push((id.clone(), links.unwrap_or_default()));
+            }
             continue;
         }
         if initial_import {
@@ -880,11 +887,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         }
     }
     for (id, links) in canvas_links {
-        if links.is_empty() {
-            plan.snapshot.manifest.remove_links(&id);
-        } else {
-            plan.snapshot.manifest.links_by_source.insert(id, links);
-        }
+        plan.snapshot.manifest.set_links(&id, links);
     }
     let mut removed_media = Vec::new();
     for (id, node) in &previous.nodes {
@@ -917,8 +920,10 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         store.queue("upsert-manifest-node", Some(&id), json!({}));
     }
     let generations = std::mem::take(&mut store.sync.document_generations);
+    let link_index_version = store.sync.link_index_version;
     store.sync = plan.snapshot.sync;
     store.sync.document_generations = generations;
+    store.sync.link_index_version = link_index_version;
     store.sync.last_remote_sync_at = Some(now());
     store.commit(writes)?;
     changes.wake_remote |= media_cleanup::settle_removed(store, removed_media)?;

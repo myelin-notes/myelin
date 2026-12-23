@@ -30,7 +30,12 @@ pub(super) struct SyncState {
     pub sidecars: bool,
     #[serde(default)]
     pub metadata_entries: HashMap<String, crate::repository_bootstrap::download::DriveEntry>,
+    #[serde(default)]
+    pub link_index_version: u32,
 }
+
+/// Bump when `document::links` changes, so stored links are rebuilt on the next open.
+const LINK_INDEX_VERSION: u32 = 1;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct FileWrite {
@@ -404,8 +409,33 @@ impl Store {
                 store.commit(files)?;
             }
         }
+        if store.sync.link_index_version != LINK_INDEX_VERSION {
+            store.rebuild_links();
+            store.sync.link_index_version = LINK_INDEX_VERSION;
+        }
         store.commit(vec![])?;
         Ok(store)
+    }
+
+    // Not queued for upload: that would push whole node records, which may be older than the
+    // remote's. Every device rebuilds its own.
+    fn rebuild_links(&mut self) {
+        let mut rebuilt = Vec::new();
+        for (id, node) in &self.manifest.nodes {
+            if !node.is_file() || !node.is_canvas() || node.system.is_some() {
+                continue;
+            }
+            // An unreadable note must not keep the repository from opening.
+            if let Ok(doc) = self
+                .read_file(node)
+                .and_then(|bytes| document::decode(&bytes))
+            {
+                rebuilt.push((id.clone(), document::links(&doc)));
+            }
+        }
+        for (id, links) in rebuilt {
+            self.manifest.set_links(&id, links);
+        }
     }
 
     pub fn metadata_revision(&self) -> String {
@@ -603,11 +633,7 @@ impl Store {
             .ok_or("Unknown repository node")?;
         node.modified_at = now().into();
         if node.system.is_none() {
-            if links.is_empty() {
-                self.manifest.links_by_source.remove(id);
-            } else {
-                self.manifest.links_by_source.insert(id.into(), links);
-            }
+            self.manifest.set_links(id, links);
         }
         self.mark_node(id);
         if enqueue {

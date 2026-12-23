@@ -146,6 +146,14 @@ impl Manifest {
     pub fn remove_links(&mut self, id: &str) {
         self.links_by_source.remove(id);
     }
+
+    pub fn set_links(&mut self, id: &str, links: Vec<Value>) {
+        if links.is_empty() {
+            self.remove_links(id);
+        } else {
+            self.links_by_source.insert(id.into(), links);
+        }
+    }
 }
 
 pub(crate) fn empty_manifest() -> Manifest {

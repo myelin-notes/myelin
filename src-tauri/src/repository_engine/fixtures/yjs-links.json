@@ -1,5 +1,5 @@
 {
-  "update": "AUqCrslqAAcBCGVsZW1lbnRzASgAgq7JagAEdXVpZAF3CWxpbmstcGFnZSgAgq7JagAEdHlwZQF9AwcBDHBmLWxpbmstcGFnZQMOYnVsbGV0TGlzdEl0ZW0HAIKuyWoDBgQAgq7JagQFUmVhZCCGgq7JagkIbm90ZUxpbms3eyJub3RlSWQiOiJ0YXJnZXQiLCJwYWdlRnJhbWVJZCI6bnVsbCwidGl0bGUiOiJUYXJnZXQifYaCrslqCgRib2xkAnt9hIKuyWoLBlRhcmdldIaCrslqEQhub3RlTGluawRudWxshoKuyWoSBGJvbGQEbnVsbMSCrslqEYKuyWoSBSBuZXh0h4KuyWoDAw9vcmRlcmVkTGlzdEl0ZW0HAIKuyWoZBgQAgq7JahoFUmVhZCCGgq7Jah8Ibm90ZUxpbms3eyJub3RlSWQiOiJ0YXJnZXQiLCJwYWdlRnJhbWVJZCI6bnVsbCwidGl0bGUiOiJUYXJnZXQifYaCrslqIARib2xkAnt9hIKuyWohBlRhcmdldIaCrslqJwhub3RlTGluawRudWxshoKuyWooBGJvbGQEbnVsbMSCrslqJ4KuyWooBSBuZXh0h4KuyWoZAw1jaGVja0xpc3RJdGVtBwCCrslqLwYEAIKuyWowBVJlYWQghoKuyWo1CG5vdGVMaW5rN3sibm90ZUlkIjoidGFyZ2V0IiwicGFnZUZyYW1lSWQiOm51bGwsInRpdGxlIjoiVGFyZ2V0In2Ggq7JajYEYm9sZAJ7fYSCrslqNwZUYXJnZXSGgq7Jaj0Ibm90ZUxpbmsEbnVsbIaCrslqPgRib2xkBG51bGzEgq7Jaj2CrslqPgUgbmV4dIeCrslqLwMKYmxvY2txdW90ZQcAgq7JakUGBACCrslqRgVSZWFkIIaCrslqSwhub3RlTGluazd7Im5vdGVJZCI6InRhcmdldCIsInBhZ2VGcmFtZUlkIjpudWxsLCJ0aXRsZSI6IlRhcmdldCJ9hoKuyWpMBGJvbGQCe32Egq7Jak0GVGFyZ2V0hoKuyWpTCG5vdGVMaW5rBG51bGyGgq7JalQEYm9sZARudWxsxIKuyWpTgq7JalQFIG5leHSHgq7JakUDCXBhcmFncmFwaAcAgq7JalsGh4KuyWpcBoeCrslqXQYEAIKuyWpcBEpvaW4GAIKuyWpdCG5vdGVMaW5rN3sibm90ZUlkIjoidGFyZ2V0IiwicGFnZUZyYW1lSWQiOm51bGwsInRpdGxlIjoiVGFyZ2V0In2Ggq7JamMEYm9sZAJ7fYSCrslqZAZUYXJnZXSGgq7JamoIbm90ZUxpbmsEbnVsbIaCrslqawRib2xkBG51bGwEAIKuyWpeBEhlcmWHgq7JalsDCXBhcmFncmFwaAcAgq7JanEGh4KuyWpyAwloYXJkQnJlYWuHgq7JanMGBACCrslqcgRMaW5lBgCCrslqdAhub3RlTGluazd7Im5vdGVJZCI6InRhcmdldCIsInBhZ2VGcmFtZUlkIjpudWxsLCJ0aXRsZSI6IlRhcmdldCJ9hoKuyWp5BGJvbGQCe32Egq7JanoGVGFyZ2V0hoKuyWqAAQhub3RlTGluawRudWxshoKuyWqBAQRib2xkBG51bGyHgq7JanEDCWNvZGVCbG9jawcAgq7JaoMBBgYAgq7JaoQBCG5vdGVMaW5rN3sibm90ZUlkIjoiaWdub3JlIiwicGFnZUZyYW1lSWQiOm51bGwsInRpdGxlIjoiSWdub3JlIn2Ggq7JaoUBBGJvbGQCe32Egq7JaoYBBklnbm9yZYaCrslqjAEIbm90ZUxpbmsEbnVsbIaCrslqjQEEYm9sZARudWxsh4KuyWqDAQMJbWF0aEJsb2NrBwCCrslqjwEGBgCCrslqkAEIbm90ZUxpbms3eyJub3RlSWQiOiJpZ25vcmUiLCJwYWdlRnJhbWVJZCI6bnVsbCwidGl0bGUiOiJJZ25vcmUifYaCrslqkQEEYm9sZAJ7fYSCrslqkgEGSWdub3JlhoKuyWqYAQhub3RlTGluawRudWxshoKuyWqZAQRib2xkBG51bGwA",
+  "update": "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",
   "expected": [
     {
       "targetId": "target",
@@ -29,13 +29,43 @@
       "targetId": "target",
       "pageFrameId": null,
       "title": "Target",
-      "snippet": "JoinTargetHere"
+      "snippet": "Read Target next"
     },
     {
       "targetId": "target",
       "pageFrameId": null,
       "title": "Target",
-      "snippet": "Line Target"
+      "snippet": "Line TargetTarget"
+    },
+    {
+      "targetId": "target",
+      "pageFrameId": null,
+      "title": "Target",
+      "snippet": "Line TargetTarget"
+    },
+    {
+      "targetId": "target",
+      "pageFrameId": "frame",
+      "title": "Folder/A\\#1#Draft",
+      "snippet": "Folder/A#1 › Draft and my alias"
+    },
+    {
+      "targetId": null,
+      "pageFrameId": null,
+      "title": "Folder/Target|my alias",
+      "snippet": "Folder/A#1 › Draft and my alias"
+    },
+    {
+      "targetId": "target",
+      "pageFrameId": null,
+      "title": "Target",
+      "snippet": "Caption Target"
+    },
+    {
+      "targetId": "target",
+      "pageFrameId": null,
+      "title": "Target",
+      "snippet": "Cell Target"
     }
   ]
 }

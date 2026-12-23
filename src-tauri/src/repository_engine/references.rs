@@ -2,8 +2,8 @@ use super::{document, store::Store, Changes, DocumentNotification};
 use crate::repository_metadata::Node;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
-use yrs::{Any, Array, Doc, Map, Out, ReadTxn, Text, Transact, XmlFragment, XmlOut, XmlTextRef};
+use std::collections::HashSet;
+use yrs::{Any, Array, Doc, Map, Out, ReadTxn, Transact, Xml, XmlElementRef, XmlFragment, XmlOut};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -13,17 +13,7 @@ pub enum ReferenceKind {
 }
 
 fn renamed_title(title: &str, name: &str, kind: &ReferenceKind) -> String {
-    let mut escaped = false;
-    let frame = title.char_indices().find_map(|(index, ch)| {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '#' {
-            return Some(index);
-        }
-        None
-    });
+    let frame = document::frame_index(title);
     let name = name.replace('\\', "\\\\").replace('#', "\\#");
     match kind {
         ReferenceKind::Note => {
@@ -37,131 +27,38 @@ fn renamed_title(title: &str, name: &str, kind: &ReferenceKind) -> String {
     }
 }
 
-struct TextRange {
-    text: XmlTextRef,
-    index: u32,
-    len: u32,
-}
-
-#[derive(Default)]
-struct LinkRun {
-    attrs: Option<Any>,
-    content: String,
-    ranges: Vec<TextRange>,
-}
-
-struct Rewrite {
-    ranges: Vec<TextRange>,
-    title: String,
-    attrs: yrs::types::Attrs,
-}
-
-impl LinkRun {
-    fn finish(
-        &mut self,
-        target: &str,
-        name: &str,
-        kind: &ReferenceKind,
-        rewrites: &mut Vec<Rewrite>,
-    ) {
-        let Some(Any::Map(attrs)) = &self.attrs else {
-            *self = Self::default();
-            return;
-        };
-        let field = match kind {
-            ReferenceKind::Note => "noteId",
-            ReferenceKind::PageFrame => "pageFrameId",
-        };
-        let Some(title) = attrs.get("title").and_then(document::string) else {
-            *self = Self::default();
-            return;
-        };
-        if attrs.get(field).and_then(document::string) == Some(target) {
-            let next = renamed_title(title, name, kind);
-            if next != title {
-                let needle = format!("[[{title}]]");
-                for (start, _) in self.content.match_indices(&needle) {
-                    let end = start + needle.len();
-                    let mut offset = 0;
-                    let mut ranges = Vec::new();
-                    for range in &self.ranges {
-                        let range_end = offset + range.len as usize;
-                        let from = start.max(offset);
-                        let to = end.min(range_end);
-                        if from < to {
-                            ranges.push(TextRange {
-                                text: range.text.clone(),
-                                index: range.index + (from - offset) as u32,
-                                len: (to - from) as u32,
-                            });
-                        }
-                        offset = range_end;
-                    }
-                    let mut attrs = attrs.as_ref().clone();
-                    attrs.insert("title".into(), Any::String(next.clone().into()));
-                    rewrites.push(Rewrite {
-                        ranges,
-                        title: next.clone(),
-                        attrs: HashMap::from([("noteLink".into(), Any::Map(attrs.into()))]),
-                    });
-                }
-            }
-        }
-        *self = Self::default();
-    }
-}
-
 fn collect<T: ReadTxn>(
     txn: &T,
     node: XmlOut,
     target: &str,
     name: &str,
     kind: &ReferenceKind,
-    rewrites: &mut Vec<Rewrite>,
+    rewrites: &mut Vec<(XmlElementRef, String)>,
 ) {
     let children: Vec<XmlOut> = match node {
-        XmlOut::Element(element) if matches!(element.tag().as_ref(), "codeBlock" | "mathBlock") => {
-            return
+        XmlOut::Element(element) if element.tag().as_ref() == "noteLink" => {
+            let field = match kind {
+                ReferenceKind::Note => "noteId",
+                ReferenceKind::PageFrame => "pageFrameId",
+            };
+            if document::attribute(txn, &element, field).as_deref() != Some(target) {
+                return;
+            }
+            if let Some(title) = document::attribute(txn, &element, "title") {
+                let next = renamed_title(&title, name, kind);
+                if next != title {
+                    rewrites.push((element, next));
+                }
+            }
+            return;
         }
         XmlOut::Element(element) => element.children(txn).collect(),
         XmlOut::Fragment(fragment) => fragment.children(txn).collect(),
         XmlOut::Text(_) => return,
     };
-    let mut run = LinkRun::default();
     for child in children {
-        if let XmlOut::Text(text) = child {
-            let mut index = 0;
-            for part in text.diff(txn, |_| ()) {
-                let attrs = part
-                    .attributes
-                    .as_ref()
-                    .and_then(|attrs| attrs.get("noteLink"))
-                    .cloned();
-                if attrs != run.attrs {
-                    run.finish(target, name, kind, rewrites);
-                    run.attrs = attrs;
-                }
-                if let Out::Any(Any::String(content)) = part.insert {
-                    // yrs documents use UTF-8 byte offsets.
-                    let len = content.len() as u32;
-                    run.content.push_str(&content);
-                    run.ranges.push(TextRange {
-                        text: text.clone(),
-                        index,
-                        len,
-                    });
-                    index += len;
-                } else {
-                    run.finish(target, name, kind, rewrites);
-                    index += 1;
-                }
-            }
-        } else {
-            run.finish(target, name, kind, rewrites);
-            collect(txn, child, target, name, kind, rewrites);
-        }
+        collect(txn, child, target, name, kind, rewrites);
     }
-    run.finish(target, name, kind, rewrites);
 }
 
 fn rewrite(doc: &Doc, target: &str, name: &str, kind: &ReferenceKind) -> usize {
@@ -189,17 +86,8 @@ fn rewrite(doc: &Doc, target: &str, name: &str, kind: &ReferenceKind) -> usize {
         }
     }
     let count = rewrites.len();
-    for rewrite in rewrites.into_iter().rev() {
-        for range in rewrite.ranges.iter().rev() {
-            range.text.remove_range(&mut txn, range.index, range.len);
-        }
-        let first = &rewrite.ranges[0];
-        first.text.insert_with_attributes(
-            &mut txn,
-            first.index,
-            &format!("[[{}]]", rewrite.title),
-            rewrite.attrs,
-        );
+    for (link, title) in rewrites {
+        link.insert_attribute(&mut txn, "title", title);
     }
     count
 }

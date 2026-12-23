@@ -2253,7 +2253,7 @@ async fn native_flag_edits_reach_the_saved_file_and_open_editors() {
 }
 
 #[tokio::test]
-async fn native_reference_renames_update_text_marks_indexes_and_mergeable_deltas_without_replacing_documents(
+async fn native_reference_renames_update_links_indexes_and_mergeable_deltas_without_replacing_documents(
 ) {
     let directory = TestDirectory::new();
     let engine = directory.engine(true);
@@ -2312,12 +2312,17 @@ async fn native_reference_renames_update_text_marks_indexes_and_mergeable_deltas
         vec![
             "Folder/新\\#Name\\\\x#Draft",
             "Folder/新\\#Name\\\\x#Draft",
+            "Folder/新\\#Name\\\\x#Draft",
             "Other",
             "新\\#Name\\\\x",
             "No frame"
         ]
     );
-    assert_eq!(links[0]["snippet"], "😀 before [[Folder/新\\#Name\\\\x#Draft]] between [[Folder/新\\#Name\\\\x#Draft]][[Folder/新\\#Name\\\\x#Draft]] after");
+    let label = "Folder/新#Name\\x › Draft";
+    assert_eq!(
+        links[0]["snippet"],
+        format!("😀 before {label} between {label}{label} after")
+    );
     assert_eq!(
         json!(links),
         untyped(&engine.store.lock().unwrap().manifest)["linksBySource"]["source"]
@@ -2344,6 +2349,7 @@ async fn native_reference_renames_update_text_marks_indexes_and_mergeable_deltas
         vec![
             "Folder/新\\#Name\\\\x#Final\\#\\\\😀",
             "Folder/新\\#Name\\\\x#Final\\#\\\\😀",
+            "Folder/新\\#Name\\\\x#Final\\#\\\\😀",
             "Other",
             "新\\#Name\\\\x",
             "No frame"
@@ -2353,7 +2359,6 @@ async fn native_reference_renames_update_text_marks_indexes_and_mergeable_deltas
     let xml = txn.get_xml_fragment("pf-source").unwrap().get_string(&txn);
     assert!(xml.contains("[[Code]]"));
     assert!(xml.contains("[[Math]]"));
-    assert!(!xml.contains("<bold>"));
     assert!(
         matches!(txn.get_map("asset").unwrap().get(&txn, "bytes"), Some(Out::Any(Any::Buffer(value))) if value.as_ref() == asset)
     );
@@ -2392,6 +2397,61 @@ async fn native_reference_renames_update_text_marks_indexes_and_mergeable_deltas
         document::links(&after_failure),
         document::links(&before_failure)
     );
+}
+
+#[tokio::test]
+async fn stale_link_indexes_rebuild_on_open_and_survive_remote_metadata_without_links() {
+    let directory = TestDirectory::new();
+    let state = Arc::new(Mutex::new(DriveFixture::new()));
+    let remote = state.clone();
+    let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
+    let engine = directory.engine(true);
+    engine
+        .cycle(drive_source(), &server.endpoints)
+        .await
+        .unwrap();
+    drop(engine);
+    let rewrite = |name: &str, edit: fn(&mut Value)| {
+        let path = directory.0.join("data").join(name);
+        let mut value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        edit(&mut value);
+        fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    };
+    rewrite("files/canvas.meta.json", |record| {
+        record["links"] = json!([])
+    });
+    rewrite(".native-sync.json", |sync| {
+        sync.as_object_mut().unwrap().remove("linkIndexVersion");
+    });
+
+    let links = |engine: &RepositoryEngine| {
+        untyped(&engine.store.lock().unwrap().manifest)["linksBySource"]["canvas"].clone()
+    };
+    let expected = json!([{
+        "targetId": "target-note",
+        "pageFrameId": "target-page",
+        "title": "Target",
+        "snippet": "See Target today."
+    }]);
+    let engine = directory.engine(true);
+    assert_eq!(links(&engine), expected);
+    // Uploading the rebuilt record could revert a newer rename from another device.
+    assert!(engine.store.lock().unwrap().outbox.is_empty());
+
+    let mut renamed = manifest_with("canvas", "mcanvas");
+    renamed["nodes"]["canvas"]["name"] = json!("Renamed elsewhere");
+    state.lock().unwrap().set_manifest(&renamed);
+    engine
+        .cycle(drive_source(), &server.endpoints)
+        .await
+        .unwrap();
+    assert_eq!(
+        untyped(&engine.store.lock().unwrap().manifest)["nodes"]["canvas"]["name"],
+        "Renamed elsewhere"
+    );
+    assert_eq!(links(&engine), expected);
+    drop(engine);
+    assert_eq!(links(&directory.engine(true)), expected);
 }
 
 #[tokio::test]
