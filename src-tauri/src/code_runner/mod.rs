@@ -110,6 +110,10 @@ pub async fn run_code(
     language: String,
     source: String,
 ) -> Result<(), String> {
+    if cfg!(mobile) {
+        return Err("Running code is only available on desktop.".to_string());
+    }
+
     let dir = app
         .path()
         .temp_dir()

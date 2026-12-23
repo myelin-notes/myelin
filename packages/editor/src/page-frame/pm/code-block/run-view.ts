@@ -7,6 +7,7 @@ import type {
   RunPollResponse,
 } from '../../../code-runner/contract';
 import type { EnsureCodeOutputCard } from '../../../elements/code-output/bridge';
+import { IS_MOBILE_BUILD } from '../../../env';
 import { isPro, promptUpgrade } from '../../../plan';
 import { type CodeRunnerCapability, getPlatform } from '../../../platform';
 import { PM_EDITOR_CLASS } from '../constants';
@@ -77,14 +78,13 @@ export class CodeBlockRunView {
     this.syncButton();
   }
 
-  // Shown only for languages with a local runner, and only when this platform can run code at all.
   setLanguage(language: RunnableLanguage | null): void {
     if (language === this.language) {
       return;
     }
     this.language = language;
     this.button.style.display =
-      language && getPlatform().codeRunner ? '' : 'none';
+      language && !IS_MOBILE_BUILD && getPlatform().codeRunner ? '' : 'none';
   }
 
   dispose(): void {
