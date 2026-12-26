@@ -34,9 +34,6 @@ vi.mock('./shutdown-gate', () => ({
 vi.mock('./media-migration-gate', () => ({
   RepositoryMediaMigrationGate: () => null,
 }));
-vi.mock('./page-frame-migration/migrate', () => ({
-  migrateRepositoryPageFrames: async () => [],
-}));
 
 it('loads the saved repository after Strict Mode replay and releases it on switch and unmount', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -68,7 +65,7 @@ it('loads the saved repository after Strict Mode replay and releases it on switc
   manifest.nodes.saved = createFileNode(
     'saved',
     'Saved note',
-    'mcanvas',
+    'myelin',
     null,
     1,
   );
