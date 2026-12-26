@@ -1,5 +1,5 @@
 use super::{
-    document, media,
+    document,
     store::{atomic_write, file_name},
     FileWrite, Store,
 };
@@ -52,14 +52,8 @@ fn referenced(root: &Path) -> Result<HashSet<String>, String> {
     for path in paths {
         reject_symlink(&path)?;
         let bytes = fs::read(&path).map_err(|error| error.to_string())?;
-        // Its media cannot be listed here yet.
-        if document::has_canvas_header(&bytes) {
-            return Err(document::CANVAS_V1_ERROR.into());
-        }
         if !bytes.is_empty() {
-            referenced.extend(
-                media::references(&bytes).map_err(|_| "Repository document is unreadable")?,
-            );
+            referenced.extend(document::media_references(&bytes)?);
         }
     }
     Ok(referenced)
@@ -94,11 +88,12 @@ pub(super) fn settle_removed(state: &mut Store, removed: Vec<Node>) -> Result<bo
 }
 
 /// Removes media that no document has pointed at for `UNUSED_FOR_MS` and returns how many. Waits until
-/// this device has synced and has nothing pending, because only then does it hold every document, and
-/// removes nothing if any document cannot be read. Timing is per device, so it causes no sync traffic.
+/// this device has synced and has nothing pending or skipped, because only then does it hold every
+/// document, and removes nothing if any document cannot be read. Timing is per device, so it causes no sync traffic.
 pub(super) fn clean(state: &mut Store, now: u64) -> Result<usize, String> {
     if state.recovery_error.is_some()
         || !state.outbox.is_empty()
+        || !state.sync.skipped.is_empty()
         || (state.remote && state.sync.last_remote_sync_at.is_none())
     {
         return Ok(0);

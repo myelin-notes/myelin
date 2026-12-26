@@ -70,7 +70,7 @@ impl Canvas {
 
     #[wasm_bindgen(js_name = applyRemote)]
     pub fn apply_remote(&mut self, update: &[u8]) -> Result<(), JsError> {
-        self.doc.apply_remote(update).map_err(error)
+        self.doc.apply_remote(update).map(|_| ()).map_err(error)
     }
 
     /// What changed since the last call as JSON, or nothing. The first call describes the whole canvas.

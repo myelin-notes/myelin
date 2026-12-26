@@ -248,7 +248,9 @@ pub(super) fn import(
                 .root
                 .join("files")
                 .join(store::file_name(&state.manifest.nodes[&id])?);
-            if let Err(error) = store::atomic_write(&path, &document::bytes(&doc)) {
+            if let Err(error) =
+                store::atomic_write(&path, &document::bytes(&document::Canvas::Legacy(doc)))
+            {
                 for path in written {
                     let _ = std::fs::remove_file(path);
                 }

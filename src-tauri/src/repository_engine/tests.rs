@@ -5,6 +5,8 @@ use std::{fs, sync::atomic::AtomicU64};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use yrs::{Any, Array, GetString, Map, Out, ReadTxn, Text, Transact};
 
+mod canvas_v1;
+
 struct TestDirectory(PathBuf);
 impl TestDirectory {
     fn new() -> Self {
@@ -52,6 +54,9 @@ fn fixture() -> Value {
 }
 fn fixture_bytes(key: &str) -> Vec<u8> {
     STANDARD.decode(fixture()[key].as_str().unwrap()).unwrap()
+}
+fn merged(remote: &[u8], local: &[u8]) -> Vec<u8> {
+    document::bytes(&document::merge(remote, local).unwrap())
 }
 fn node(id: &str, kind: &str) -> Value {
     json!({"id": id, "type": "file", "fileType": kind, "name": format!("{id}.{kind}"), "parentId": null, "tags": [], "createdAt": 1, "modifiedAt": 1})
@@ -483,8 +488,8 @@ async fn native_canvas_restore_captures_uncheckpointed_edits_and_replaces_the_ge
     assert_document(&read(&reopened, &backup_id).await);
     let restored = read(&reopened, "canvas").await;
     let saved = read(&reopened, version_id).await;
-    assert!(!document::apply(&document::decode(&restored).unwrap(), &saved).unwrap());
-    assert!(!document::apply(&document::decode(&saved).unwrap(), &restored).unwrap());
+    assert!(!document::apply(&mut document::decode(&restored).unwrap(), &saved).unwrap());
+    assert!(!document::apply(&mut document::decode(&saved).unwrap(), &restored).unwrap());
 }
 
 #[tokio::test]
@@ -1473,18 +1478,18 @@ async fn cloud_canvas_events_send_deltas_and_leave_unopened_documents_uncached()
         })
         .await
         .unwrap();
-    let editor = document::decode(
+    let mut editor = document::decode(
         &STANDARD
             .decode(opened["updateBase64"].as_str().unwrap())
             .unwrap(),
     )
     .unwrap();
-    let edits = document::decode(&fixture_bytes("baseUpdate")).unwrap();
-    document::apply(&edits, &fixture_bytes("localUpdate")).unwrap();
-    document::apply(&edits, &fixture_bytes("remoteUpdate")).unwrap();
+    let mut edits = document::decode(&fixture_bytes("baseUpdate")).unwrap();
+    document::apply(&mut edits, &fixture_bytes("localUpdate")).unwrap();
+    document::apply(&mut edits, &fixture_bytes("remoteUpdate")).unwrap();
     for (index, delete) in [false, true].into_iter().enumerate() {
         if delete {
-            document::apply(&edits, &fixture_bytes("deletionUpdate")).unwrap();
+            document::apply(&mut edits, &fixture_bytes("deletionUpdate")).unwrap();
         }
         {
             let mut remote = state.lock().unwrap();
@@ -1512,8 +1517,8 @@ async fn cloud_canvas_events_send_deltas_and_leave_unopened_documents_uncached()
             "existing PDF was included: {} bytes",
             delta.len()
         );
-        assert!(document::apply(&editor, &delta).unwrap());
-        assert!(!document::apply(&editor, &read(&engine, "canvas").await).unwrap());
+        assert!(document::apply(&mut editor, &delta).unwrap());
+        assert!(!document::apply(&mut editor, &read(&engine, "canvas").await).unwrap());
         assert_eq!(engine.store.lock().unwrap().documents.len(), 1);
     }
     assert_document(&document::bytes(&editor));
@@ -1586,7 +1591,7 @@ async fn native_incremental_github_pull_keeps_unchanged_media_and_falls_back_wit
         let mut remote = state.lock().unwrap();
         remote.files.insert(
             "canvas".into(),
-            document::merge(&fixture_bytes("baseUpdate"), &fixture_bytes("localUpdate")).unwrap(),
+            merged(&fixture_bytes("baseUpdate"), &fixture_bytes("localUpdate")),
         );
         remote.manifest["nodes"]["added"] = node("added", "png");
         remote.files.insert("added".into(), b"new media".to_vec());
@@ -1744,8 +1749,7 @@ async fn native_incremental_drive_pull_reuses_media_only_with_matching_id_and_re
             .find(|file| file.id == "canvas-entry")
             .unwrap();
         canvas.revision = "canvas-r2".into();
-        canvas.bytes =
-            document::merge(&fixture_bytes("baseUpdate"), &fixture_bytes("localUpdate")).unwrap();
+        canvas.bytes = merged(&fixture_bytes("baseUpdate"), &fixture_bytes("localUpdate"));
     }
     let before = server.requests.lock().unwrap().len();
     engine
@@ -1902,8 +1906,7 @@ fn manifest_with(id: &str, kind: &str) -> Value {
 async fn native_github_upload_retains_newer_deltas_retries_and_reuses_a_single_remote_basis() {
     let directory = TestDirectory::new();
     let engine = directory.engine(true);
-    let remote_bytes =
-        document::merge(&fixture_bytes("baseUpdate"), &fixture_bytes("remoteUpdate")).unwrap();
+    let remote_bytes = merged(&fixture_bytes("baseUpdate"), &fixture_bytes("remoteUpdate"));
     let state = Arc::new(Mutex::new(GitHubFixture::new(
         manifest_with("canvas", "mcanvas"),
         HashMap::from([("canvas".into(), remote_bytes)]),
@@ -2193,7 +2196,7 @@ async fn native_flag_edits_reach_the_saved_file_and_open_editors() {
             element.insert(&mut txn, "flagTypeId", "todo");
         }
     }
-    let bytes = document::bytes(&original);
+    let bytes = document::bytes(&document::Canvas::Legacy(original));
     seed(&engine, "note", "mcanvas", bytes.clone()).await;
     let (_, removed) = engine
         .operate(RepositoryOperation::EditFlags {
@@ -2239,14 +2242,14 @@ async fn native_flag_edits_reach_the_saved_file_and_open_editors() {
     // Flag listings read this file without the journal, so the edit must not wait in a delta.
     let saved = fs::read(directory.0.join("data/files/note.myelin")).unwrap();
     assert_eq!(flag_summary(&document::decode(&saved).unwrap()), expected);
-    let open_editor = document::decode(&bytes).unwrap();
+    let mut open_editor = document::decode(&bytes).unwrap();
     for change in removed
         .documents
         .iter()
         .chain(&retyped.documents)
         .chain(&renamed.documents)
     {
-        document::apply(&open_editor, &change.bytes).unwrap();
+        document::apply(&mut open_editor, &change.bytes).unwrap();
     }
     assert_eq!(flag_summary(&open_editor), expected);
     assert_eq!(retyped.changed, vec!["note".to_owned()]);
@@ -2288,13 +2291,13 @@ async fn native_reference_renames_update_links_indexes_and_mergeable_deltas_with
     assert!(!change.replacement);
     assert_eq!(change.generation, before_generation);
     assert!(change.bytes.len() < 8192);
-    let open_editor = document::decode(&bytes).unwrap();
+    let mut open_editor = document::decode(&bytes).unwrap();
     open_editor.get_or_insert_text("unsaved").insert(
         &mut open_editor.transact_mut(),
         0,
         "Keep my edit",
     );
-    document::apply(&open_editor, &change.bytes).unwrap();
+    document::apply(&mut open_editor, &change.bytes).unwrap();
     assert_eq!(
         open_editor
             .get_or_insert_text("unsaved")
@@ -3272,8 +3275,7 @@ async fn native_github_sync_does_not_read_unchanged_document_contents() {
     assert!(engine.store.lock().unwrap().outbox.is_empty());
     {
         let mut remote = state.lock().unwrap();
-        let bytes =
-            document::merge(&remote.files["canvas"], &fixture_bytes("remoteUpdate")).unwrap();
+        let bytes = merged(&remote.files["canvas"], &fixture_bytes("remoteUpdate"));
         remote.files.insert("canvas".into(), bytes);
         remote.head = "d".repeat(40);
     }
@@ -3512,7 +3514,7 @@ async fn second_device_receives_media(source: RepositorySource, endpoints: &Remo
         .find(|change| change.node_id == "drawing")
         .unwrap()
         .bytes;
-    let edited = document::merge(&editor, delta).unwrap();
+    let edited = merged(&editor, delta);
     assert_eq!(media_value(&edited, 1, "pdfData").len(), 3000);
     assert_eq!(
         media_value(&read(&second, "drawing").await, 1, "pdfData").len(),
@@ -4035,7 +4037,8 @@ async fn empty_media_document(engine: &RepositoryEngine) {
     engine
         .operate(RepositoryOperation::WriteFile {
             node: serde_json::from_value(saved["manifest"]["nodes"]["drawing"].clone()).unwrap(),
-            bytes_base64: STANDARD.encode(document::bytes(&yrs::Doc::new())),
+            bytes_base64: STANDARD
+                .encode(document::bytes(&document::Canvas::Legacy(yrs::Doc::new()))),
             replace: true,
             overwrite_remote: true,
         })
@@ -4495,7 +4498,7 @@ async fn a_canvas_v1_note_with_pending_updates_does_not_stop_the_repository_open
             state_vector_base64: None,
         })
         .await;
-    assert_eq!(opened.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(opened.err().unwrap(), document::FORMAT_MISMATCH);
     assert!(replace_with_legacy(&engine).await.is_err());
 
     assert_eq!(
@@ -4559,7 +4562,7 @@ async fn restoring_a_legacy_version_over_a_canvas_v1_file_is_refused() {
         })
         .await;
 
-    assert_eq!(restored.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(restored.err().unwrap(), document::FORMAT_MISMATCH);
     assert_eq!(fs::read(path).unwrap(), CANVAS_V1);
 }
 
@@ -4579,7 +4582,7 @@ async fn a_cached_legacy_document_does_not_update_or_checkpoint_over_a_canvas_v1
         })
         .await;
 
-    assert_eq!(checkpoint.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(checkpoint.err().unwrap(), document::FORMAT_MISMATCH);
     assert_eq!(fs::read(path).unwrap(), CANVAS_V1);
     assert_eq!(pending_updates(&directory, "canvas"), updates);
 }
@@ -4603,12 +4606,12 @@ async fn a_cached_legacy_document_records_no_update_beside_a_canvas_v1_file() {
         })
         .await;
 
-    assert_eq!(updated.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(updated.err().unwrap(), document::FORMAT_MISMATCH);
     assert_eq!(pending_updates(&directory, "canvas"), updates);
 }
 
 #[tokio::test]
-async fn cleanup_removes_nothing_while_a_canvas_v1_file_is_present() {
+async fn cleanup_removes_nothing_while_a_note_from_a_newer_version_is_present() {
     let directory = TestDirectory::new();
     let engine = directory.engine(false);
     seed(&engine, "drawing", "mcanvas", media_fixture("document")).await;
@@ -4616,11 +4619,15 @@ async fn cleanup_removes_nothing_while_a_canvas_v1_file_is_present() {
     let start = 1_000 * DAY_MS;
     assert_eq!(clean_media(&engine, start).await, Ok(0));
 
-    fs::write(directory.0.join("data/files/native.myelin"), CANVAS_V1).unwrap();
+    fs::write(
+        directory.0.join("data/files/newer.myelin"),
+        b"MYELIN\x02\x01\0\0",
+    )
+    .unwrap();
 
     assert_eq!(
         clean_media(&engine, start + 31 * DAY_MS).await,
-        Err(document::CANVAS_V1_ERROR.to_owned())
+        Err(document::FORMAT_UNKNOWN.to_owned())
     );
     assert_eq!(local_media(&directory), 1);
 }
@@ -4642,8 +4649,14 @@ async fn sync_does_not_upload_a_queued_legacy_replacement_over_a_remote_canvas_v
         .unwrap()
         .queue("push-note", Some("canvas"), json!({"replaceFile": true}));
 
-    let synced = engine.cycle(github_source(), &server.endpoints).await;
+    engine
+        .cycle(github_source(), &server.endpoints)
+        .await
+        .unwrap();
 
-    assert_eq!(synced.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(
+        engine.status().await.skipped_notes["canvas"],
+        document::FORMAT_MISMATCH
+    );
     assert_eq!(state.lock().unwrap().files["canvas"], CANVAS_V1);
 }

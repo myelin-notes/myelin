@@ -1,5 +1,6 @@
 use super::{
-    document, media, media_cleanup,
+    document::{self, Canvas},
+    media, media_cleanup,
     store::{file_name, now, FileWrite, Store, SyncState},
     telemetry, Changes, RepositoryEngine, RepositoryManager,
 };
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::atomic::Ordering,
 };
@@ -60,6 +61,9 @@ struct DriveUpload {
 struct Captured {
     snapshot: Snapshot,
     operations: Vec<Value>,
+    /// Why each note left out of this sync could not take part, by ID.
+    skipped: BTreeMap<String, String>,
+    retry_skipped: bool,
 }
 struct Plan {
     snapshot: Snapshot,
@@ -132,6 +136,7 @@ impl Snapshot {
                 basis_id: None,
                 file_ids,
                 document_generations: HashMap::new(),
+                skipped: BTreeMap::new(),
                 sidecars: true,
                 metadata_entries: drive
                     .into_iter()
@@ -354,6 +359,7 @@ fn capture(store: &mut Store) -> Result<Captured, String> {
         return Err(error.clone());
     }
     let mut files = HashMap::new();
+    let mut skipped = BTreeMap::new();
     for op in &store.outbox {
         if op["kind"] != "push-note" {
             continue;
@@ -361,10 +367,31 @@ fn capture(store: &mut Store) -> Result<Captured, String> {
         let id = op["nodeId"]
             .as_str()
             .ok_or("Invalid queued repository file")?;
-        if let Some(node) = store.manifest.file(id) {
-            files.insert(id.into(), SnapshotFile::Loaded(store.read_file(node)?));
+        let Some(node) = store.manifest.file(id) else {
+            continue;
+        };
+        match store.read_file(node) {
+            Ok(bytes) => {
+                // Version 1 documents only name their media. Another device may have removed it as
+                // unused, in which case this one puts it back.
+                if document::has_canvas_header(&bytes) {
+                    for hash in document::media_references(&bytes).unwrap_or_default() {
+                        if let Some(path) = store.media_path(&hash) {
+                            files.entry(hash).or_insert(SnapshotFile::Cached(path));
+                        }
+                    }
+                }
+                files.insert(id.into(), SnapshotFile::Loaded(bytes));
+            }
+            Err(error) if node.is_canvas() => {
+                skipped.insert(id.to_owned(), error);
+            }
+            Err(error) => return Err(error),
         }
     }
+    let mut operations = store.outbox.clone();
+    leave_out(&mut operations, &skipped);
+    let retry_skipped = std::mem::take(&mut store.retry_skipped) && !store.sync.skipped.is_empty();
     Ok(Captured {
         snapshot: Snapshot {
             manifest: store.manifest.clone(),
@@ -374,8 +401,19 @@ fn capture(store: &mut Store) -> Result<Captured, String> {
             files,
             sync: store.sync.clone(),
         },
-        operations: store.outbox.clone(),
+        operations,
+        skipped,
+        retry_skipped,
     })
+}
+
+/// A skipped note's operations stay in the outbox, so it never counts as synced.
+fn leave_out(operations: &mut Vec<Value>, skipped: &BTreeMap<String, String>) {
+    operations.retain(|op| {
+        !op["nodeId"]
+            .as_str()
+            .is_some_and(|id| skipped.contains_key(id))
+    });
 }
 
 fn replay(manifest: &mut Manifest, local: &Manifest, operations: &[Value]) -> Result<(), String> {
@@ -460,7 +498,65 @@ fn replay(manifest: &mut Manifest, local: &Manifest, operations: &[Value]) -> Re
     Ok(())
 }
 
-fn plan(captured: &Captured, mut remote: Snapshot) -> Result<Plan, String> {
+struct MergedCanvas {
+    bytes: Vec<u8>,
+    links: Vec<Value>,
+}
+
+// Before anything is replayed on the remote's metadata, so that a note which cannot be merged leaves
+// no trace there.
+fn merge_canvases(
+    captured: &mut Captured,
+    remote: &Snapshot,
+) -> Result<HashMap<String, MergedCanvas>, String> {
+    let mut merged = HashMap::new();
+    for op in &captured.operations {
+        let id = op["nodeId"].as_str().unwrap_or("");
+        let node = captured.snapshot.manifest.file(id);
+        let Some(file) = captured.snapshot.files.get(id) else {
+            continue;
+        };
+        if op["kind"] != "push-note" || !node.is_some_and(Node::is_canvas) {
+            continue;
+        }
+        let local = file.read()?;
+        let old = remote
+            .files
+            .get(id)
+            .map(SnapshotFile::read)
+            .transpose()?
+            .unwrap_or_default();
+        let replace = op["replaceFile"] == true;
+        let result = if !replace {
+            document::merge(&old, &local)
+        } else if document::has_canvas_header(&old) && !document::has_canvas_header(&local) {
+            Err(document::FORMAT_MISMATCH.into())
+        } else {
+            document::decode(&local)
+        };
+        match result {
+            Ok(canvas) => {
+                let canvas = MergedCanvas {
+                    links: document::links(&canvas),
+                    bytes: if replace {
+                        local.into_owned()
+                    } else {
+                        document::bytes(&canvas)
+                    },
+                };
+                merged.insert(id.to_owned(), canvas);
+            }
+            Err(error) => {
+                captured.skipped.insert(id.to_owned(), error);
+            }
+        }
+    }
+    leave_out(&mut captured.operations, &captured.skipped);
+    Ok(merged)
+}
+
+fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
+    let mut merged = merge_canvases(captured, &remote)?;
     let previous = remote.manifest.clone();
     let previous_records = std::mem::take(&mut remote.records);
     replay(
@@ -517,19 +613,31 @@ fn plan(captured: &Captured, mut remote: Snapshot) -> Result<Plan, String> {
             .unwrap_or_default();
         // Named by content, so the local bytes are right whatever the remote holds.
         let replacement = recovered || op["replaceFile"] == true || node.is_media();
-        if file_name(&node)?.ends_with(".myelin")
-            && document::has_canvas_header(&old)
-            && !document::has_canvas_header(&local)
-        {
-            return Err(document::CANVAS_V1_ERROR.into());
-        }
         let mut new_media = Vec::new();
+        let mut links = Vec::new();
         let bytes = if node.is_canvas() {
-            let merged = if replacement {
+            let canvas = merged
+                .remove(source_id)
+                .ok_or("Queued repository file is missing")?;
+            links = canvas.links;
+            // A recovered copy is a new file, with nothing on the remote to merge with.
+            let merged = if recovered {
                 local.to_vec()
             } else {
-                document::merge(&old, &local)?
+                canvas.bytes
             };
+            for hash in document::media_references(&merged).unwrap_or_default() {
+                let Some(file) = captured.snapshot.files.get(&hash) else {
+                    continue;
+                };
+                if remote.manifest.node(&hash).is_none() {
+                    let bytes = file.read()?.into_owned();
+                    let media_node = media::node(&hash, bytes.len());
+                    additions.insert(format!("files/{}", file_name(&media_node)?), bytes.clone());
+                    restore_media_node(&mut remote.manifest, &hash, media_node);
+                    new_media.push((hash, bytes));
+                }
+            }
             let extracted = media::extract(&merged);
             for (hash, bytes) in &extracted.media {
                 if remote.manifest.node(hash).is_none() {
@@ -599,7 +707,6 @@ fn plan(captured: &Captured, mut remote: Snapshot) -> Result<Plan, String> {
             .files
             .insert(id.clone(), SnapshotFile::Loaded(bytes.clone()));
         if node.is_canvas() && node.system.is_none() {
-            let links = document::links(&document::decode(&bytes)?);
             if links.is_empty() {
                 remote.manifest.remove_links(&id);
             } else {
@@ -653,8 +760,70 @@ fn plan(captured: &Captured, mut remote: Snapshot) -> Result<Plan, String> {
     })
 }
 
+struct PulledCanvas {
+    canvas: Canvas,
+    update: Vec<u8>,
+    /// The other device's document took the place of this one instead of merging into it.
+    replaced: bool,
+}
+
+fn pull_canvas(
+    current: &[u8],
+    downloaded: &[u8],
+    pending: bool,
+    take_remote: bool,
+    keep_local: bool,
+) -> Result<PulledCanvas, String> {
+    // A note without edits of its own follows the remote into another format.
+    let converted = document::has_canvas_header(downloaded)
+        && !document::has_canvas_header(current)
+        && !pending;
+    if converted {
+        let canvas = document::decode(downloaded)?;
+        return Ok(PulledCanvas {
+            update: document::bytes(&canvas),
+            canvas,
+            replaced: !current.is_empty(),
+        });
+    }
+    if current.is_empty() {
+        let canvas = document::decode(downloaded)?;
+        return Ok(PulledCanvas {
+            update: document::bytes(&canvas),
+            canvas,
+            replaced: false,
+        });
+    }
+    let mut canvas = document::decode(current)?;
+    let before = document::vector(&canvas);
+    if take_remote {
+        canvas = document::decode(downloaded)?;
+    } else if !keep_local {
+        document::apply(&mut canvas, downloaded)?;
+    }
+    Ok(PulledCanvas {
+        update: document::diff(&canvas, Some(&before))?.0,
+        canvas,
+        replaced: false,
+    })
+}
+
+// Whatever the remote did with a skipped note, this device keeps what it has.
+fn keep_skipped(store: &Store, remote: &mut Manifest, skipped: &BTreeMap<String, String>) {
+    for id in skipped.keys() {
+        if remote.node(id).is_some() {
+            continue;
+        }
+        if let Some(node) = store.manifest.node(id) {
+            remote.nodes.insert(id.clone(), node.clone());
+            remote.deleted_nodes.remove(id);
+        }
+    }
+}
+
 fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Changes, String> {
     store.transaction_active = true;
+    let mut skipped = captured.skipped.clone();
     store.outbox.retain(|op| {
         !captured.operations.iter().any(|old| {
             old["queueRevision"] == op["queueRevision"]
@@ -670,6 +839,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         if op["kind"] != "push-note"
             || !plan.snapshot.manifest.is_deleted(id)
             || !store.manifest.file(id).is_some_and(|node| !node.is_media())
+            || skipped.contains_key(id)
         {
             continue;
         }
@@ -697,7 +867,10 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             .map(|bytes| json!(super::store::revision(bytes)))
             .unwrap_or(Value::Null);
         let bytes = if node.is_canvas() {
-            document::merge(base.as_deref().unwrap_or_default(), &local)?
+            document::bytes(&document::merge(
+                base.as_deref().unwrap_or_default(),
+                &local,
+            )?)
         } else {
             local
         };
@@ -721,6 +894,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         recovered_updates.push((recovery_id, base_revision));
     }
     replay(&mut plan.snapshot.manifest, &store.manifest, &store.outbox)?;
+    keep_skipped(store, &mut plan.snapshot.manifest, &skipped);
     for op in &mut store.outbox {
         let id = op["nodeId"].as_str().unwrap_or("");
         if op["kind"] == "push-note"
@@ -759,7 +933,13 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         if !node.is_file() {
             continue;
         }
+        let known_links = previous.links_by_source.get(id).cloned();
+        if skipped.contains_key(id) {
+            canvas_links.push((id.clone(), known_links.unwrap_or_default()));
+            continue;
+        }
         if previous.file(id).is_some()
+            && !store.sync.skipped.contains_key(id)
             && store.sync.file_revisions.get(id) == plan.snapshot.sync.file_revisions.get(id)
             && store.sync.file_ids.get(id) == plan.snapshot.sync.file_ids.get(id)
             && !remaining.contains(id)
@@ -771,8 +951,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             // Links derive from the file, which is unchanged here; the remote's copy may come from
             // a device with an older extractor.
             if node.is_canvas() && node.system.is_none() {
-                let links = previous.links_by_source.get(id).cloned();
-                canvas_links.push((id.clone(), links.unwrap_or_default()));
+                canvas_links.push((id.clone(), known_links.unwrap_or_default()));
             }
             continue;
         }
@@ -782,9 +961,10 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             };
             if node.is_canvas() {
                 let bytes = downloaded.read()?;
-                let doc = document::decode(&bytes)?;
+                // One that cannot be read is stored as it came: opening it says what is wrong.
                 if node.system.is_none() {
-                    canvas_links.push((id.clone(), document::links(&doc)));
+                    let links = document::decode(&bytes).map(|doc| document::links(&doc));
+                    canvas_links.push((id.clone(), links.unwrap_or_default()));
                 }
                 let generation = store
                     .sync
@@ -816,7 +996,15 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             continue;
         }
         let current = match previous.file(id) {
-            Some(node) => store.read_file(node)?,
+            Some(node) => match store.read_file(node) {
+                Ok(bytes) => bytes,
+                Err(error) if node.is_canvas() => {
+                    skipped.insert(id.clone(), error);
+                    canvas_links.push((id.clone(), known_links.unwrap_or_default()));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            },
             None => Vec::new(),
         };
         let Some(downloaded) = plan.snapshot.files.get(id) else {
@@ -832,6 +1020,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         };
         let mut canvas_doc = None;
         let mut canvas_update = Vec::new();
+        let mut canvas_replaced = false;
         let bytes = if node.is_canvas() {
             let replaced = captured
                 .operations
@@ -841,20 +1030,32 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                 .outbox
                 .iter()
                 .any(|op| op["nodeId"] == *id && op["replaceFile"] == true);
-            let doc = document::decode(&current)?;
-            let before = document::vector(&doc);
-            let doc = if new_replacement {
-                doc
-            } else if replaced && !remaining.contains(id) {
-                document::decode(&downloaded)?
-            } else {
-                document::apply(&doc, &downloaded)?;
-                doc
-            };
-            canvas_update = document::diff(&doc, Some(&before))?.0;
-            let bytes = document::bytes(&doc);
-            canvas_doc = Some(doc);
-            bytes
+            let pending = remaining.contains(id)
+                || captured
+                    .operations
+                    .iter()
+                    .any(|op| op["kind"] == "push-note" && op["nodeId"] == *id);
+            match pull_canvas(
+                &current,
+                &downloaded,
+                pending,
+                replaced && !remaining.contains(id),
+                new_replacement,
+            ) {
+                Ok(pulled) => {
+                    canvas_update = pulled.update;
+                    canvas_replaced = pulled.replaced;
+                    let bytes = document::bytes(&pulled.canvas);
+                    canvas_doc = Some(pulled.canvas);
+                    bytes
+                }
+                Err(_) if current.is_empty() => downloaded.to_vec(),
+                Err(error) => {
+                    skipped.insert(id.clone(), error);
+                    canvas_links.push((id.clone(), known_links.unwrap_or_default()));
+                    continue;
+                }
+            }
         } else if remaining.contains(id) {
             current.clone()
         } else {
@@ -867,6 +1068,10 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             });
             changes.changed.push(id.clone());
             if node.is_canvas() {
+                if canvas_replaced {
+                    store.converted.insert(id.clone());
+                    store.sync.document_generations.remove(id);
+                }
                 let generation = store
                     .sync
                     .document_generations
@@ -879,7 +1084,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                     source_session: None,
                     origin: "repository".into(),
                     generation,
-                    replacement: false,
+                    replacement: canvas_replaced,
                 });
             }
         }
@@ -930,6 +1135,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
     store.sync = plan.snapshot.sync;
     store.sync.document_generations = generations;
     store.sync.link_index_version = link_index_version;
+    store.sync.skipped = skipped;
     store.sync.last_remote_sync_at = Some(now());
     store.commit(writes)?;
     changes.wake_remote |= media_cleanup::settle_removed(store, removed_media)?;
@@ -1175,7 +1381,11 @@ impl RepositoryEngine {
             let client = RemoteClient::new(token.clone(), true)?;
             let head = github_head(&client, endpoints, owner, repo, branch).await?;
             unchanged_head = captured.snapshot.sync.head_revision.as_deref() == Some(&head);
-            if captured.operations.is_empty() && unchanged_head && captured.snapshot.sync.sidecars {
+            if captured.operations.is_empty()
+                && unchanged_head
+                && captured.snapshot.sync.sidecars
+                && !captured.retry_skipped
+            {
                 return Ok(Changes::default());
             }
         }
@@ -1188,6 +1398,7 @@ impl RepositoryEngine {
                 && unchanged_head
                 && !pending_drive_deletions
                 && captured.snapshot.sync.sidecars
+                && !captured.retry_skipped
             {
                 return Ok(Changes::default());
             }
@@ -1262,7 +1473,7 @@ impl RepositoryEngine {
                     remote.manifest = metadata::assemble(&readable)?;
                     remote.sync.sidecars = false;
                     let error = format!("Remote repository metadata requires recovery; remote sync is paused: {}", remote.corrupt.join(", "));
-                    let changes = publish(store, Captured { snapshot: captured.snapshot, operations: Vec::new() }, Plan { snapshot:remote,additions:HashMap::new(),deletions:Vec::new() })?;
+                    let changes = publish(store, Captured { operations: Vec::new(), ..captured }, Plan { snapshot:remote,additions:HashMap::new(),deletions:Vec::new() })?;
                     super::store::atomic_write(&store.root.join(".native-recovery-error"), error.as_bytes())?;
                     store.recovery_error = Some(error);
                     Ok(changes)
@@ -1270,7 +1481,8 @@ impl RepositoryEngine {
             }
             let planning = trace.phase("plan");
             let (captured, mut plan) = tauri::async_runtime::spawn_blocking(move || {
-                let planned = plan(&captured, remote)?;
+                let mut captured = captured;
+                let planned = plan(&mut captured, remote)?;
                 Ok::<_, String>((captured, planned))
             })
             .await

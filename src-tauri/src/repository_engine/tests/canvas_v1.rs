@@ -1,0 +1,571 @@
+use super::*;
+use myelin_core::{
+    block::{BlockId, BlockKind, ImageBlock, Page, Preset},
+    doc::Document,
+    node::{InlineObject, Kind, NodeData, Pos},
+};
+
+const FROM_NEWER_VERSION: &[u8] = b"MYELIN\x02\x01\0\0";
+
+fn framed(update: Vec<u8>) -> Vec<u8> {
+    [Document::FORMAT.as_slice(), &update].concat()
+}
+
+fn v1(bytes: &[u8]) -> Document {
+    Document::load(bytes).unwrap()
+}
+
+fn add_flag(doc: &mut Document, label: &str) -> BlockId {
+    let layer = match doc.layers().last() {
+        Some(layer) => layer.id,
+        None => doc.add_layer(),
+    };
+    let kind = BlockKind::Flag {
+        type_id: "todo".into(),
+        label: label.into(),
+    };
+    doc.add_block(layer, [0.0, 0.0, 10.0, 10.0], kind).unwrap()
+}
+
+fn add_picture(doc: &mut Document, bytes: &[u8]) {
+    let layer = doc.layers()[0].id;
+    let image = ImageBlock {
+        blob: doc.blobs.insert(bytes.to_vec().into()),
+        source_size: [1, 1],
+        crop: [0.0, 0.0, 1.0, 1.0],
+        source_url: None,
+    };
+    doc.add_block(layer, [0.0, 0.0, 10.0, 10.0], BlockKind::Image(image))
+        .unwrap();
+}
+
+fn flag(doc: &mut Document, label: &str) {
+    add_flag(doc, label);
+}
+
+fn labels(bytes: &[u8]) -> Vec<String> {
+    let doc = v1(bytes);
+    let mut labels: Vec<_> = doc.flag_blocks().map(|flag| flag.2.to_owned()).collect();
+    labels.sort();
+    labels
+}
+
+fn note(labels: &[&str]) -> Vec<u8> {
+    let mut doc = Document::new();
+    for label in labels {
+        add_flag(&mut doc, label);
+    }
+    doc.encode()
+}
+
+async fn open(engine: &RepositoryEngine, id: &str) -> Result<Document, String> {
+    let (opened, _) = engine
+        .operate(RepositoryOperation::Document {
+            node_id: id.into(),
+            state_vector_base64: None,
+        })
+        .await?;
+    let update = STANDARD
+        .decode(opened["updateBase64"].as_str().unwrap())
+        .unwrap();
+    Ok(v1(&update))
+}
+
+async fn send(
+    engine: &RepositoryEngine,
+    id: &str,
+    update: Vec<u8>,
+) -> Result<(Value, Changes), String> {
+    engine
+        .operate(RepositoryOperation::UpdateDocument {
+            node_id: id.into(),
+            update_base64: STANDARD.encode(update),
+            origin: "local".into(),
+            generation: None,
+            source_session: None,
+        })
+        .await
+}
+
+/// One edit made by an open editor.
+async fn edit(engine: &RepositoryEngine, id: &str, change: impl FnOnce(&mut Document)) -> Changes {
+    let mut doc = open(engine, id).await.unwrap();
+    let before = doc.state_vector();
+    change(&mut doc);
+    let update = framed(doc.update_since(&before));
+    let (saved, changes) = send(engine, id, update).await.unwrap();
+    assert_eq!(saved["changed"], true);
+    changes
+}
+
+async fn sync(engine: &RepositoryEngine, server: &TestServer) -> Changes {
+    engine
+        .cycle(github_source(), &server.endpoints)
+        .await
+        .unwrap()
+}
+
+async fn github(
+    manifest: Value,
+    files: HashMap<String, Vec<u8>>,
+) -> (Arc<Mutex<GitHubFixture>>, TestServer) {
+    let state = Arc::new(Mutex::new(GitHubFixture::new(manifest, files)));
+    let remote = state.clone();
+    let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
+    (state, server)
+}
+
+fn pushes(engine: &RepositoryEngine, id: &str) -> bool {
+    let store = engine.store.lock().unwrap();
+    let pending = |op: &Value| op["kind"] == "push-note" && op["nodeId"] == id;
+    store.outbox.iter().any(pending)
+}
+
+#[tokio::test]
+async fn a_new_note_is_saved_edit_by_edit_and_reopens_complete() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    let (saved, _) = engine.operate(RepositoryOperation::Manifest).await.unwrap();
+    let mut manifest = saved["manifest"].clone();
+    manifest["nodes"]["note"] = node("note", "myelin");
+    save_manifest(&engine, manifest).await;
+    let path = directory.0.join("data/files/note.myelin");
+    let created = fs::read(&path).unwrap();
+    assert!(labels(&created).is_empty());
+
+    let first = edit(&engine, "note", |doc| flag(doc, "one")).await;
+    edit(&engine, "note", |doc| flag(doc, "two")).await;
+    assert_eq!(fs::read(&path).unwrap(), created);
+    let repeated = send(&engine, "note", first.documents[0].bytes.clone()).await;
+    assert_eq!(repeated.unwrap().0["changed"], false);
+    drop(engine);
+
+    let engine = directory.engine(false);
+    assert_eq!(labels(&fs::read(&path).unwrap()), ["one", "two"]);
+    assert!(!directory.0.join("data/.native-updates/note").exists());
+    assert_eq!(labels(&read(&engine, "note").await), ["one", "two"]);
+}
+
+#[tokio::test]
+async fn an_update_in_the_other_format_is_refused_and_changes_nothing() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "new", "myelin", note(&["kept"])).await;
+    seed(&engine, "old", "mcanvas", fixture_bytes("baseUpdate")).await;
+    let old = read(&engine, "old").await;
+    let mut doc = Document::new();
+    add_flag(&mut doc, "stray");
+
+    for update in [
+        fixture_bytes("localUpdate"),
+        // Without its header a version 1 update merges into a legacy document without an error.
+        doc.update_since(&[]),
+    ] {
+        assert!(send(&engine, "new", update).await.is_err());
+    }
+    assert!(send(&engine, "old", doc.encode()).await.is_err());
+
+    assert_eq!(labels(&read(&engine, "new").await), ["kept"]);
+    assert_eq!(read(&engine, "old").await, old);
+    assert!(!directory.0.join("data/.native-updates/new").exists());
+}
+
+#[tokio::test]
+async fn a_note_whose_file_is_missing_does_not_open_as_an_empty_one() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "note", "myelin", note(&["lost"])).await;
+    drop(engine);
+    fs::remove_file(directory.0.join("data/files/note.myelin")).unwrap();
+
+    let engine = directory.engine(false);
+    let opened = open(&engine, "note").await;
+    assert_eq!(opened.err().unwrap(), document::FILE_MISSING);
+}
+
+#[tokio::test]
+async fn links_flags_and_renames_reach_closed_notes_and_open_editors() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(true);
+    let mut doc = Document::new();
+    let layer = doc.add_layer();
+    let kind = BlockKind::Page(Page::preset(Preset::A4));
+    let page = doc
+        .add_block(layer, [0.0, 0.0, 794.0, 1123.0], kind)
+        .unwrap();
+    doc.insert_node(page, 0, NodeData::plain(Kind::Para, ""))
+        .unwrap();
+    let link = InlineObject::NoteLink {
+        title: "Folder/Old#Part".into(),
+        note_id: Some("target".into()),
+        page_frame_id: None,
+    };
+    doc.insert_inline_object(page, Pos { node: 0, at: 0 }, link)
+        .unwrap();
+    let flag = add_flag(&mut doc, "before");
+    seed(&engine, "source", "myelin", doc.encode()).await;
+
+    let titles = |engine: &RepositoryEngine| {
+        let store = engine.store.lock().unwrap();
+        let links = store.manifest.links_by_source["source"].clone();
+        json!(links)
+    };
+    assert_eq!(
+        titles(&engine),
+        json!([{"targetId": "target", "pageFrameId": null, "title": "Folder/Old#Part", "snippet": "Folder/Old › Part"}])
+    );
+
+    let (renamed, changes) = engine
+        .operate(RepositoryOperation::RenameReferences {
+            source_ids: vec!["source".into()],
+            target_id: "target".into(),
+            new_name: "New".into(),
+            reference_kind: references::ReferenceKind::Note,
+        })
+        .await
+        .unwrap();
+    assert_eq!(renamed, json!({"sourceCount": 1, "linkCount": 1}));
+    assert_eq!(titles(&engine)[0]["title"], "Folder/New#Part");
+    doc.apply_snapshot(&changes.documents[0].bytes).unwrap();
+
+    let (_, changes) = engine
+        .operate(RepositoryOperation::EditFlags {
+            flag_ids: HashMap::from([("source".into(), HashSet::from([flag.to_string()]))]),
+            edit: flags::FlagEdit::Rename {
+                label: "after".into(),
+            },
+        })
+        .await
+        .unwrap();
+    doc.apply_snapshot(&changes.documents[0].bytes).unwrap();
+    let stored = read(&engine, "source").await;
+    assert_eq!(labels(&stored), ["after"]);
+    assert_eq!(doc.state_vector(), v1(&stored).state_vector());
+}
+
+#[tokio::test]
+async fn restoring_a_version_replaces_the_note_and_keeps_what_it_replaced() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "note", "myelin", note(&["first"])).await;
+    let version = capture_version(&engine, "note", true).await;
+    edit(&engine, "note", |doc| flag(doc, "second")).await;
+
+    let (_, changes) = engine
+        .operate(RepositoryOperation::RestoreFileVersion {
+            node_id: "note".into(),
+            version_id: version["id"].as_str().unwrap().into(),
+        })
+        .await
+        .unwrap();
+
+    assert!(changes.documents[0].replacement);
+    assert_eq!(labels(&read(&engine, "note").await), ["first"]);
+    let saved: Vec<_> = {
+        let store = engine.store.lock().unwrap();
+        let versions = store.manifest.nodes.values();
+        versions
+            .filter(|node| node.system_kind() == Some("file-version"))
+            .map(|node| labels(&store.read_file(node).unwrap()))
+            .collect()
+    };
+    assert!(saved.contains(&vec!["first".into(), "second".into()]));
+}
+
+#[tokio::test]
+async fn two_devices_merge_their_edits_and_share_media() {
+    let (state, server) = github(
+        manifest_with("note", "myelin"),
+        HashMap::from([("note".into(), note(&["base"]))]),
+    )
+    .await;
+    let (first_directory, second_directory) = (TestDirectory::new(), TestDirectory::new());
+    let first = first_directory.engine(true);
+    let second = second_directory.engine(true);
+    sync(&first, &server).await;
+    sync(&second, &server).await;
+
+    let picture = vec![7; 100];
+    let hash = {
+        let mut store = first.store.lock().unwrap();
+        store.put_media(&picture).unwrap()
+    };
+    edit(&first, "note", |doc| {
+        add_picture(doc, &picture);
+        add_flag(doc, "first");
+    })
+    .await;
+    edit(&second, "note", |doc| flag(doc, "second")).await;
+    sync(&first, &server).await;
+    let changes = sync(&second, &server).await;
+    sync(&first, &server).await;
+
+    for engine in [&first, &second] {
+        assert_eq!(
+            labels(&read(engine, "note").await),
+            ["base", "first", "second"]
+        );
+        let store = engine.store.lock().unwrap();
+        assert!(store.outbox.is_empty());
+        assert_eq!(store.read_media(&hash).unwrap(), picture);
+    }
+    assert_eq!(state.lock().unwrap().files[&hash], picture);
+    let update = &changes
+        .documents
+        .iter()
+        .find(|change| change.node_id == "note")
+        .unwrap()
+        .bytes;
+    assert!(document::has_canvas_header(update));
+
+    // Another device removed the picture as unused before it saw this document.
+    remove_media_from_remote(&state, &hash, "d");
+    edit(&second, "note", |doc| flag(doc, "third")).await;
+    sync(&second, &server).await;
+    assert_eq!(state.lock().unwrap().files[&hash], picture);
+
+    let start = 1_000 * DAY_MS;
+    clean_media(&second, start).await.unwrap();
+    assert_eq!(clean_media(&second, start + 31 * DAY_MS).await, Ok(0));
+    edit(&second, "note", |doc| {
+        let blocks = doc.layers().iter().flat_map(|layer| doc.blocks(layer.id));
+        let images: Vec<_> = blocks
+            .filter(|block| matches!(block.kind, BlockKind::Image(_)))
+            .map(|block| block.id)
+            .collect();
+        for id in images {
+            doc.remove_block(id);
+        }
+    })
+    .await;
+    sync(&second, &server).await;
+    // Until then the edit that added the picture is still on disk.
+    second.checkpoint_pending().await.unwrap();
+    clean_media(&second, start + 40 * DAY_MS).await.unwrap();
+    assert_eq!(clean_media(&second, start + 71 * DAY_MS).await, Ok(1));
+}
+
+#[tokio::test]
+async fn a_note_that_cannot_be_synced_is_named_and_the_others_sync() {
+    let mut manifest = manifest_with("newer", "myelin");
+    manifest["nodes"]["good"] = node("good", "myelin");
+    let (state, server) = github(
+        manifest,
+        HashMap::from([
+            ("newer".into(), note(&["shared"])),
+            ("good".into(), note(&["base"])),
+        ]),
+    )
+    .await;
+    let directory = TestDirectory::new();
+    let engine = directory.engine(true);
+    sync(&engine, &server).await;
+
+    // A newer app rewrites one note while this device has edits to both.
+    edit(&engine, "newer", |doc| flag(doc, "mine")).await;
+    edit(&engine, "good", |doc| flag(doc, "mine")).await;
+    {
+        let mut remote = state.lock().unwrap();
+        remote
+            .files
+            .insert("newer".into(), FROM_NEWER_VERSION.to_vec());
+        remote.head = "d".repeat(40);
+    }
+    sync(&engine, &server).await;
+
+    assert_eq!(
+        labels(&state.lock().unwrap().files["good"]),
+        ["base", "mine"]
+    );
+    assert_eq!(state.lock().unwrap().files["newer"], FROM_NEWER_VERSION);
+    assert_eq!(labels(&read(&engine, "newer").await), ["mine", "shared"]);
+    assert!(pushes(&engine, "newer") && !pushes(&engine, "good"));
+    let skipped = engine.status().await.skipped_notes;
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped["newer"], document::FORMAT_UNKNOWN);
+
+    // Deleting it elsewhere takes nothing from this device either.
+    {
+        let mut remote = state.lock().unwrap();
+        remote.manifest["nodes"]
+            .as_object_mut()
+            .unwrap()
+            .remove("newer");
+        remote.manifest["deletedNodes"]["newer"] = json!("removal");
+        remote.files.remove("newer");
+        remote.head = "e".repeat(40);
+    }
+    fs::write(
+        directory.0.join("data/files/newer.myelin"),
+        FROM_NEWER_VERSION,
+    )
+    .unwrap();
+    engine.store.lock().unwrap().documents.clear();
+    sync(&engine, &server).await;
+    assert!(engine
+        .store
+        .lock()
+        .unwrap()
+        .manifest
+        .file("newer")
+        .is_some());
+    assert!(directory.0.join("data/files/newer.myelin").exists());
+}
+
+#[tokio::test]
+async fn a_skipped_note_is_taken_once_it_can_be_read() {
+    let (state, server) = github(
+        manifest_with("note", "myelin"),
+        HashMap::from([("note".into(), note(&["shared"]))]),
+    )
+    .await;
+    let directory = TestDirectory::new();
+    let engine = directory.engine(true);
+    sync(&engine, &server).await;
+    let original = state.lock().unwrap().files["note"].clone();
+    let mut doc = v1(&original);
+    add_flag(&mut doc, "theirs");
+    let change_remote = |bytes: &[u8], head: &str| {
+        let mut remote = state.lock().unwrap();
+        remote.files.insert("note".into(), bytes.to_vec());
+        remote.head = head.repeat(40);
+    };
+
+    change_remote(FROM_NEWER_VERSION, "d");
+    sync(&engine, &server).await;
+    assert_eq!(engine.status().await.skipped_notes.len(), 1);
+    assert_eq!(labels(&read(&engine, "note").await), ["shared"]);
+
+    change_remote(&doc.encode(), "e");
+    sync(&engine, &server).await;
+    assert!(engine.status().await.skipped_notes.is_empty());
+    assert_eq!(labels(&read(&engine, "note").await), ["shared", "theirs"]);
+}
+
+#[tokio::test]
+async fn an_unedited_note_follows_a_conversion_and_an_edited_one_waits() {
+    let mut manifest = manifest_with("untouched", "mcanvas");
+    manifest["nodes"]["edited"] = node("edited", "mcanvas");
+    let base = fixture_bytes("baseUpdate");
+    let (state, server) = github(
+        manifest,
+        HashMap::from([
+            ("untouched".into(), base.clone()),
+            ("edited".into(), base.clone()),
+        ]),
+    )
+    .await;
+    let directory = TestDirectory::new();
+    let engine = directory.engine(true);
+    sync(&engine, &server).await;
+    // Synced, but not yet folded into the note's file.
+    for id in ["untouched", "edited"] {
+        send(&engine, id, fixture_bytes("localUpdate"))
+            .await
+            .unwrap();
+    }
+    sync(&engine, &server).await;
+    send(&engine, "edited", fixture_bytes("remoteUpdate"))
+        .await
+        .unwrap();
+    let edited = read(&engine, "edited").await;
+    let generation = |engine: &RepositoryEngine, id: &str| {
+        engine.store.lock().unwrap().sync.document_generations[id].clone()
+    };
+    let before = generation(&engine, "untouched");
+
+    {
+        let mut remote = state.lock().unwrap();
+        for id in ["untouched", "edited"] {
+            remote.files.insert(id.into(), note(&["converted"]));
+            remote.manifest["nodes"][id]["fileType"] = json!("myelin");
+        }
+        remote.head = "d".repeat(40);
+    }
+    let changes = sync(&engine, &server).await;
+
+    assert_eq!(labels(&read(&engine, "untouched").await), ["converted"]);
+    let replaced = changes
+        .documents
+        .iter()
+        .find(|change| change.node_id == "untouched")
+        .unwrap();
+    assert!(replaced.replacement);
+    assert_ne!(generation(&engine, "untouched"), before);
+
+    let skipped = engine.status().await.skipped_notes;
+    assert_eq!(skipped["edited"], document::FORMAT_MISMATCH);
+    assert_eq!(read(&engine, "edited").await, edited);
+    assert!(pushes(&engine, "edited"));
+    assert_eq!(
+        labels(&state.lock().unwrap().files["edited"]),
+        ["converted"]
+    );
+
+    drop(engine);
+    let engine = directory.engine(true);
+    assert_eq!(labels(&read(&engine, "untouched").await), ["converted"]);
+    assert_eq!(read(&engine, "edited").await, edited);
+}
+
+#[tokio::test]
+async fn live_peers_exchange_edits_and_the_media_they_bring() {
+    let (here, there) = (TestDirectory::new(), TestDirectory::new());
+    let (first, second) = (here.engine(true), there.engine(true));
+    let base = note(&["base"]);
+    seed(&first, "note", "myelin", base.clone()).await;
+    seed(&second, "note", "myelin", base).await;
+    let (picture, secret) = (vec![7; 100], vec![8; 100]);
+    let secret_hash = {
+        let mut store = first.store.lock().unwrap();
+        store.put_media(&picture).unwrap();
+        store.put_media(&secret).unwrap()
+    };
+    let changes = edit(&first, "note", |doc| {
+        add_picture(doc, &picture);
+    })
+    .await;
+
+    let update = document_message(&changes.documents[0].bytes);
+    let (_, requests) = second.receive("note", &update).await.unwrap().unwrap();
+    assert_eq!(requests.len(), 1);
+    let (_, media) = first.receive("note", &requests[0]).await.unwrap().unwrap();
+    let (stored, _) = second.receive("note", &media[0]).await.unwrap().unwrap();
+    let hash = &stored.changed[0];
+    let kept = second.store.lock().unwrap().read_media(hash).unwrap();
+    assert_eq!(kept, picture);
+    assert_eq!(read(&first, "note").await, read(&second, "note").await);
+
+    let probe = [&[5], secret_hash.as_bytes()].concat();
+    let (_, answers) = first.receive("note", &probe).await.unwrap().unwrap();
+    assert!(answers.is_empty());
+    let unwanted = [&[6], secret.as_slice()].concat();
+    second.receive("note", &unwanted).await.unwrap().unwrap();
+    assert!(second
+        .store
+        .lock()
+        .unwrap()
+        .read_media(&secret_hash)
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_live_peer_without_version_1_cannot_change_a_converted_note_or_the_reverse() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "new", "myelin", note(&["kept"])).await;
+    seed(&engine, "old", "mcanvas", fixture_bytes("baseUpdate")).await;
+    let old = read(&engine, "old").await;
+
+    let theirs = document_message(&fixture_bytes("localUpdate"));
+    let (changes, _) = engine.receive("new", &theirs).await.unwrap().unwrap();
+    assert!(changes.documents.is_empty());
+    let ours = document_message(&note(&["stray"]));
+    let (changes, _) = engine.receive("old", &ours).await.unwrap().unwrap();
+    assert!(changes.documents.is_empty());
+
+    assert_eq!(labels(&read(&engine, "new").await), ["kept"]);
+    assert_eq!(read(&engine, "old").await, old);
+    // Presence is for the webview.
+    assert!(engine.receive("new", b"\x02{}").await.unwrap().is_none());
+}

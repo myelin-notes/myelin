@@ -58,6 +58,7 @@ krilla = { version = "0.8.1", features = ["pdf"] }
 base64 = "0.22.1"
 onenote_parser = { version = "2", features = ["onepkg"] }
 typed-path = "0.12"
+myelin-core = { workspace = true }
 yrs = "0.26.0"
 scribble = "0.5.4"
 tauri-plugin-deep-link = "2"

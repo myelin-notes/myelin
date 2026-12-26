@@ -1,4 +1,7 @@
-use super::{document, media};
+use super::{
+    document::{self, Canvas},
+    media,
+};
 use crate::repository_bootstrap::{reject_symlink, sync_directory, valid_component};
 use crate::repository_metadata::{self as metadata, Manifest, Node};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -7,11 +10,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
-use yrs::Doc;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +34,9 @@ pub(super) struct SyncState {
     pub metadata_entries: HashMap<String, crate::repository_bootstrap::download::DriveEntry>,
     #[serde(default)]
     pub link_index_version: u32,
+    /// Notes the last sync left alone on both sides, with the reason, by ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped: BTreeMap<String, String>,
 }
 
 /// Bump when `document::links` changes, so stored links are rebuilt on the next open.
@@ -50,6 +55,9 @@ struct JournalFile {
     name: String,
     #[serde(default)]
     staged: bool,
+    /// The file replaces its pending updates whatever format they are in.
+    #[serde(default)]
+    converted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bytes: Option<String>,
 }
@@ -82,7 +90,7 @@ pub(super) struct Store {
     pub root: PathBuf,
     pub manifest: Manifest,
     pub outbox: Vec<Value>,
-    pub documents: HashMap<String, Doc>,
+    pub documents: HashMap<String, Canvas>,
     pub sync: SyncState,
     pub recovery_error: Option<String>,
     pub data_version: u64,
@@ -92,6 +100,10 @@ pub(super) struct Store {
     pub delta_counts: HashMap<String, usize>,
     // Notes whose pending updates `open` could not fold. Writing over one would delete them.
     unfolded: HashSet<String>,
+    /// Notes the next commit writes in another format, their pending updates included.
+    pub converted: HashSet<String>,
+    /// Look at skipped notes again although the remote has not changed: this app may be newer.
+    pub retry_skipped: bool,
     persisted_metadata: HashMap<String, Vec<u8>>,
     persisted_sync: Vec<u8>,
     persisted_outbox: Vec<u8>,
@@ -126,7 +138,11 @@ pub(super) fn file_name_for(id: &str, kind: &str) -> Result<String, String> {
     }
     Ok(format!(
         "{id}.{}",
-        if kind == "mcanvas" { "myelin" } else { kind }
+        if kind == "mcanvas" {
+            metadata::CANVAS_FILE_TYPE
+        } else {
+            kind
+        }
     ))
 }
 
@@ -189,6 +205,38 @@ fn holds_canvas_v1(path: &Path) -> bool {
         && document::has_canvas_header(&header)
 }
 
+// Updates in another format than the file were never folded into it, so they stay.
+fn remove_folded_updates(
+    root: &Path,
+    id: &str,
+    file: &Path,
+    converted: bool,
+) -> Result<(), String> {
+    let parent = root.join(".native-updates");
+    let updates = parent.join(id);
+    reject_symlink(&parent)?;
+    reject_symlink(&updates)?;
+    if !updates.exists() {
+        return Ok(());
+    }
+    let mut kept = false;
+    if file.exists() && !converted {
+        let v1 = holds_canvas_v1(file);
+        for entry in fs::read_dir(&updates).map_err(io)? {
+            let path = entry.map_err(io)?.path();
+            if holds_canvas_v1(&path) == v1 {
+                fs::remove_file(&path).map_err(io)?;
+            } else {
+                kept = true;
+            }
+        }
+    }
+    if !kept {
+        fs::remove_dir_all(&updates).map_err(io)?;
+    }
+    sync_directory(&parent)
+}
+
 fn apply_journal(root: &Path, journal: &Journal) -> Result<(), String> {
     for write in &journal.files {
         if !valid_component(&write.name) {
@@ -214,16 +262,8 @@ fn apply_journal(root: &Path, journal: &Journal) -> Result<(), String> {
         } else if path.exists() {
             fs::remove_file(&path).map_err(io)?;
         }
-        // Legacy updates beside a version 1 file were never folded into it, so they stay.
-        let folded = write.name.strip_suffix(".myelin");
-        if let Some(id) = folded.filter(|_| !holds_canvas_v1(&path)) {
-            let updates = root.join(".native-updates").join(id);
-            reject_symlink(&root.join(".native-updates"))?;
-            reject_symlink(&updates)?;
-            if updates.exists() {
-                fs::remove_dir_all(&updates).map_err(io)?;
-                sync_directory(&root.join(".native-updates"))?;
-            }
+        if let Some(id) = write.name.strip_suffix(".myelin") {
+            remove_folded_updates(root, id, &path, write.converted)?;
         }
     }
     for update in &journal.updates {
@@ -399,6 +439,8 @@ impl Store {
             blocked: None,
             delta_counts: HashMap::new(),
             unfolded: HashSet::new(),
+            converted: HashSet::new(),
+            retry_skipped: true,
             persisted_metadata: loaded.records,
             marker_written,
         };
@@ -494,7 +536,7 @@ impl Store {
             reject_symlink(&self.root.join(".native-updates"))?;
             reject_symlink(&directory)?;
             if directory.exists() {
-                let doc = document::decode(&bytes)?;
+                let mut doc = document::decode(&bytes)?;
                 for entry in fs::read_dir(directory).map_err(io)? {
                     let entry = entry.map_err(io)?;
                     if entry
@@ -503,7 +545,7 @@ impl Store {
                         .is_some_and(|extension| extension == "update")
                     {
                         reject_symlink(&entry.path())?;
-                        document::apply(&doc, &fs::read(entry.path()).map_err(io)?)?;
+                        document::apply(&mut doc, &fs::read(entry.path()).map_err(io)?)?;
                     }
                 }
                 bytes = document::bytes(&doc);
@@ -512,13 +554,45 @@ impl Store {
         Ok(bytes)
     }
 
-    pub fn read_media(&self, hash: &str) -> Option<Vec<u8>> {
+    /// `None` when this device does not have it.
+    pub fn media_path(&self, hash: &str) -> Option<PathBuf> {
         let path = self
             .root
             .join("files")
             .join(file_name(&media::node(hash, 0)).ok()?);
         reject_symlink(&path).ok()?;
-        fs::read(path).ok()
+        path.exists().then_some(path)
+    }
+
+    pub fn read_media(&self, hash: &str) -> Option<Vec<u8>> {
+        fs::read(self.media_path(hash)?).ok()
+    }
+
+    /// Stores media under its hash, which it returns. Durable before any document refers to it.
+    pub fn put_media(&mut self, bytes: &[u8]) -> Result<String, String> {
+        let hash = media::hash(bytes);
+        let stored = self.media_path(&hash).is_some();
+        if stored && self.manifest.node(&hash).is_some() {
+            return Ok(hash);
+        }
+        self.transaction_active = true;
+        self.stage_media(&hash, bytes)?;
+        self.commit(Vec::new())?;
+        Ok(hash)
+    }
+
+    fn stage_media(&mut self, hash: &str, bytes: &[u8]) -> Result<(), String> {
+        let node = media::node(hash, bytes.len());
+        let path = self.root.join("files").join(file_name(&node)?);
+        if !path.exists() {
+            atomic_write(&path, bytes)?;
+        }
+        if self.manifest.node(hash).is_none() {
+            self.manifest.nodes.insert(hash.into(), node);
+            self.queue("upsert-manifest-node", Some(hash), json!({}));
+            self.queue("push-note", Some(hash), json!({"baseFileRevision": null}));
+        }
+        Ok(())
     }
 
     // Media reaches disk before the journal that references it, so a crash leaves only an
@@ -536,16 +610,7 @@ impl Store {
                 continue;
             }
             for (hash, bytes) in &extracted.media {
-                let node = media::node(hash, bytes.len());
-                let path = self.root.join("files").join(file_name(&node)?);
-                if !path.exists() {
-                    atomic_write(&path, bytes)?;
-                }
-                if self.manifest.node(hash).is_none() {
-                    self.manifest.nodes.insert(hash.into(), node);
-                    self.queue("upsert-manifest-node", Some(hash), json!({}));
-                    self.queue("push-note", Some(hash), json!({"baseFileRevision": null}));
-                }
+                self.stage_media(hash, bytes)?;
             }
             file.bytes = Some(STANDARD.encode(&extracted.document));
         }
@@ -592,15 +657,23 @@ impl Store {
         Ok(bytes.len())
     }
 
-    pub fn doc(&mut self, id: &str) -> Result<&Doc, String> {
+    pub fn doc(&mut self, id: &str) -> Result<&Canvas, String> {
+        self.doc_mut(id).map(|doc| &*doc)
+    }
+
+    pub fn doc_mut(&mut self, id: &str) -> Result<&mut Canvas, String> {
         if !self.documents.contains_key(id) {
             let Some(node) = self.manifest.file(id).filter(|node| node.is_canvas()) else {
                 return Err("Cannot open this file as a canvas document".into());
             };
-            self.documents
-                .insert(id.into(), document::decode(&self.read_file(node)?)?);
+            let bytes = self.read_file(node)?;
+            // A legacy note without bytes is an empty one, a version 1 note never is.
+            if bytes.is_empty() && node.file_type.as_deref() == Some(metadata::CANVAS_FILE_TYPE) {
+                return Err(document::FILE_MISSING.into());
+            }
+            self.documents.insert(id.into(), document::decode(&bytes)?);
         }
-        Ok(&self.documents[id])
+        Ok(self.documents.get_mut(id).unwrap())
     }
 
     pub fn queue(&mut self, kind: &str, id: Option<&str>, fields: Value) {
@@ -675,17 +748,19 @@ impl Store {
                 .decode(bytes)
                 .map_err(|_| "Invalid repository file bytes")?;
             if !document::has_canvas_header(&bytes) && is_v1(&file.name) {
-                return Err(document::CANVAS_V1_ERROR.into());
+                return Err(document::FORMAT_MISMATCH.into());
             }
             if self.unfolded.contains(id) {
                 return Err("This note has unsaved edits that cannot be read".into());
             }
         }
-        if updates
-            .iter()
-            .any(|update| is_v1(&format!("{}.myelin", update.node_id)))
-        {
-            return Err(document::CANVAS_V1_ERROR.into());
+        for update in updates {
+            let bytes = STANDARD
+                .decode(&update.bytes)
+                .map_err(|_| "Invalid native document journal update")?;
+            if document::has_canvas_header(&bytes) != is_v1(&format!("{}.myelin", update.node_id)) {
+                return Err(document::FORMAT_MISMATCH.into());
+            }
         }
         Ok(())
     }
@@ -794,6 +869,10 @@ impl Store {
                 )?;
             }
             staged_files.push(JournalFile {
+                converted: file
+                    .name
+                    .strip_suffix(".myelin")
+                    .is_some_and(|id| self.converted.contains(id)),
                 name: file.name,
                 staged,
                 bytes: None,
@@ -819,6 +898,7 @@ impl Store {
             self.metadata_version += 1;
         }
         self.dirty_nodes.clear();
+        self.converted.clear();
         self.dirty_settings = false;
         self.persisted_sync = sync_bytes;
         self.persisted_outbox = outbox_bytes;

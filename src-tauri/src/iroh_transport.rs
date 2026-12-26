@@ -234,10 +234,8 @@ impl IrohRuntime {
                             Some(Ok(GossipEvent::NeighborUp(peer_id))) => {
                                 if peers.insert(peer_id) {
                                     if let Some(handle) = &repository_handle {
-                                        match crate::repository_engine::initial_peer_state(&app_handle, handle, &note_id_owned).await {
-                                            Ok(update) => {
-                                                let mut data = vec![1];
-                                                data.extend(update);
+                                        match crate::repository_engine::live_state_message(&app_handle, handle, &note_id_owned).await {
+                                            Ok(data) => {
                                                 if let Err(error) = broadcast(&initial_sender, data).await {
                                                     let _ = emit_error(&app_handle, &note_id_owned, &transport_id_owned, error);
                                                 }
@@ -269,11 +267,20 @@ impl IrohRuntime {
                                     continue;
                                 };
                                 if let Some(handle) = &repository_handle {
-                                    if data.first() == Some(&1) {
-                                        if let Err(error) = crate::repository_engine::peer_update(&app_handle, handle, &note_id_owned, data[1..].to_vec()).await {
-                                            let _ = emit_error(&app_handle, &note_id_owned, &transport_id_owned, error);
+                                    match crate::repository_engine::receive_live_message(&app_handle, handle, &note_id_owned, &data).await {
+                                        Ok(None) => {}
+                                        Ok(Some(answers)) => {
+                                            for answer in answers {
+                                                if let Err(error) = broadcast(&initial_sender, answer).await {
+                                                    let _ = emit_error(&app_handle, &note_id_owned, &transport_id_owned, error);
+                                                }
+                                            }
+                                            continue;
                                         }
-                                        continue;
+                                        Err(error) => {
+                                            let _ = emit_error(&app_handle, &note_id_owned, &transport_id_owned, error);
+                                            continue;
+                                        }
                                     }
                                 }
                                 let _ = emit_message(
@@ -503,8 +510,7 @@ pub(crate) async fn broadcast_document(
             .map(|topic| topic.sender.clone())
     };
     if let Some(sender) = sender {
-        let mut data = vec![1];
-        data.extend(update);
+        let data = crate::repository_engine::document_message(&update);
         if let Err(error) = broadcast(&sender, data).await {
             crate::error_report::report_error(
                 app,

@@ -1,3 +1,4 @@
+use super::document::has_canvas_header;
 use crate::repository_metadata::{Node, NodeKind};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -26,7 +27,15 @@ pub(super) struct Extracted<'a> {
 
 /// Swaps large binary values for references to their hash. An update that cannot be parsed or fails
 /// verification comes back unchanged: keeping media inline only costs space.
+///
+/// Version 1 documents always hold references, so the functions here leave them alone.
 pub(super) fn extract(update: &[u8]) -> Extracted<'_> {
+    if has_canvas_header(update) {
+        return Extracted {
+            document: Cow::Borrowed(update),
+            media: Vec::new(),
+        };
+    }
     let mut media = Vec::new();
     let document = rewrite(update, |bytes| {
         if bytes.len() < MIN_BYTES {
@@ -55,6 +64,9 @@ pub(super) fn inline(
     update: &[u8],
     mut read: impl FnMut(&str) -> Option<Vec<u8>>,
 ) -> Cow<'_, [u8]> {
+    if has_canvas_header(update) {
+        return Cow::Borrowed(update);
+    }
     rewrite(update, |bytes| {
         let hash = reference_hash(bytes)?;
         read(hash).filter(|media| self::hash(media) == hash)
@@ -76,6 +88,7 @@ pub(super) fn references(update: &[u8]) -> Result<Vec<String>, Error> {
 /// Whether `extract` would change this update, without hashing anything.
 pub(super) fn has_inline_media(update: &[u8]) -> bool {
     update.len() >= MIN_BYTES
+        && !has_canvas_header(update)
         && rewrite(update, |bytes| (bytes.len() >= MIN_BYTES).then(Vec::new))
             .is_ok_and(|document| matches!(document, Cow::Owned(_)))
 }
@@ -98,7 +111,7 @@ pub(super) fn node(hash: &str, byte_length: usize) -> Node {
     }
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
@@ -225,15 +238,19 @@ fn rewrite<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repository_engine::document;
+    use crate::repository_engine::document::{self, decode, Canvas};
     use base64::{engine::general_purpose::STANDARD, Engine};
     use serde_json::Value;
     use std::collections::HashMap;
-    use yrs::{Array, Doc, Map, MapPrelim, Out, Transact};
+    use yrs::{Array, Doc, Map, MapPrelim, Out, ReadTxn, Transact};
 
     fn fixture(key: &str) -> Vec<u8> {
         let fixture: Value = serde_json::from_str(include_str!("fixtures/yjs-media.json")).unwrap();
         STANDARD.decode(fixture[key].as_str().unwrap()).unwrap()
+    }
+
+    fn merge(remote: &[u8], local: &[u8]) -> Vec<u8> {
+        document::bytes(&document::merge(remote, local).unwrap())
     }
 
     fn stored(extracted: &Extracted) -> HashMap<String, Vec<u8>> {
@@ -270,7 +287,7 @@ mod tests {
         let restored = inline(&extracted.document, |hash| media.get(hash).cloned());
         assert_eq!(restored.as_ref(), original.as_slice());
 
-        let doc = document::decode(&extracted.document).unwrap();
+        let doc = decode(&extracted.document).unwrap();
         let reference = element_bytes(&doc, 0, "imageData");
         assert!(reference.starts_with(REFERENCE_PREFIX));
         assert_eq!(element_bytes(&doc, 1, "pdfData"), reference);
@@ -284,27 +301,27 @@ mod tests {
         let mut media = stored(&extracted);
 
         // A second device edits the bytes-holding copy; the merge must work in either order.
-        let edited = document::merge(&original, &edit).unwrap();
+        let edited = merge(&original, &edit);
         let expected = extract(&edited);
         media.extend(stored(&expected));
         assert_eq!(media.len(), 2);
         for merged in [
-            document::merge(&extracted.document, &edited).unwrap(),
-            document::merge(&edited, &extracted.document).unwrap(),
+            merge(&extracted.document, &edited),
+            merge(&edited, &extracted.document),
         ] {
             assert_eq!(
-                document::vector(&document::decode(&merged).unwrap()),
-                document::vector(&document::decode(&edited).unwrap())
+                decode(&merged).unwrap().transact().state_vector(),
+                decode(&edited).unwrap().transact().state_vector()
             );
             let restored = inline(&merged, |hash| media.get(hash).cloned());
-            let doc = document::decode(&restored).unwrap();
+            let doc = decode(&restored).unwrap();
             assert_eq!(
                 element_bytes(&doc, 0, "imageData"),
-                element_bytes(&document::decode(&edited).unwrap(), 0, "imageData")
+                element_bytes(&decode(&edited).unwrap(), 0, "imageData")
             );
             assert_eq!(
                 element_bytes(&doc, 1, "pdfData"),
-                element_bytes(&document::decode(&edited).unwrap(), 1, "pdfData")
+                element_bytes(&decode(&edited).unwrap(), 1, "pdfData")
             );
         }
     }
@@ -326,7 +343,7 @@ mod tests {
         assert_eq!(missing, extracted.document);
         let tampered = inline(&extracted.document, |_| Some(vec![0; 2048]));
         assert_eq!(tampered, extracted.document);
-        document::decode(&tampered).unwrap();
+        decode(&tampered).unwrap();
     }
 
     #[test]
@@ -354,7 +371,7 @@ mod tests {
             element.insert(&mut txn, "imageData", Any::Buffer(vec![7; 4096].into()));
             element.insert(&mut txn, "small", Any::Buffer(vec![7; 16].into()));
         }
-        let original = document::bytes(&doc);
+        let original = document::bytes(&Canvas::Legacy(doc));
         let extracted = extract(&original);
         assert_eq!(extracted.media.len(), 1);
         assert_eq!(extracted.media[0].1, vec![7; 4096].as_slice());

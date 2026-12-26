@@ -1,4 +1,7 @@
+use crate::repository_metadata::{Node, CANVAS_FILE_TYPE};
+use myelin_core::{doc::Document, extract};
 use serde_json::{json, Value};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -9,24 +12,83 @@ use yrs::{
     XmlFragment, XmlOut,
 };
 
-pub(crate) const CANVAS_V1_ERROR: &str =
-    "This note uses canvas version 1, which this version of Myelin cannot open yet";
+pub(crate) const FORMAT_MISMATCH: &str =
+    "This note is stored in another format than this change to it";
+pub(crate) const FORMAT_UNKNOWN: &str =
+    "This note was written by a newer version of Myelin, or its file is damaged";
+pub(crate) const FILE_MISSING: &str = "This note's file is missing from this device";
+
+/// Every version 1 payload carries the version 1 header, single updates included, so it can never
+/// be mistaken for a legacy one: yrs would merge the two without an error.
+pub(crate) enum Canvas {
+    Legacy(Doc),
+    V1(Box<Document>),
+}
 
 /// Any `MYELIN` header, whatever the version bytes: such a file is never legacy Yjs.
 pub(crate) fn has_canvas_header(bytes: &[u8]) -> bool {
     bytes.starts_with(b"MYELIN")
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Doc, String> {
-    let doc = Doc::new();
-    apply(&doc, bytes)?;
-    Ok(doc)
+// A panic while the store is locked would make the whole repository unusable.
+fn contained<T, E>(action: impl FnOnce() -> Result<T, E>) -> Result<T, String> {
+    match catch_unwind(AssertUnwindSafe(action)) {
+        Ok(Ok(value)) => Ok(value),
+        _ => Err(FORMAT_UNKNOWN.into()),
+    }
 }
 
-pub(super) fn apply(doc: &Doc, bytes: &[u8]) -> Result<bool, String> {
+pub(crate) fn load_v1(bytes: &[u8]) -> Result<Document, String> {
+    contained(|| Document::load(bytes))
+}
+
+pub(super) fn empty_v1() -> Canvas {
+    Canvas::V1(Box::new(Document::new()))
+}
+
+pub(super) fn decode(bytes: &[u8]) -> Result<Canvas, String> {
     if has_canvas_header(bytes) {
-        return Err(CANVAS_V1_ERROR.into());
+        return Ok(Canvas::V1(Box::new(load_v1(bytes)?)));
     }
+    let doc = Doc::new();
+    apply_legacy(&doc, bytes)?;
+    Ok(Canvas::Legacy(doc))
+}
+
+// Lets the legacy tests look into documents they know to be legacy.
+#[cfg(test)]
+impl std::ops::Deref for Canvas {
+    type Target = Doc;
+
+    fn deref(&self) -> &Doc {
+        match self {
+            Self::Legacy(doc) => doc,
+            Self::V1(_) => panic!("not a legacy document"),
+        }
+    }
+}
+
+/// `decode` for a new note, which has no bytes yet.
+pub(super) fn decode_new(node: &Node, bytes: &[u8]) -> Result<Canvas, String> {
+    if bytes.is_empty() && node.file_type.as_deref() == Some(CANVAS_FILE_TYPE) {
+        return Ok(empty_v1());
+    }
+    decode(bytes)
+}
+
+/// Whether `bytes` changed the document or is kept until something it builds on arrives.
+pub(super) fn apply(canvas: &mut Canvas, bytes: &[u8]) -> Result<bool, String> {
+    if bytes.is_empty() {
+        return Ok(false);
+    }
+    match canvas {
+        Canvas::V1(doc) if has_canvas_header(bytes) => contained(|| doc.apply_snapshot(bytes)),
+        Canvas::Legacy(doc) if !has_canvas_header(bytes) => apply_legacy(doc, bytes),
+        _ => Err(FORMAT_MISMATCH.into()),
+    }
+}
+
+fn apply_legacy(doc: &Doc, bytes: &[u8]) -> Result<bool, String> {
     let pending = pending_state(doc);
     let changed = Arc::new(AtomicBool::new(false));
     let observed = changed.clone();
@@ -51,16 +113,31 @@ fn pending_state(doc: &Doc) -> (Option<Vec<u8>>, Option<yrs::IdSet>) {
     )
 }
 
-pub(super) fn vector(doc: &Doc) -> Vec<u8> {
-    doc.transact().state_vector().encode_v1()
+pub(super) fn vector(canvas: &Canvas) -> Vec<u8> {
+    match canvas {
+        Canvas::Legacy(doc) => doc.transact().state_vector().encode_v1(),
+        Canvas::V1(doc) => doc.state_vector(),
+    }
 }
 
-pub(super) fn bytes(doc: &Doc) -> Vec<u8> {
-    doc.transact()
-        .encode_state_as_update_v1(&StateVector::default())
+pub(super) fn bytes(canvas: &Canvas) -> Vec<u8> {
+    match canvas {
+        Canvas::Legacy(doc) => doc
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default()),
+        Canvas::V1(doc) => doc.encode(),
+    }
 }
 
-pub(super) fn diff(doc: &Doc, vector: Option<&[u8]>) -> Result<(Vec<u8>, Vec<u8>), String> {
+pub(super) fn diff(canvas: &Canvas, vector: Option<&[u8]>) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let doc = match (canvas, vector) {
+        (Canvas::Legacy(doc), _) => doc,
+        (Canvas::V1(_), None) => return Ok((bytes(canvas), self::vector(canvas))),
+        (Canvas::V1(doc), Some(vector)) => {
+            let update = [Document::FORMAT.as_slice(), &doc.update_since(vector)].concat();
+            return Ok((update, doc.state_vector()));
+        }
+    };
     let vector = match vector {
         Some(bytes) => StateVector::decode_v1(bytes).map_err(|_| "Invalid Yjs state vector")?,
         None => StateVector::default(),
@@ -72,10 +149,24 @@ pub(super) fn diff(doc: &Doc, vector: Option<&[u8]>) -> Result<(Vec<u8>, Vec<u8>
     ))
 }
 
-pub(super) fn merge(remote: &[u8], local: &[u8]) -> Result<Vec<u8>, String> {
-    let doc = decode(remote)?;
-    apply(&doc, local)?;
-    Ok(bytes(&doc))
+/// Either side may be empty, meaning there is no such file yet.
+pub(super) fn merge(remote: &[u8], local: &[u8]) -> Result<Canvas, String> {
+    if remote.is_empty() {
+        return decode(local);
+    }
+    let mut canvas = decode(remote)?;
+    apply(&mut canvas, local)?;
+    Ok(canvas)
+}
+
+/// Hashes of the media a stored file or update points at. An error means it could not be fully
+/// read, so the caller cannot conclude that anything is unreferenced.
+pub(super) fn media_references(bytes: &[u8]) -> Result<Vec<String>, String> {
+    if has_canvas_header(bytes) {
+        return contained(|| extract::media_references(bytes))
+            .map(|found| found.into_iter().collect());
+    }
+    super::media::references(bytes).map_err(|_| "Repository document is unreadable".into())
 }
 
 fn xml_text<T: ReadTxn>(txn: &T, node: &XmlOut) -> String {
@@ -199,7 +290,21 @@ fn walk_links<T: ReadTxn>(txn: &T, node: &XmlOut, links: &mut Vec<Value>) {
     }
 }
 
-pub(super) fn links(doc: &Doc) -> Vec<Value> {
+pub(super) fn links(canvas: &Canvas) -> Vec<Value> {
+    let doc = match canvas {
+        Canvas::Legacy(doc) => doc,
+        Canvas::V1(doc) => {
+            return extract::note_links(doc)
+                .into_iter()
+                .map(|link| {
+                    json!({
+                        "targetId": link.note_id, "pageFrameId": link.page_frame_id,
+                        "title": link.title, "snippet": link.snippet
+                    })
+                })
+                .collect()
+        }
+    };
     let txn = doc.transact();
     let mut links = Vec::new();
     if let Some(elements) = txn.get_array("elements") {

@@ -1,4 +1,8 @@
-use super::{document, store::Store, Changes, DocumentNotification};
+use super::{
+    document::{self, Canvas},
+    store::Store,
+    Changes, DocumentNotification,
+};
 use crate::repository_metadata::Node;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -61,7 +65,20 @@ fn collect<T: ReadTxn>(
     }
 }
 
-fn rewrite(doc: &Doc, target: &str, name: &str, kind: &ReferenceKind) -> usize {
+fn rewrite(canvas: &mut Canvas, target: &str, name: &str, kind: &ReferenceKind) -> usize {
+    match canvas {
+        Canvas::Legacy(doc) => rewrite_legacy(doc, target, name, kind),
+        Canvas::V1(doc) => doc.retitle_links(|title, note_id, page_frame_id| {
+            let id = match kind {
+                ReferenceKind::Note => note_id,
+                ReferenceKind::PageFrame => page_frame_id,
+            };
+            (id == Some(target)).then(|| renamed_title(title, name, kind))
+        }),
+    }
+}
+
+fn rewrite_legacy(doc: &Doc, target: &str, name: &str, kind: &ReferenceKind) -> usize {
     let mut txn = doc.transact_mut();
     let mut rewrites = Vec::new();
     if let Some(elements) = txn.get_array("elements") {
@@ -110,7 +127,7 @@ pub(super) fn rename(
         }
         let before = document::vector(state.doc(&id)?);
         state.transaction_active = true;
-        let count = rewrite(state.doc(&id)?, &target, &name, &kind);
+        let count = rewrite(state.doc_mut(&id)?, &target, &name, &kind);
         if count == 0 {
             continue;
         }

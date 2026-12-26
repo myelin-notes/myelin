@@ -6,7 +6,8 @@ use std::time::UNIX_EPOCH;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::repository_engine::{has_canvas_header, CANVAS_V1_ERROR};
+use crate::repository_engine::{has_canvas_header, load_v1};
+use myelin_core::extract::search_text;
 use yrs::updates::decoder::Decode;
 use yrs::{Any, Array, Doc, GetString, Map, Out, ReadTxn, Transact, Update, XmlFragment, XmlOut};
 
@@ -235,7 +236,7 @@ fn extract_text(bytes: &[u8]) -> Result<String, String> {
         return Ok(String::new());
     }
     if has_canvas_header(bytes) {
-        return Err(CANVAS_V1_ERROR.into());
+        return load_v1(bytes).map(|doc| search_text(&doc));
     }
     let doc = Doc::new();
     let update = Update::decode_v1(bytes).map_err(|error| error.to_string())?;
@@ -311,7 +312,11 @@ fn extract_flags(bytes: &[u8]) -> Result<Vec<(String, String, String)>, String> 
         return Ok(Vec::new());
     }
     if has_canvas_header(bytes) {
-        return Err(CANVAS_V1_ERROR.into());
+        let doc = load_v1(bytes)?;
+        return Ok(doc
+            .flag_blocks()
+            .map(|(id, kind, label)| (id.to_string(), label.to_owned(), kind.to_owned()))
+            .collect());
     }
     let doc = Doc::new();
     let update = Update::decode_v1(bytes).map_err(|error| error.to_string())?;
@@ -634,10 +639,10 @@ mod tests {
     }
 
     #[test]
-    fn canvas_v1_is_an_error_rather_than_an_empty_index() {
-        let bytes = b"MYELIN\x01\x01\0\0";
-        assert_eq!(extract_text(bytes).unwrap_err(), CANVAS_V1_ERROR);
-        assert_eq!(extract_flags(bytes).unwrap_err(), CANVAS_V1_ERROR);
+    fn a_note_from_a_newer_version_is_an_error_rather_than_an_empty_index() {
+        let bytes = b"MYELIN\x02\x01\0\0";
+        assert!(extract_text(bytes).is_err());
+        assert!(extract_flags(bytes).is_err());
     }
 
     #[test]
