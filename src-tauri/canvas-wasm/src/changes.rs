@@ -5,7 +5,9 @@ use std::{
 
 use myelin_core::{
     block::{Block, BlockKind, Id, Layout, OutputPlacement, OutputSource, Preset, Sizing},
-    doc::{Document, ElementHandle, FallbackInk, Layer, LayerId, PaintRun, PdfPageSource},
+    doc::{
+        CanvasStyle, Document, ElementHandle, FallbackInk, Layer, LayerId, PaintRun, PdfPageSource,
+    },
     shape::Shape,
     stroke::Geometry,
 };
@@ -20,6 +22,7 @@ pub struct Seen {
     ink: HashMap<Id, u64>,
     blocks_rev: Option<u64>,
     colors: Vec<(u8, [u8; 4])>,
+    style: Option<CanvasStyle>,
 }
 
 struct SeenLayer {
@@ -137,6 +140,11 @@ impl Seen {
                 .map(|(index, rgba)| json!([index, u32::from_be_bytes(*rgba)]));
             out.insert("colors".into(), list.collect());
             self.colors = colors;
+        }
+        let style = doc.canvas_style();
+        if self.style.as_ref() != Some(&style) {
+            out.insert("style".into(), describe_style(&style));
+            self.style = Some(style);
         }
         for (key, list) in [("orders", orders), ("strokes", strokes), ("blocks", blocks)] {
             if !list.is_empty() {
@@ -326,6 +334,20 @@ fn describe(doc: &Document, block: &Block) -> Value {
     })
 }
 
+fn describe_style(style: &CanvasStyle) -> Value {
+    json!({
+        "pattern": style.pattern.map(|p| p.name()),
+        "backgroundMode": style.background_mode.map(|m| m.name()),
+        "background": style.background,
+        "patternMode": style.pattern_mode.map(|m| m.name()),
+        "patternColor": style.pattern_color,
+        "tile": style.tile.as_ref().map(|tile| match tile {
+            Some(tile) => json!({ "blob": &*tile.blob, "size": tile.world_size }),
+            None => json!("none"),
+        }),
+    })
+}
+
 fn body(doc: &Document, block: &Block) -> Value {
     match &block.kind {
         BlockKind::Page(page) => json!({
@@ -413,6 +435,8 @@ fn body(doc: &Document, block: &Block) -> Value {
                 "fileName": s.file_name,
                 "duration": s.duration,
             })),
+            "recordable": doc.is_local_audio(block.id),
+            "transcriber": doc.audio_claim(block.id).as_deref(),
             "transcript": transcript
                 .iter()
                 .map(|s| json!({ "start": s.start, "end": s.end, "text": s.text }))

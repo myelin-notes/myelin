@@ -16,6 +16,18 @@ export interface CanvasChange {
   blocksRevision?: number;
   /** Every custom palette entry: index and 0xRRGGBBAA. */
   colors?: [index: number, rgba: number][];
+  /** The canvas's own look; null fields follow this device's settings. */
+  style?: CanvasLook;
+}
+
+export interface CanvasLook {
+  pattern: 'grid' | 'dots' | 'lines' | 'blank' | 'image' | null;
+  backgroundMode: 'theme' | 'custom' | null;
+  background: string | null;
+  patternMode: 'theme' | 'custom' | null;
+  patternColor: string | null;
+  /** 'none' hides the tile this device's settings would show. `size` is in world units. */
+  tile: { blob: string; size: Point } | 'none' | null;
 }
 
 export interface CanvasStroke {
@@ -115,6 +127,10 @@ export type CanvasBlockBody =
         fileName: string;
         duration: number;
       } | null;
+      /** This device made the block, so it may record into it. */
+      recordable: boolean;
+      /** The device now transcribing it. */
+      transcriber: string | null;
       transcript: { start: number; end: number; text: string }[];
     }
   | {
@@ -130,3 +146,73 @@ export type CanvasBlockBody =
       state: string | null;
       manualSize: boolean;
     };
+
+/** 0xRRGGBBAA, or null for the theme's ink. */
+type Rgba = number | null;
+
+export interface CanvasRunLook {
+  /** Absent follows the box. */
+  bold?: boolean;
+  italic?: boolean;
+  rgba?: Rgba;
+  size?: number;
+  family?: string;
+}
+
+/** What `Canvas.addBlock` and `Canvas.editBlock` take. An edit leaves absent fields as they are. */
+export interface CanvasBlockPatch {
+  rect?: CanvasBlock['rect'];
+  translation?: Point;
+  scale?: Point;
+  radians?: number;
+  /** `addBlock` needs `kind`, and `blob` for an image or PDF; `editBlock` ignores `kind`. */
+  body?: {
+    kind?: CanvasBlockBody['kind'];
+    rgba?: Rgba;
+    highlight?: boolean;
+    blob?: string;
+    /** Page: */
+    name?: string;
+    preset?: 'letter' | 'a4' | null;
+    pageHeight?: number;
+    margin?: number;
+    layout?: 'vertical' | 'continuous';
+    pageNumbers?: boolean;
+    lineSpacing?: 'compact' | 'normal' | 'relaxed' | 'double';
+    /** Image: */
+    sourceSize?: Point;
+    crop?: [number, number, number, number];
+    sourceUrl?: string | null;
+    /** Flag: */
+    typeId?: string;
+    label?: string;
+    /** Text; `runs` wins over `text`: */
+    text?: string;
+    runs?: [text: string, look: CanvasRunLook][];
+    family?: string | null;
+    bold?: boolean;
+    italic?: boolean;
+    /** Text and shape: */
+    size?: number;
+    /** Shape: */
+    shape?: 'line' | 'rect' | 'ellipse' | 'triangle' | 'quad';
+    points?: Point[];
+    dashed?: boolean;
+    filled?: boolean;
+    /** PDF; `pageSizes` only when adding: */
+    pageSizes?: Point[];
+    fileName?: string;
+    horizontal?: boolean;
+    /** LaTeX source, or an audio block's recording, which needs `blob`: */
+    source?: string | { mimeType: string; fileName: string; duration: number };
+    /** Code output: */
+    live?: { frame: Id; node: Id };
+    saved?: string;
+    pinned?: boolean;
+    /** Code output and widget: */
+    manualSize?: boolean;
+    /** Widget: */
+    html?: string;
+    state?: string | null;
+  };
+}

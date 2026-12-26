@@ -1,8 +1,12 @@
 use myelin_core::{
     block::{BlockKind, Id},
-    doc::{Document, ElementHandle, HistoryResult, LayerId, PaintRun},
+    doc::{
+        CanvasColorMode, CanvasPattern, CanvasStyleEdit, CanvasTile, Document, ElementHandle,
+        HistoryResult, LayerId, PaintRun,
+    },
     transform::Transform,
 };
+use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
 use crate::{Canvas, parse_id};
@@ -108,6 +112,13 @@ impl Canvas {
         })
     }
 
+    /// One field of the canvas's look, named as in `CanvasChange.style`. A null value goes back to this
+    /// device's setting. Outside undo.
+    #[wasm_bindgen(js_name = setStyle)]
+    pub fn set_style(&mut self, field: &str, value: &str) -> bool {
+        style_edit(field, value).is_some_and(|edit| self.doc.edit_canvas_style(edit))
+    }
+
     /// One step up or down within each layer.
     pub fn reorder(&mut self, ids: Vec<String>, higher: bool) {
         let mut layers: Vec<(LayerId, Vec<ElementHandle>)> = Vec::new();
@@ -140,6 +151,40 @@ impl Canvas {
         edit(&mut self.doc, &picked);
         refused
     }
+}
+
+fn style_edit(field: &str, value: &str) -> Option<CanvasStyleEdit> {
+    let value: Value = serde_json::from_str(value).ok()?;
+    let text = value.as_str();
+    if !value.is_null() && text.is_none() && field != "tile" {
+        return None;
+    }
+    let mode = || match text {
+        Some(name) => CanvasColorMode::parse(name).map(Some),
+        None => Some(None),
+    };
+    Some(match field {
+        "pattern" => CanvasStyleEdit::Pattern(match text {
+            Some(name) => Some(CanvasPattern::parse(name)?),
+            None => None,
+        }),
+        "backgroundMode" => CanvasStyleEdit::BackgroundMode(mode()?),
+        "background" => CanvasStyleEdit::Background(text.map(Into::into)),
+        "patternMode" => CanvasStyleEdit::PatternMode(mode()?),
+        "patternColor" => CanvasStyleEdit::PatternColor(text.map(Into::into)),
+        "tile" => CanvasStyleEdit::Tile(match &value {
+            Value::Null => None,
+            Value::Object(tile) => {
+                let side = |i: usize| Some(tile.get("size")?.get(i)?.as_f64()? as f32);
+                Some(Some(CanvasTile {
+                    blob: tile.get("blob")?.as_str()?.into(),
+                    world_size: [side(0)?, side(1)?],
+                }))
+            }
+            _ => Some(None),
+        }),
+        _ => return None,
+    })
 }
 
 /// Elements grouped the way core edits them. Stroke indices only hold until the next edit.
