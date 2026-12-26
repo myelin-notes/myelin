@@ -727,6 +727,7 @@ dependencies = [
  "myelin-core",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-cli-support",

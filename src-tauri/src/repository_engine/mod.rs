@@ -1399,10 +1399,17 @@ pub async fn repository_store_media(
         .get("x-repository-handle")
         .and_then(|handle| handle.to_str().ok())
         .ok_or("Missing repository handle")?;
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Expected raw media bytes".into());
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        // Android's webview cannot send raw bodies.
+        tauri::ipc::InvokeBody::Json(Value::Array(bytes)) => bytes
+            .iter()
+            .map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+            .collect::<Option<_>>()
+            .ok_or("Invalid media bytes")?,
+        _ => return Err("Expected raw media bytes".into()),
     };
-    let (engine, bytes) = (manager.engine(handle).await?, bytes.clone());
+    let engine = manager.engine(handle).await?;
     let hash = engine
         .with_store(move |store| store.put_media(&bytes))
         .await?;

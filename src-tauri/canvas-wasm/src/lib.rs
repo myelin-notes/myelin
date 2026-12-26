@@ -3,6 +3,7 @@ mod blocks;
 mod changes;
 mod clipboard;
 mod edits;
+mod links;
 mod outline;
 mod pages;
 mod pen;
@@ -52,25 +53,29 @@ impl Canvas {
         self.doc.state_vector()
     }
 
-    #[wasm_bindgen(js_name = updateSince)]
-    pub fn update_since(&self, state: &[u8]) -> Vec<u8> {
-        self.doc.update_since(state)
+    /// How many local edits `takeUpdate` would return.
+    #[wasm_bindgen(js_name = unsentEdits)]
+    pub fn unsent_edits(&self) -> usize {
+        self.unsent.lock().unwrap().len()
     }
 
     /// Local edits since the last call as one update, so a command reaches disk and peers whole.
+    /// Updates carry the header of the format, like whole canvases do.
     #[wasm_bindgen(js_name = takeUpdate)]
     pub fn take_update(&mut self) -> Result<Option<Vec<u8>>, JsError> {
         let mut updates = std::mem::take(&mut *self.unsent.lock().unwrap());
-        match updates.len() {
-            0 => Ok(None),
-            1 => Ok(updates.pop()),
-            _ => Document::merge_updates(&updates).map(Some).map_err(error),
-        }
+        let update = match updates.len() {
+            0 => return Ok(None),
+            1 => updates.remove(0),
+            _ => Document::merge_updates(&updates).map_err(error)?,
+        };
+        Ok(Some([Document::FORMAT.as_slice(), &update].concat()))
     }
 
+    /// Takes an update or a whole canvas. Fails when it has another format or is damaged.
     #[wasm_bindgen(js_name = applyRemote)]
     pub fn apply_remote(&mut self, update: &[u8]) -> Result<(), JsError> {
-        self.doc.apply_remote(update).map(|_| ()).map_err(error)
+        self.doc.apply_snapshot(update).map(|_| ()).map_err(error)
     }
 
     /// What changed since the last call as JSON, or nothing. The first call describes the whole canvas.

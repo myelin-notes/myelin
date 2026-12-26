@@ -4,6 +4,7 @@ use super::{
     Changes, DocumentNotification,
 };
 use crate::repository_metadata::Node;
+use myelin_core::doc::LinkTarget;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -68,12 +69,15 @@ fn collect<T: ReadTxn>(
 fn rewrite(canvas: &mut Canvas, target: &str, name: &str, kind: &ReferenceKind) -> usize {
     match canvas {
         Canvas::Legacy(doc) => rewrite_legacy(doc, target, name, kind),
-        Canvas::V1(doc) => doc.retitle_links(|title, note_id, page_frame_id| {
+        Canvas::V1(doc) => doc.change_links(|link| {
             let id = match kind {
-                ReferenceKind::Note => note_id,
-                ReferenceKind::PageFrame => page_frame_id,
+                ReferenceKind::Note => &link.note_id,
+                ReferenceKind::PageFrame => &link.page_frame_id,
             };
-            (id == Some(target)).then(|| renamed_title(title, name, kind))
+            (id.as_deref() == Some(target)).then(|| LinkTarget {
+                title: renamed_title(&link.title, name, kind),
+                ..link.clone()
+            })
         }),
     }
 }

@@ -3,7 +3,7 @@ use std::ops::Range;
 use myelin_core::{
     block::{
         AudioSource, BlockKind, Id, ImageBlock, Layout, LineSpacing, OutputPlacement, OutputSource,
-        Page, Preset, Segment, Sizing, sha256_hex,
+        Page, Preset, Segment, Sizing,
     },
     code::RunOutput,
     doc::{Document, ElementHandle, Import, ImportBlock, ImportBody, ImportPlace, TextFace},
@@ -13,6 +13,7 @@ use myelin_core::{
     transform::Transform,
 };
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use wasm_bindgen::prelude::*;
 
 use crate::{Canvas, parse_id};
@@ -715,10 +716,27 @@ fn text(fields: &Fields, key: &str, to: &mut String) -> Option<()> {
     Some(())
 }
 
-/// The name media is stored under.
-#[wasm_bindgen(js_name = mediaDigest)]
-pub fn media_digest(bytes: &[u8]) -> String {
-    sha256_hex(bytes)
+/// The name media is stored under. Takes the bytes in parts, because this module's memory never
+/// shrinks again.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct MediaHash(Sha256);
+
+#[wasm_bindgen]
+impl MediaHash {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add(&mut self, part: &[u8]) {
+        self.0.update(part);
+    }
+
+    pub fn finish(self) -> String {
+        let digest = self.0.finalize();
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
 }
 
 #[cfg(test)]
@@ -756,7 +774,7 @@ mod tests {
         };
         edit(&mut a, json!([["start mid 😀", {}]]));
         edit(&mut b, json!([["mid ", {}], ["😀 end", { "bold": true }]]));
-        a.apply_remote(&b.update_since(&a.state_vector())).ok();
+        a.apply_remote(&b.encode()).ok();
         let expect = [
             ("start mid ".into(), false, None),
             ("😀 end".into(), true, None),
