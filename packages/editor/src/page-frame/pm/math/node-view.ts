@@ -2,7 +2,6 @@ import { exitCode, joinBackward } from 'prosemirror-commands';
 import type { Node as PMNode } from 'prosemirror-model';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView, NodeView } from 'prosemirror-view';
-import { redo, undo } from 'y-prosemirror';
 import type {
   NestedEditorDirection,
   NestedEditorEscapeUnit,
@@ -17,6 +16,7 @@ import {
   makePreviewWheelHandler,
 } from '../nested-editor/preview-events';
 import { positionBlockSourcePanels } from '../nested-editor/source-panel';
+import { redo, undo } from '../page-source';
 import { renderKatex } from './render';
 import type { MathSourceEditor, MathSourceEditorOwner } from './source-editor';
 

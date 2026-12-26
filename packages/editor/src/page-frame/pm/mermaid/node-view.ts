@@ -1,7 +1,6 @@
 import { exitCode } from 'prosemirror-commands';
 import type { Node as PMNode } from 'prosemirror-model';
 import type { EditorView, NodeView } from 'prosemirror-view';
-import { redo, undo } from 'y-prosemirror';
 import type {
   CodeBlockEditor,
   CodeBlockEditorBoundaryInput,
@@ -28,6 +27,7 @@ import {
   makePreviewWheelHandler,
 } from '../nested-editor/preview-events';
 import { positionBlockSourcePanels } from '../nested-editor/source-panel';
+import { redo, undo } from '../page-source';
 import { isMermaidBlock } from './detect';
 import { onMermaidThemeChange, renderMermaidSvg } from './render';
 

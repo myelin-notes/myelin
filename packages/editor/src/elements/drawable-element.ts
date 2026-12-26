@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
+import type { CanvasDocument } from '../canvas-core/document';
 import { getCanvasPalette } from '../canvas-theme';
 import type { CanvasViewport } from '../canvas-viewport';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
@@ -650,6 +651,9 @@ export abstract class DrawableElement {
 
   // For shared state that does not live in the element's record.
   public bindSharedYState(_ydoc: YDocManager): void {}
+
+  /** The same for a version 1 canvas. */
+  public bindDocument(_document: CanvasDocument): void {}
 
   public configureCanvas(_context: CanvasElementContext): void {}
 

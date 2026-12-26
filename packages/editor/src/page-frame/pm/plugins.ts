@@ -2,8 +2,6 @@ import type { Schema } from 'prosemirror-model';
 import type { Plugin } from 'prosemirror-state';
 import { Plugin as ProseMirrorPlugin } from 'prosemirror-state';
 import { tableEditing } from 'prosemirror-tables';
-import { ySyncPlugin, yUndoPlugin } from 'y-prosemirror';
-import type * as Y from 'yjs';
 import { anchorGapsPlugin } from './anchoring';
 import { codeFenceInputRules } from './code-block/shortcuts';
 import { figureMarkdownPlugin } from './figure/plugin';
@@ -75,14 +73,14 @@ function checkListPlugin(schema: Schema): Plugin {
 }
 
 export function buildPlugins(
-  yXmlFragment: Y.XmlFragment,
+  /** Keeps the editor and its document the same. */
+  source: readonly Plugin[],
   onLayout?: (pageCount: number, contentHeight: number | null) => void,
   resolveNoteLink?: ResolveNoteLink,
   getGeometry?: () => PageGeometry,
 ): Plugin[] {
   const plugins: Plugin[] = [
-    ySyncPlugin(yXmlFragment),
-    yUndoPlugin(),
+    ...source,
     prefixMarkdownInputRules(schema),
     inlineMarkInputRules(schema),
     codeFenceInputRules(),

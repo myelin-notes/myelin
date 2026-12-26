@@ -9,6 +9,8 @@ import { Selection } from 'prosemirror-state';
 import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
 import type * as Y from 'yjs';
 import { trackEvent } from '@myelin/shared/analytics';
+import type { CanvasDocument } from '../canvas-core/document';
+import { PageBinding } from '../canvas-core/page/binding';
 import { getCanvasPalette } from '../canvas-theme';
 import type { ChromeMenuItem } from '../chrome-menu';
 import type { DrawableCanvas } from '../drawable-canvas';
@@ -35,6 +37,7 @@ import {
 } from '../page-frame/page-frame-harvest';
 import { PageFrameEditorState } from '../page-frame/pm/editor-state';
 import {
+  isStoredMedia,
   pinEmbedHosts,
   type ResolveMediaSrc,
 } from '../page-frame/pm/embed/renderer';
@@ -128,6 +131,7 @@ export class PageFrameElement
 
   /** Set externally by DrawableCanvas after binding to Y.Doc. */
   private _yXmlFragment: Y.XmlFragment | null = null;
+  private _document: CanvasDocument | null = null;
   public pmEditor: PageFrameEditorState | null = null;
 
   private _frameDiv: HTMLDivElement | null = null;
@@ -245,6 +249,20 @@ export class PageFrameElement
       yXmlFragment,
       this._noteLinkResolver,
       this._mediaResolver,
+      this._uiServices?.ensureCodeOutputCard,
+    );
+  }
+
+  public override bindDocument(document: CanvasDocument): void {
+    this._document = document;
+    const resolve = this._mediaResolver;
+    this.pmEditor = new PageFrameEditorState(
+      new PageBinding(document, this.uuid),
+      this._noteLinkResolver,
+      async (src) =>
+        isStoredMedia(src)
+          ? document.resolveMedia(src)
+          : ((await resolve?.(src)) ?? null),
       this._uiServices?.ensureCodeOutputCard,
     );
   }
@@ -465,6 +483,9 @@ export class PageFrameElement
   ): HTMLElement | null {
     const wasEditing = this._editing;
     this._editing = true;
+    if (!wasEditing) {
+      this._document?.endStep();
+    }
     this.pmEditor?.setEditable(true);
 
     // The math source editor is loaded on demand, so whichever formula is clicked first pays for the
@@ -565,6 +586,7 @@ export class PageFrameElement
     this.pmEditor?.clearSelection();
     this.pmEditor?.setEditable(false);
     this.pmEditor?.blur();
+    this._document?.endStep();
     // Yjs UndoManager captures PM changes automatically — no snapshot needed
   }
 
@@ -761,6 +783,9 @@ export class PageFrameElement
     const liveDoc = this.pmEditor?.view?.state.doc;
     if (liveDoc) {
       return liveDoc;
+    }
+    if (this._document) {
+      return this._document.page(this.uuid).doc;
     }
     const fragment = this._yXmlFragment;
     if (!fragment || fragment.length === 0) {

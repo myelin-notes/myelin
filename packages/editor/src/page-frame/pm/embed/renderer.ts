@@ -287,6 +287,11 @@ function isLibraryPath(url: string): boolean {
   return url.startsWith('/') && !url.startsWith('//');
 }
 
+/** A file stored with the canvas, by its digest, and not the address of a `Blob`. */
+export function isStoredMedia(url: string): boolean {
+  return /^blob:[0-9a-f]{64}$/.test(url);
+}
+
 // Load embeds slightly before they scroll into view, and keep them loaded for
 // a short band after they leave, to avoid thrashing at the viewport edge.
 const LIBRARY_MEDIA_ROOT_MARGIN = '300px';
@@ -454,7 +459,7 @@ export function renderEmbedHost(
   hint: EmbedHint,
   resolveMedia?: ResolveMediaSrc,
 ): EmbedHost {
-  if (url && resolveMedia && isLibraryPath(url)) {
+  if (url && resolveMedia && (isLibraryPath(url) || isStoredMedia(url))) {
     return renderLibraryMedia(url, alt, resolveMedia);
   }
 

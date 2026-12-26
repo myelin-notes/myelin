@@ -13,6 +13,7 @@ import {
 import { PDF_QUOTE_OPEN_REQUEST_EVENT } from '../../../events';
 import { getPlatform } from '../../../platform';
 import { UserPrefs } from '../../../user-prefs';
+import { isExternal } from '../page-source';
 import {
   collectAffectedTextblocks,
   getChangedRangesForTransactions,
@@ -425,6 +426,10 @@ export function linkMarkdownPlugin(schema: Schema): Plugin {
       },
     },
     appendTransaction(transactions, oldState, newState) {
+      // Writing after an undo would clear what can be redone.
+      if (transactions.some(isExternal)) {
+        return null;
+      }
       // Only textblocks that could have changed need re-normalizing: blocks
       // touched by the edit, plus the blocks around the old and new selection
       // endpoints (a raw [label](href) collapses once the caret leaves it).

@@ -127,6 +127,7 @@ export class DrawableCanvas {
     this.toolSelected = this.tools[0];
     this.elementFactory = new CanvasElementFactory({
       ydoc: source instanceof CanvasDocument ? undefined : source,
+      document: source instanceof CanvasDocument ? source : undefined,
       getElements: () => this.elements,
       getZoom: () => this.viewport.zoom,
       getFlagColor: (flagTypeId) => this.resolveFlagType(flagTypeId)?.color,

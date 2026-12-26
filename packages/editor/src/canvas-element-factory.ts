@@ -1,4 +1,5 @@
 import type * as Y from 'yjs';
+import type { CanvasDocument } from './canvas-core/document';
 import type { ElementRecord } from './element-record';
 import type {
   CanvasElementContext,
@@ -15,8 +16,9 @@ import { YElementRecord } from './y-element-record';
 import type { YDocManager } from './ydoc-manager';
 
 export interface CanvasElementFactoryOptions {
-  /** Absent for version 1 canvases. */
+  /** Absent for version 1 canvases, which have a `document`. */
   ydoc?: YDocManager;
+  document?: CanvasDocument;
   getElements: () => readonly DrawableElement[];
   getZoom?: () => number;
   getFlagColor?: (flagTypeId: string) => string | undefined;
@@ -80,6 +82,9 @@ export class CanvasElementFactory {
   public bind(element: DrawableElement, record: ElementRecord): void {
     this.configure(element);
     element.bindRecord(record);
+    if (this.options.document) {
+      element.bindDocument(this.options.document);
+    }
   }
 
   public setLivePeers(snapshot: LivePeersSnapshot | null): void {

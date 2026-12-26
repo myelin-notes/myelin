@@ -1,6 +1,8 @@
 import { EditorState, Selection, type Transaction } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
-import type * as Y from 'yjs';
+import { ySyncPlugin, yUndoPlugin } from 'y-prosemirror';
+import * as Y from 'yjs';
+import type { PageBinding } from '../../canvas-core/page/binding';
 import type { EnsureCodeOutputCard } from '../../elements/code-output/bridge';
 import {
   CODE_BLOCK_CLEAR_SELECTION_EVENT,
@@ -17,7 +19,7 @@ import { schema } from './schema';
 const CODE_BLOCK_NODE_VIEW_SELECTOR = '.pm-code-block';
 
 /**
- * The Y.XmlFragment is the source of truth for content. The EditorView is created once and kept
+ * The document behind `_source` is the source of truth for content. The EditorView is created once and kept
  * alive; editing is toggled via `setEditable()` rather than creating/destroying the view.
  */
 export class PageFrameEditorState {
@@ -25,7 +27,7 @@ export class PageFrameEditorState {
   private _editable = false;
 
   constructor(
-    private readonly _yXmlFragment: Y.XmlFragment,
+    private readonly _source: Y.XmlFragment | PageBinding,
     private readonly _resolveNoteLink?: ResolveNoteLink,
     private readonly _resolveMedia?: ResolveMediaSrc,
     private readonly _ensureCodeOutputCard?: EnsureCodeOutputCard,
@@ -58,10 +60,14 @@ export class PageFrameEditorState {
       this.destroyView();
     }
 
+    const source = this._source;
     const state = EditorState.create({
       schema,
+      doc: source instanceof Y.XmlFragment ? undefined : source.doc,
       plugins: buildPlugins(
-        this._yXmlFragment,
+        source instanceof Y.XmlFragment
+          ? [ySyncPlugin(source), yUndoPlugin()]
+          : [source.plugin()],
         onLayout,
         this._resolveNoteLink,
         getGeometry,
