@@ -154,6 +154,10 @@ pub fn run() {
                 webview.label(),
                 "cause unavailable",
             );
+            // Setting this handler turns off Tauri's own reload, and the window stays blank without one.
+            if let Err(error) = webview.reload() {
+                eprintln!("could not reload the terminated WebView: {error}");
+            }
         });
     }
 
