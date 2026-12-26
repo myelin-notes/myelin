@@ -13,13 +13,11 @@ import { ImageElement } from '../elements/image-element';
 import { PageFrameElement } from '../elements/page-frame-element';
 import { getMediaImportHandler } from '../media';
 import { imageImportHandler } from '../media/images';
-import {
-  PageFrameAnchoring,
-  type PageFramePasteTarget,
-} from '../page-frame/anchoring';
+import type { PageFramePasteTarget } from '../page-frame/anchoring';
 import { resolveAnchorPosition } from '../page-frame/pm/anchoring';
 import type { PageFrameEditorState } from '../page-frame/pm/editor-state';
 import { schema } from '../page-frame/pm/schema';
+import { YjsAnchoring } from '../page-frame/yjs-anchoring';
 import { handlePageFrameImagePaste } from './page-frame-image-paste';
 
 vi.mock('../utils', () => ({ getDevicePixelRatio: () => 1 }));
@@ -62,13 +60,16 @@ function fixture() {
     },
     removeElement: vi.fn(),
     transact: (fn: () => void) => fn(),
-    anchoring: { attachAtPosition },
     ctx: { canvas: { width: 1000, height: 800 } },
     viewport: {
       zoom: 1,
       screenToWorld: (point: { x: number; y: number }) => point,
     },
   } as unknown as DrawableCanvas;
+  const anchoring = Object.assign(new YjsAnchoring(canvas), {
+    attachAtPosition,
+  });
+  Object.assign(canvas, { anchoring });
   function event(type: string, target: EventTarget | null = null) {
     const file = new File(['image'], 'clipboard.webp', { type });
     return {
@@ -92,7 +93,7 @@ function fixture() {
 
 describe('page-frame image MIME paste', () => {
   it('captures the text cursor and consumes image MIME data before the text editor handles it', () => {
-    const { canvas, view, event } = fixture();
+    const { canvas, event } = fixture();
     const paste = vi.fn();
     const clipboardEvent = event('image/webp');
     expect(handlePageFrameImagePaste(clipboardEvent, canvas, paste)).toBe(true);
@@ -104,7 +105,7 @@ describe('page-frame image MIME paste', () => {
     ];
     expect(files[0].type).toBe('image/webp');
     expect(target.frameId).toBe('frame');
-    expect(resolveAnchorPosition(view.state, target.position)).toBe(3);
+    expect(target.position()).toBe(3);
     expect(getMediaImportHandler(files[0].type)).toBe(imageImportHandler);
   });
 
@@ -162,7 +163,7 @@ describe('page-frame image MIME paste', () => {
 
   it('attaches at the supplied text position without coordinate hit-testing', () => {
     const { canvas, frame, view } = fixture();
-    const anchors = new PageFrameAnchoring(canvas);
+    const anchors = new YjsAnchoring(canvas);
     vi.spyOn(anchors, 'refresh').mockImplementation(() => {});
     Object.assign(view, {
       coordsAtPos: vi.fn(() => ({ left: 90, top: 70 })),

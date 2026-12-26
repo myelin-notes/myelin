@@ -1,5 +1,6 @@
 import type * as Y from 'yjs';
 import { Logger } from '@myelin/shared/logger';
+import { CoreAnchoring } from './canvas-core/anchoring';
 import { CanvasDocument } from './canvas-core/document';
 import { CoreCanvasStore } from './canvas-core/store';
 import { CanvasDocumentBinding } from './canvas-document-binding';
@@ -28,9 +29,10 @@ import type { ElementType } from './elements/element-type';
 import { FlagElement, resolveFlagType } from './elements/flag-element';
 import type { Vector2 } from './geometry';
 import { catalogs, type MessageGetter } from './i18n/messages';
-import { PageFrameAnchoring } from './page-frame/anchoring';
+import type { PageFrameAnchoring } from './page-frame/anchoring';
 import type { ResolveMediaSrc } from './page-frame/pm/embed/renderer';
 import type { ResolveNoteLink } from './page-frame/pm/markdown/note-links';
+import { YjsAnchoring } from './page-frame/yjs-anchoring';
 import { PlacementController } from './placement-controller';
 import { Ruler } from './ruler';
 import { SelectionController } from './selection-controller';
@@ -96,6 +98,7 @@ export class DrawableCanvas {
   private lastFlagId: string | null = null;
   private flagTypes: readonly FlagType[] = [];
   private toolSelected: ITool;
+  public readonly anchoring: PageFrameAnchoring;
 
   public constructor(
     canvas: HTMLCanvasElement,
@@ -165,6 +168,11 @@ export class DrawableCanvas {
             initializeElement: (element, yMap) =>
               this.elementFactory.initialize(element, yMap),
           });
+    const onLayoutChange = () => this.notifyChange();
+    this.anchoring =
+      source instanceof CanvasDocument
+        ? new CoreAnchoring(this, source, onLayoutChange)
+        : new YjsAnchoring(this, onLayoutChange);
     this.selection = new SelectionController(
       () => this.elements,
       () => this.viewport.getWorldRect(),
@@ -410,10 +418,6 @@ export class DrawableCanvas {
     this.store.destroy();
     this.viewport.destroy();
   }
-
-  public readonly anchoring = new PageFrameAnchoring(this, () =>
-    this.notifyChange(),
-  );
 
   /** Returns whether an animation needs the next frame even if nothing requests one. */
   public redraw(deltaTime: number): boolean {

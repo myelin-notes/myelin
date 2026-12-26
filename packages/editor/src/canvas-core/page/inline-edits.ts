@@ -1,6 +1,7 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import type { KeptRange } from './changed-ranges';
 import type { MarkChange, Run, RunContent, RunMarks } from './page-change';
+import { inlineOffset } from './positions';
 import { runsOf, wellFormed } from './schema-map';
 
 const OBJECT = '\u0001';
@@ -27,24 +28,8 @@ class FlatText {
     this.text = text;
   }
 
-  /** From a position in the node's content. Inside a formula, `side` picks the end to go to. */
   public offsetOf(position: number, side: -1 | 1): number {
-    if (this.source) {
-      return position;
-    }
-    let [offset, at] = [0, 0];
-    for (const child of this.node.children) {
-      const length = child.isText ? child.nodeSize : 1;
-      if (position < at + child.nodeSize) {
-        if (child.isText) {
-          return offset + position - at;
-        }
-        return position === at || side < 0 ? offset : offset + 1;
-      }
-      at += child.nodeSize;
-      offset += length;
-    }
-    return offset;
+    return inlineOffset(this.node, position, side);
   }
 
   private runAt(offset: number): Run | null {

@@ -34,7 +34,13 @@ export interface PdfPageAnchor {
   scaleY: number;
 }
 
-export type PageAnchor = PageFrameAnchor | PdfPageAnchor;
+/** On a version 1 canvas, whose document keeps where the element hangs and moves it with its page. */
+export interface StoredAnchor {
+  kind: 'stored';
+  frameId: string;
+}
+
+export type PageAnchor = PageFrameAnchor | PdfPageAnchor | StoredAnchor;
 
 /** World position of an anchor's origin; `scale` (world units per anchor unit) is set for PDF anchors. */
 export interface AnchorOrigin extends Vector2 {
@@ -59,7 +65,7 @@ export abstract class AnchorableElement extends DrawableElement {
   public override get offset(): Vector2 {
     const anchor = this._pageAnchor;
     const origin = anchor && this.anchorOrigin?.();
-    if (!anchor || !origin) {
+    if (!anchor || anchor.kind === 'stored' || !origin) {
       return super.offset;
     }
     const scale = origin.scale ?? UNIT_SCALE;
@@ -85,7 +91,7 @@ export abstract class AnchorableElement extends DrawableElement {
 
   public override setOffset(x: number, y: number): void {
     const previous = this.offset;
-    if (this._pageAnchor) {
+    if (this._pageAnchor && this._pageAnchor.kind !== 'stored') {
       const scale = this.anchorOrigin?.()?.scale ?? UNIT_SCALE;
       this.setPageAnchor({
         ...this._pageAnchor,

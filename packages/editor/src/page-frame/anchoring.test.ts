@@ -20,7 +20,7 @@ import { StrokeElement } from '../elements/stroke-element';
 import type { PdfPageOrderEntry } from '../pdf-renderer';
 import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
-import { PageFrameAnchoring, pageContainsPoint } from './anchoring';
+import { pageContainsPoint } from './anchoring';
 import {
   anchorGapsKey,
   anchorGapsPlugin,
@@ -28,6 +28,7 @@ import {
 } from './pm/anchoring';
 import type { PageFrameEditorState } from './pm/editor-state';
 import { schema } from './pm/schema';
+import { YjsAnchoring } from './yjs-anchoring';
 
 function penPoints(stroke: StrokeElement) {
   return stroke.xyPoints.map(([x, y]) => stroke.localToWorld(x, y));
@@ -42,7 +43,7 @@ function stroke(points: number[]) {
   return element;
 }
 function controller(elements: DrawableElement[]) {
-  return new PageFrameAnchoring({
+  return new YjsAnchoring({
     elements,
     transact: (fn: () => void) => fn(),
   } as unknown as DrawableCanvas);

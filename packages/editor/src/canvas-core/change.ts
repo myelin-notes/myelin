@@ -40,7 +40,9 @@ export interface CanvasStroke {
   frame?: Id;
   /** Attached ink only: from its coordinates to where it shows, as `DOMMatrix` takes it. */
   matrix?: [number, number, number, number, number, number];
-  /** Only the matrix changed. */
+  /** Whether it keeps space free in the page's text. */
+  makesSpace?: boolean;
+  /** Only the matrix changed, or whether it makes space. */
   moved?: boolean;
 }
 

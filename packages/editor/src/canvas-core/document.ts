@@ -25,6 +25,7 @@ import {
   UndoResult,
 } from './generated/canvas_wasm.js';
 import { PageText } from './page/page-text';
+import type { TextPlace } from './page/positions';
 import {
   compose,
   IDENTITY,
@@ -73,6 +74,18 @@ export interface DocumentHost {
   measureFormula(source: string): FormulaInk;
 }
 
+export interface PageSlot extends TextPlace {
+  id: string;
+  /** How far the line is below the top of the node, in page units. */
+  drop: number;
+  /** The height it keeps free in the text. */
+  gap: number | null;
+  /** Elements with the same one share a gap. */
+  shared: string | null;
+  /** What the element's height counts from, in page units, when the layout has told. */
+  origin: number | null;
+}
+
 export interface DocumentChange {
   origin: 'local' | 'history' | 'remote';
   added: string[];
@@ -104,6 +117,7 @@ export class CanvasDocument {
   private readonly awaited = new Map<string, Set<string>>();
   private closed = false;
   private readonly pages = new Map<string, PageText>();
+  private readonly slotsOf = new Map<string, readonly PageSlot[]>();
   private remoteHolds = 0;
   private readonly heldUpdates: Uint8Array[] = [];
   public readonly fieldContext: FieldContext;
@@ -211,6 +225,36 @@ export class CanvasDocument {
       this.pages.set(id, text);
     }
     return text;
+  }
+
+  /** What is attached to a page, by where in its text. */
+  public slots(page: string): readonly PageSlot[] {
+    let slots = this.slotsOf.get(page);
+    if (!slots) {
+      slots = JSON.parse(this.core.pageSlots(page)) as PageSlot[];
+      this.slotsOf.set(page, slots);
+    }
+    return slots;
+  }
+
+  /** Tells where the layout of `page` puts what the elements' heights count from, by element, in page units. */
+  public setOrigins(page: string, origins: ReadonlyMap<string, number>): void {
+    if (origins.size === 0) {
+      return;
+    }
+    // Not `edit`, which would store a stroke that is still being resized.
+    this.core.setOrigins(
+      [...origins.keys()],
+      Float32Array.from(origins.values()),
+    );
+    this.slotsOf.set(
+      page,
+      this.slots(page).map((slot) => ({
+        ...slot,
+        origin: origins.get(slot.id) ?? slot.origin,
+      })),
+    );
+    this.drain('local', new Set());
   }
 
   /** Stores a file given as a data URL and returns the reference pages use for it. */
@@ -481,6 +525,9 @@ export class CanvasDocument {
       this.look = change.style;
       out.style = true;
     }
+    if (change.blocksRevision !== undefined) {
+      this.slotsOf.clear();
+    }
     out.pages =
       change.blocksRevision !== undefined || change.colors !== undefined;
     for (const text of this.pages.values()) {
@@ -659,7 +706,7 @@ abstract class StoredRecord implements ElementRecord {
       case 'locked':
         return this.locked;
       case 'pageAnchor':
-        return this.anchor;
+        return this.anchor && { kind: 'stored', frameId: this.anchor.frame };
       default:
         return this.fields[key];
     }
@@ -680,7 +727,7 @@ abstract class StoredRecord implements ElementRecord {
     this.change(rest);
   }
 
-  protected abstract get anchor(): unknown;
+  protected abstract get anchor(): { frame: string } | null;
   protected abstract change(fields: Fields): void;
   /** Writes what changed. False when the document refused it. */
   public abstract store(core: Canvas): boolean;
@@ -872,6 +919,7 @@ const GEOMETRY = new Set<string>([
 export class InkRecord extends StoredRecord {
   public readonly type = ElementType.STROKE;
   public frame: string | null;
+  private makesSpace: boolean | undefined;
   /** From stored coordinates to the world. */
   private matrix: Matrix;
   /** From local coordinates to where the stored stroke is. `fields` can be ahead of it. */
@@ -885,6 +933,7 @@ export class InkRecord extends StoredRecord {
   public constructor(document: CanvasDocument, stroke: CanvasStroke) {
     super(document, stroke.id);
     this.frame = stroke.frame ?? null;
+    this.makesSpace = stroke.makesSpace;
     this.matrix = stroke.matrix ?? IDENTITY;
     this.storedPose = poseOf(this.matrix);
     this.storedBounds = stroke.bounds;
@@ -955,6 +1004,8 @@ export class InkRecord extends StoredRecord {
         return this.css;
       case 'size':
         return this.read()?.thickness ?? 0;
+      case 'makesSpace':
+        return this.makesSpace;
       default:
         return super.get(key);
     }
@@ -1031,7 +1082,11 @@ export class InkRecord extends StoredRecord {
 
   public accept(stroke: CanvasStroke, own: boolean): string[] {
     const frame = stroke.frame ?? null;
-    const anchored = frame !== this.frame ? ['pageAnchor'] : [];
+    const anchored =
+      frame !== this.frame || stroke.makesSpace !== this.makesSpace
+        ? ['pageAnchor', 'makesSpace']
+        : [];
+    this.makesSpace = stroke.makesSpace;
     const matrix = stroke.matrix ?? IDENTITY;
     this.frame = frame;
     this.storedBounds = stroke.bounds;

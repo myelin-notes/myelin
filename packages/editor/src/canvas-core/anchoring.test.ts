@@ -1,0 +1,354 @@
+import { readFileSync } from 'node:fs';
+import type { Node as PMNode } from 'prosemirror-model';
+import { EditorState, type Transaction } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
+import { beforeAll, expect, it } from 'vitest';
+import type { DrawableCanvas } from '../drawable-canvas';
+import type { AnchorableElement } from '../elements/anchorable-element';
+import { getElementDescriptor } from '../elements/element-descriptors';
+import { ElementType } from '../elements/element-type';
+import { InkElement } from '../elements/ink-element';
+import { PageFrameElement } from '../elements/page-frame-element';
+import { ShapeElement } from '../elements/shape-element';
+import { anchorGapsKey, anchorGapsPlugin } from '../page-frame/pm/anchoring';
+import type { PageFrameEditorState } from '../page-frame/pm/editor-state';
+import { schema } from '../page-frame/pm/schema';
+import { CoreAnchoring } from './anchoring';
+import { CanvasDocument } from './document';
+import { initSync, mediaDigest } from './generated/canvas_wasm.js';
+import { PageBinding } from './page/binding';
+import { CoreCanvasStore } from './store';
+
+beforeAll(() => {
+  const wasm = new URL('./generated/canvas_wasm_bg.wasm', import.meta.url);
+  initSync({ module: readFileSync(wasm) });
+});
+
+const PAGE = '00000000-0000-4000-8000-000000000001';
+const LINE = 20;
+const TOP = 48;
+const p = (text: string) =>
+  schema.nodes.paragraph.create(null, text ? schema.text(text) : null);
+
+/**
+ * One 20 px line per block from y = 48, with each gap above the block it opens in, and 10 px per
+ * character from x = 48. World, page and screen pixels are the same.
+ */
+class Note {
+  public readonly document: CanvasDocument;
+  public readonly store: CoreCanvasStore;
+  public readonly anchoring: CoreAnchoring;
+  public state: EditorState;
+  private readonly binding;
+
+  public constructor(bytes: Uint8Array | null) {
+    this.document = new CanvasDocument(bytes, {
+      device: 'test',
+      media: {
+        get: () => undefined,
+        put: (data) => mediaDigest(data),
+        load: async () => null,
+      },
+      measureFormula: () => ({ width: 10, height: 10, top: 0 }),
+    });
+    if (!bytes) {
+      this.document.add(ElementType.PAGE_FRAME, PAGE, {
+        ...new PageFrameElement(PAGE).initialFields(),
+        offsetX: 0,
+        offsetY: 0,
+        scaleX: 1,
+        scaleY: 1,
+        rotation: 0,
+      });
+    }
+    this.store = new CoreCanvasStore({
+      document: this.document,
+      createElement: (record, uuid) => {
+        const element =
+          record.type === ElementType.STROKE
+            ? new InkElement(uuid)
+            : (getElementDescriptor(record.type)?.create(uuid) ?? null);
+        element?.bindRecord(record);
+        return element;
+      },
+      initializeElement: (element, record) => element.bindRecord(record),
+      onChange: () => {},
+      onRemoteChange: () => {},
+      onElementRemoved: () => {},
+    });
+    this.store.hydrate();
+    this.anchoring = new CoreAnchoring(
+      this as unknown as DrawableCanvas,
+      this.document,
+    );
+    const binding = new PageBinding(this.document, PAGE);
+    this.state = EditorState.create({
+      doc: binding.doc,
+      plugins: [binding.plugin(), anchorGapsPlugin()],
+    });
+    this.binding = this.state.plugins[0].spec.view?.(this.view);
+    this.frame.pmEditor = {
+      view: this.view,
+    } as unknown as PageFrameEditorState;
+    this.frame.mountDOM(
+      {} as HTMLDivElement,
+      {
+        offsetWidth: 640,
+        getBoundingClientRect: () => new DOMRect(0, 0, 640, 880),
+      } as HTMLDivElement,
+    );
+    this.document.endStep();
+    this.anchoring.refresh();
+  }
+
+  public get elements() {
+    return this.store.elements;
+  }
+
+  public transact(edit: () => void) {
+    this.store.transact(edit);
+  }
+
+  public get frame(): PageFrameElement {
+    return this.store.getElementByUuid(PAGE) as PageFrameElement;
+  }
+
+  public element(id: string): AnchorableElement {
+    return this.store.getElementByUuid(id) as AnchorableElement;
+  }
+
+  private get view(): EditorView {
+    return this as unknown as EditorView;
+  }
+
+  public composing = false;
+  public hasFocus = () => false;
+
+  public dispatch = (tr: Transaction) => {
+    const old = this.state;
+    this.state = old.apply(tr);
+    this.binding?.update?.(this.view, old);
+  };
+
+  private layout() {
+    const lines: number[] = [];
+    const gaps: { id: string; rect: DOMRect }[] = [];
+    let y = TOP;
+    let pos = 0;
+    const open = (from: number, to: number) => {
+      for (const gap of anchorGapsKey.getState(this.state) ?? []) {
+        if (gap.pos >= from && gap.pos < to) {
+          gaps.push({ id: gap.id, rect: new DOMRect(48, y, 544, gap.height) });
+          y += gap.height;
+        }
+      }
+    };
+    for (const block of this.state.doc.children) {
+      open(pos, pos + block.nodeSize);
+      lines.push(y);
+      y += LINE;
+      pos += block.nodeSize;
+    }
+    open(pos, Number.POSITIVE_INFINITY);
+    return { lines, gaps, bottom: y };
+  }
+
+  public posAtCoords({ left, top }: { left: number; top: number }) {
+    const { lines, bottom } = this.layout();
+    if (top >= bottom) {
+      return null;
+    }
+    const { doc } = this.state;
+    const line = lines.findIndex((y) => top < y + LINE);
+    const index = line < 0 ? doc.childCount - 1 : line;
+    const column = Math.round((left - 48) / 10);
+    const size = doc.child(index).content.size;
+    return { pos: this.start(index) + 1 + Math.min(column, size) };
+  }
+
+  private start(index: number) {
+    const before = this.state.doc.children.slice(0, index);
+    return before.reduce((sum, node) => sum + node.nodeSize, 0);
+  }
+
+  public coordsAtPos(pos: number) {
+    const index = this.state.doc.resolve(pos).index(0);
+    return { left: 48, top: this.layout().lines[index] };
+  }
+
+  public nodeDOM(pos: number) {
+    const { top } = this.coordsAtPos(pos);
+    return { getBoundingClientRect: () => new DOMRect(48, top, 544, LINE) };
+  }
+
+  public dom = {
+    getBoundingClientRect: () =>
+      new DOMRect(48, TOP, 544, this.layout().bottom - TOP),
+    querySelectorAll: () =>
+      this.layout().gaps.map(({ id, rect }) => ({
+        dataset: { pageAnchor: id },
+        getBoundingClientRect: () => rect,
+      })),
+  };
+
+  public write(...blocks: PMNode[]) {
+    const { tr } = this.state;
+    this.dispatch(tr.replaceWith(0, tr.doc.content.size, blocks));
+    this.document.endStep();
+    this.anchoring.refresh();
+  }
+
+  public insert(index: number, block: PMNode) {
+    this.dispatch(this.state.tr.insert(this.start(index), block));
+    this.document.endStep();
+    this.anchoring.refresh();
+  }
+
+  public draw(x: number, y: number): string {
+    const pen = this.store.startStroke({
+      color: '#ff0000',
+      size: 2,
+      stabilization: 0,
+      pressure: false,
+      dashed: false,
+    });
+    const points = [0, 10, 20, 30].map((dx) => ({ x: x + dx, y }));
+    for (const point of points) {
+      pen.add(point, 0.5, 1);
+    }
+    const ink = pen.finish() as InkElement;
+    this.anchoring.autoAnchorStroke(ink, points);
+    this.document.endStep();
+    return ink.uuid;
+  }
+
+  /** A 60 by 40 shape. */
+  public shape(x: number, y: number): string {
+    const element = this.store.addElement((uuid) => {
+      const style = { color: '#ff0000', size: 2 };
+      const shape = new ShapeElement(uuid, 'rect', [0, 0, 60, 40], style);
+      shape.setOffset(x, y);
+      return shape;
+    });
+    this.document.endStep();
+    return element.uuid;
+  }
+
+  public drag(id: string, dx: number, dy: number, drop = true) {
+    const element = this.element(id);
+    this.transact(() => {
+      element.translate(dx, dy);
+      this.anchoring.dragTransform([element]);
+    });
+    if (drop) {
+      this.anchoring.finishTransform([element]);
+      this.anchoring.endDrag();
+      this.document.endStep();
+    }
+  }
+
+  public top(id: string): number {
+    return this.element(id).boundingBox.top;
+  }
+
+  public get gaps() {
+    const { doc } = this.state;
+    return (anchorGapsKey.getState(this.state) ?? []).map(
+      ({ pos, height }) => ({ block: doc.resolve(pos).index(0), height }),
+    );
+  }
+}
+
+const five = () => ['one', 'two', 'three', 'four', 'five'].map(p);
+
+it('moves ink with the text it was drawn on, and stores nothing to do so', () => {
+  const note = new Note(null);
+  note.write(...five());
+  // On the third line, which spans 88 to 108.
+  const ink = note.draw(60, 98);
+  const top = note.top(ink);
+  note.insert(0, p('new'));
+  expect(note.top(ink)).toBeCloseTo(top + LINE);
+
+  const other = new Note(note.document.encode());
+  expect(other.top(ink)).toBeCloseTo(top + LINE);
+  expect(other.document.takeUpdate()).toBeUndefined();
+});
+
+it('keeps space free for a shape, previews it while dragging and stores where it is dropped', () => {
+  const note = new Note(null);
+  note.write(...five());
+  const shape = note.shape(100, 90);
+  note.anchoring.attach(note.element(shape), note.frame);
+  const { height } = note.element(shape).boundingBox;
+  const [gap] = note.gaps;
+  expect(gap.block).toBe(2);
+  expect(gap.height).toBeGreaterThanOrEqual(height);
+  const below = () => note.coordsAtPos(note.state.doc.content.size - 1).top;
+  expect(below()).toBeCloseTo(TOP + 4 * LINE + gap.height);
+  note.document.endStep();
+  const start = note.top(shape);
+
+  const stored = note.document.slots(PAGE)[0].node;
+  note.drag(shape, 0, 10, false);
+  note.drag(shape, 0, 25, false);
+  expect(note.top(shape)).toBeCloseTo(start + 35);
+  expect(note.gaps).toHaveLength(1);
+  // Without its own gap the shape's top, 124, is on the fourth line, from 108 to 128.
+  expect(note.gaps[0].block).toBe(3);
+  expect(note.gaps[0].height).toBeCloseTo(start + 35 - 108 + height);
+  expect(note.document.slots(PAGE)[0].node).toBe(stored);
+  note.drag(shape, 0, 0);
+  expect(note.document.slots(PAGE)[0].node).toBe(3);
+  expect(note.gaps[0].height).toBeCloseTo(start + 35 - 108 + height);
+  expect(note.top(shape)).toBeCloseTo(start + 35);
+
+  note.drag(shape, 2000, 0);
+  expect(note.gaps).toEqual([]);
+  expect(note.element(shape).pageAnchor).toBeNull();
+  expect(note.document.slots(PAGE)).toEqual([]);
+});
+
+it('leaves room to write below something placed under the text', () => {
+  const note = new Note(null);
+  note.write(p('one'));
+  const shape = note.shape(100, 200);
+  note.anchoring.attach(note.element(shape), note.frame);
+  expect(note.state.doc.childCount).toBe(2);
+  expect(note.gaps[0].block).toBe(1);
+  const top = note.top(shape);
+  note.dispatch(note.state.tr.insertText('below', 6));
+  note.anchoring.refresh();
+  expect(note.top(shape)).toBeCloseTo(top);
+});
+
+it('leaves ink on an empty page where it was drawn when text is typed', () => {
+  const note = new Note(null);
+  const ink = note.draw(60, 300);
+  const top = note.top(ink);
+  expect(top).toBeCloseTo(299, 0);
+  expect(note.document.slots(PAGE)).toHaveLength(1);
+  note.dispatch(note.state.tr.insertText('typed', 1));
+  note.insert(1, p('more'));
+  expect(note.top(ink)).toBeCloseTo(top);
+});
+
+it('puts a deleted element back with its text, though the text moved meanwhile', () => {
+  const note = new Note(null);
+  note.write(...five());
+  const shape = note.shape(100, 90);
+  note.element(shape).setMakesSpace(false);
+  note.anchoring.attach(note.element(shape), note.frame);
+  note.document.endStep();
+  const other = new Note(note.document.encode());
+  const top = note.top(shape);
+  note.store.deleteElements([note.element(shape)]);
+  note.document.endStep();
+  other.insert(0, p('new'));
+  const update = other.document.takeUpdate();
+  note.document.applyRemote(update as Uint8Array);
+  note.anchoring.refresh();
+  note.store.undo();
+  note.anchoring.refresh();
+  expect(note.top(shape)).toBeCloseTo(top + LINE);
+});

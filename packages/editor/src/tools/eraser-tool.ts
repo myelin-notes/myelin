@@ -222,7 +222,7 @@ export class EraserTool implements ITool {
     const anchor = element.pageAnchor;
     if (
       !anchor ||
-      anchor.kind === 'pdf' ||
+      anchor.kind !== undefined ||
       !element.makesSpace ||
       anchor.sharedGap
     ) {
