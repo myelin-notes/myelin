@@ -23,6 +23,7 @@ pub struct Seen {
     blocks_rev: Option<u64>,
     colors: Vec<(u8, [u8; 4])>,
     style: Option<CanvasStyle>,
+    locked: Vec<Id>,
 }
 
 struct SeenLayer {
@@ -140,6 +141,11 @@ impl Seen {
                 .map(|(index, rgba)| json!([index, u32::from_be_bytes(*rgba)]));
             out.insert("colors".into(), list.collect());
             self.colors = colors;
+        }
+        let locked = doc.locked_elements();
+        if locked != self.locked {
+            out.insert("locked".into(), strings(&locked));
+            self.locked = locked;
         }
         let style = doc.canvas_style();
         if self.style.as_ref() != Some(&style) {
@@ -435,7 +441,7 @@ fn body(doc: &Document, block: &Block) -> Value {
                 "fileName": s.file_name,
                 "duration": s.duration,
             })),
-            "recordable": doc.is_local_audio(block.id),
+            "creator": doc.audio_creator(block.id),
             "transcriber": doc.audio_claim(block.id).as_deref(),
             "transcript": transcript
                 .iter()
@@ -496,6 +502,7 @@ mod tests {
     struct Mirror {
         layers: Value,
         colors: Value,
+        locked: Value,
         orders: HashMap<String, Vec<Value>>,
         strokes: HashMap<String, (Value, Option<Geometry>)>,
         blocks: HashMap<String, Value>,
@@ -519,6 +526,12 @@ mod tests {
             }
             if let Some(colors) = change.get("colors") {
                 self.colors = colors.clone();
+            }
+            if let Some(locked) = change.get("locked") {
+                self.locked = match list("locked").is_empty() {
+                    true => Value::Null,
+                    false => locked.clone(),
+                };
             }
             for o in list("orders") {
                 let at = o["at"].as_u64().unwrap() as usize;
@@ -578,7 +591,11 @@ mod tests {
             Some(id) if rng.below(2) == 0 => ElementHandle::Block(id),
             _ => stroke.clone(),
         };
-        match rng.below(24) {
+        match rng.below(25) {
+            24 => {
+                doc.set_locked(&any, rng.below(3) == 0);
+                "lock"
+            }
             0..=4 => {
                 let color = doc.declare_color([rng.below(3) as u8, 9, 9, 255]);
                 doc.add_stroke_geometry(layer, &line(color));

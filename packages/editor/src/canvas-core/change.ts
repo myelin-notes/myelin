@@ -16,6 +16,8 @@ export interface CanvasChange {
   blocksRevision?: number;
   /** Every custom palette entry: index and 0xRRGGBBAA. */
   colors?: [index: number, rgba: number][];
+  /** Every element with a lock of its own. Those in a locked layer or on a locked page are not listed. */
+  locked?: Id[];
   /** The canvas's own look; null fields follow this device's settings. */
   style?: CanvasLook;
 }
@@ -127,8 +129,8 @@ export type CanvasBlockBody =
         fileName: string;
         duration: number;
       } | null;
-      /** This device made the block, so it may record into it. */
-      recordable: boolean;
+      /** The device that made the block, the only one that may record into it. */
+      creator: string | null;
       /** The device now transcribing it. */
       transcriber: string | null;
       transcript: { start: number; end: number; text: string }[];
