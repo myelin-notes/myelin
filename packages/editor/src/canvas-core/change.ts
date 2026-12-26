@@ -42,6 +42,8 @@ export interface CanvasStroke {
   matrix?: [number, number, number, number, number, number];
   /** Whether it keeps space free in the page's text. */
   makesSpace?: boolean;
+  /** The page of the PDF it is on. */
+  pdfPage?: Id | null;
   /** Only the matrix changed, or whether it makes space. */
   moved?: boolean;
 }
@@ -53,7 +55,7 @@ export interface CanvasBlock {
   translation: Point;
   scale: Point;
   radians: number;
-  anchor: { frame: Id; makesSpace: boolean } | null;
+  anchor: { frame: Id; makesSpace: boolean; pdfPage: Id | null } | null;
   body: CanvasBlockBody;
 }
 

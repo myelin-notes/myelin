@@ -1,6 +1,7 @@
 import type * as Y from 'yjs';
 import {
   type CanvasStyle,
+  type CanvasStyleStore,
   getCanvasStyle,
   subscribeCanvasStyle,
 } from './canvas-style';
@@ -100,7 +101,7 @@ export class CanvasRenderer {
     foregroundCtx: CanvasRenderingContext2D,
     foregroundCanvas: HTMLCanvasElement,
     private readonly requestRedraw: () => void,
-    doc: Y.Doc | null,
+    doc: Y.Doc | CanvasStyleStore | null,
   ) {
     this.ctx = foregroundCtx;
     this.canvas = foregroundCanvas;

@@ -8,8 +8,8 @@ import { rotateVector } from '../geometry';
 import type { Messages } from '../i18n/messages';
 import type { PdfHarvestContext } from '../pdf-export/harvest';
 import { getPlatform } from '../platform';
-import type { YDocManager } from '../ydoc-manager';
 import { AnchorableElement } from './anchorable-element';
+import type { CanvasElementContext } from './canvas-element-context';
 import type { ResizeHandle, SelectionToolbarItem } from './drawable-element';
 import { ElementType } from './element-type';
 
@@ -49,7 +49,7 @@ export class ImageElement extends AnchorableElement {
   private _cropKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private _cropResizeBaseline: CropResizeBaseline | null = null;
   private _cropEntrySnapshot: CropEntrySnapshot | null = null;
-  private _ydoc: YDocManager | null = null;
+  private endStep: () => void = () => {};
   private _editingCropCanvas: DrawableCanvas | null = null;
   private _sourceUrl: string | null = null;
 
@@ -296,15 +296,15 @@ export class ImageElement extends AnchorableElement {
     this.updateBox();
   }
 
-  public override bindSharedYState(ydoc: YDocManager): void {
-    this._ydoc = ydoc;
+  public override configureCanvas(context: CanvasElementContext): void {
+    this.endStep = context.endStep ?? this.endStep;
   }
 
   public enterCropMode(): void {
     if (this._cropMode || !this._bitmap || this._naturalWidth === 0) {
       return;
     }
-    this._ydoc?.undoManager.stopCapturing();
+    this.endStep();
     this._cropMode = true;
     this._cropEntrySnapshot = {
       cropX: this._cropX,
@@ -335,7 +335,7 @@ export class ImageElement extends AnchorableElement {
     }
     this._cropResizeBaseline = null;
     this._cropEntrySnapshot = null;
-    this._ydoc?.undoManager.stopCapturing();
+    this.endStep();
     this.onTransformChanged?.();
   }
 

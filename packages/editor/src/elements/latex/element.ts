@@ -1,7 +1,6 @@
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { DrawableCanvas } from '../../drawable-canvas';
 import type { ElementRecord } from '../../element-record';
-import { mountLatexProbe } from '../../page-frame/pm/math/latex-probe';
 import { renderKatex } from '../../page-frame/pm/math/render';
 import type { PdfHarvestContext } from '../../pdf-export/harvest';
 import { setStyleIfChanged } from '../../utils/style-cache';
@@ -12,11 +11,8 @@ import {
   createLatexEditOverlay,
   type LatexEditOverlayHandle,
 } from './edit-overlay';
+import { EMPTY_HEIGHT, EMPTY_WIDTH, measureLatex } from './measure';
 
-// Box shown for an empty block so a freshly-placed element is still
-// selectable and gives the placeholder room to render.
-const EMPTY_WIDTH = 140;
-const EMPTY_HEIGHT = 44;
 export const LATEX_FONT_SIZE_BASE = 16;
 const PLACEHOLDER = 'Add LaTeX…';
 const EDIT_PANEL_MIN_WIDTH = 240;
@@ -28,36 +24,6 @@ const RASTER_PIXEL_RATIO = 3;
 interface Size {
   width: number;
   height: number;
-}
-
-const measureCache = new Map<string, Size>();
-const MEASURE_CACHE_LIMIT = 500;
-
-// Mounts the shared KaTeX probe and reads its box — the only reliable way to size HTML/font
-// content. Cached per source since KaTeX layout is the expensive part.
-function measureLatex(latex: string): Size {
-  const cached = measureCache.get(latex);
-  if (cached) {
-    return cached;
-  }
-
-  const { node, cleanup } = mountLatexProbe(latex);
-  let rect: DOMRect;
-  try {
-    rect = node.getBoundingClientRect();
-  } finally {
-    cleanup();
-  }
-
-  const size: Size = {
-    width: Math.max(1, Math.ceil(rect.width)),
-    height: Math.max(1, Math.ceil(rect.height)),
-  };
-  if (measureCache.size >= MEASURE_CACHE_LIMIT) {
-    measureCache.delete(measureCache.keys().next().value!);
-  }
-  measureCache.set(latex, size);
-  return size;
 }
 
 /**

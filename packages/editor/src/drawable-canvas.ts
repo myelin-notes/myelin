@@ -122,7 +122,7 @@ export class DrawableCanvas {
       this.ctx,
       canvas,
       () => this.requestRedraw(),
-      source instanceof CanvasDocument ? null : source.doc,
+      source instanceof CanvasDocument ? source.canvasStyle : source.doc,
     );
     this.viewport = new CanvasViewport(canvas);
     this.viewport.onViewChange(() => this.requestRedraw());
@@ -133,6 +133,7 @@ export class DrawableCanvas {
       document: source instanceof CanvasDocument ? source : undefined,
       getElements: () => this.elements,
       getZoom: () => this.viewport.zoom,
+      endStep: () => this.endStep(),
       getFlagColor: (flagTypeId) => this.resolveFlagType(flagTypeId)?.color,
       onChange: () => this.notifyChange(),
       invalidateContentBounds: () => this.invalidateContentBounds(),
@@ -233,6 +234,16 @@ export class DrawableCanvas {
 
   public transact(fn: () => void): void {
     this.store.transact(fn);
+  }
+
+  /** Null for canvases in the old format, whose elements the clipboard reads itself. */
+  public get clipboard(): Required<Pick<CanvasStore, 'copy' | 'paste'>> | null {
+    return this.store instanceof CoreCanvasStore ? this.store : null;
+  }
+
+  /** Ends the current undo step. */
+  public endStep(): void {
+    this.store.endStep();
   }
 
   public onChange(listener: () => void): () => void {

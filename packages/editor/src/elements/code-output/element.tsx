@@ -177,9 +177,9 @@ export class CodeOutputElement extends SizedCardElement {
         disabled: this.locked || session.running,
         onClick: () => {
           // Its own undo step, rather than merging into a drag just before it.
-          canvas.ydoc.undoManager.stopCapturing();
+          canvas.endStep();
           canvas.transact(() => this.detachFromBlock());
-          canvas.ydoc.undoManager.stopCapturing();
+          canvas.endStep();
         },
       },
     ];

@@ -1,8 +1,11 @@
 import * as Y from 'yjs';
+import type { CanvasCopy } from '../canvas-core/document';
+import type { VFSNodeId } from '../sync/types';
 import { YDocManager } from '../ydoc-manager';
 import type {
   CanvasClipboardSelection,
   CanvasClipboardSnapshot,
+  CanvasRect,
 } from './types';
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -154,6 +157,34 @@ export function buildCanvasClipboardSnapshot(
   };
 }
 
+export function snapshotOfCopy(
+  { canvas, media }: CanvasCopy,
+  sourceNoteId: VFSNodeId,
+  selectionBounds: CanvasRect,
+): CanvasClipboardSnapshot {
+  const files = [...media].map(([digest, bytes]) => [
+    digest,
+    bytesToBase64(bytes),
+  ]);
+  return {
+    version: 2,
+    sourceNoteId,
+    selectionBounds,
+    payload: bytesToBase64(canvas),
+    media: Object.fromEntries(files),
+  };
+}
+
+export function copyOfSnapshot(snapshot: CanvasClipboardSnapshot): CanvasCopy {
+  const files = Object.entries(snapshot.media ?? {});
+  return {
+    canvas: base64ToBytes(snapshot.payload),
+    media: new Map(
+      files.map(([digest, data]) => [digest, base64ToBytes(data)]),
+    ),
+  };
+}
+
 export function serializeCanvasClipboardSnapshot(
   snapshot: CanvasClipboardSnapshot,
 ): string {
@@ -166,7 +197,7 @@ export function parseCanvasClipboardSnapshot(
   try {
     const parsed = JSON.parse(value) as Partial<CanvasClipboardSnapshot>;
     if (
-      parsed.version !== 1 ||
+      (parsed.version !== 1 && parsed.version !== 2) ||
       typeof parsed.sourceNoteId !== 'string' ||
       typeof parsed.payload !== 'string' ||
       !parsed.selectionBounds ||
@@ -179,10 +210,11 @@ export function parseCanvasClipboardSnapshot(
     }
 
     return {
-      version: 1,
+      version: parsed.version,
       sourceNoteId: parsed.sourceNoteId,
       selectionBounds: parsed.selectionBounds,
       payload: parsed.payload,
+      media: parsed.media,
     };
   } catch {
     return null;

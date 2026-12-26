@@ -1,8 +1,10 @@
+import type { PdfPageKey } from '../elements/anchorable-element';
 import {
   DEFAULT_PAGE_FRAME_DISPLAY_NAME,
   PAGE_GAP,
 } from '../elements/page-frame-constants';
 import { rotateVector } from '../geometry';
+import type { PdfPageOrderEntry, PdfPageSize } from '../pdf-renderer';
 import type {
   CanvasBlock,
   CanvasBlockBody,
@@ -17,6 +19,7 @@ export type Fields = Record<string, unknown>;
 export type BlockKind = CanvasBlockBody['kind'];
 
 type Body<K extends BlockKind> = Extract<CanvasBlockBody, { kind: K }>;
+export type PdfPage = NonNullable<Body<'pdf'>['pages']>[number];
 type PatchBody = NonNullable<CanvasBlockPatch['body']>;
 type Pair = [number, number];
 
@@ -90,13 +93,17 @@ function shown(block: CanvasBlock, natural: Pair): Pair {
   ) as Pair;
 }
 
-function pdfExtent(body: Pick<Body<'pdf'>, 'horizontal' | 'pages'>): number {
-  const sizes = (body.pages ?? []).map((page) => page.size[1]);
-  if (body.horizontal) {
-    return Math.max(0, ...sizes);
+/** The key the PDF element has for a page: its place in the file, or the id of an inserted one. */
+export function pdfPageKey(page: PdfPage): PdfPageKey {
+  return page.sourceIndex ?? page.id;
+}
+
+function pdfExtent(heights: number[], horizontal: boolean): number {
+  if (horizontal) {
+    return Math.max(0, ...heights);
   }
-  const gaps = PAGE_GAP * Math.max(0, sizes.length - 1);
-  return sizes.reduce((sum, height) => sum + height, gaps);
+  const gaps = PAGE_GAP * Math.max(0, heights.length - 1);
+  return heights.reduce((sum, height) => sum + height, gaps);
 }
 
 const card = {
@@ -263,27 +270,33 @@ const TRANSLATIONS: { [K in BlockKind]: Translation<K> } = {
         pdfData: cx.media(body.blob),
         fileName: body.fileName ?? '',
         pageLayout: body.horizontal ? 'horizontal' : 'vertical',
-        sourceSizes: body.sourceSizes,
-        pages: body.pages ?? [],
+        pageSizes: body.sourceSizes.map(([w, h]) => ({ w, h })),
+        pageOrderCustom: true,
+        pageOrder: body.pages?.map((page): PdfPageOrderEntry => {
+          const [w, h] = page.size;
+          return page.sourceIndex === null
+            ? { kind: 'blank', id: page.id, size: { w, h } }
+            : { kind: 'pdf', originalIndex: page.sourceIndex };
+        }),
       };
     },
     write: (fields, was, cx) => {
       const horizontal = fields.pageLayout === 'horizontal';
-      const sourceSizes = (fields.sourceSizes as Pair[] | undefined) ?? [];
-      const pages =
-        (fields.pages as Body<'pdf'>['pages'] | undefined) ??
-        sourceSizes.map((size) => ({ id: '', sourceIndex: 0, size }));
+      const pageSizes = (fields.pageSizes as PdfPageSize[] | undefined) ?? [];
+      const order = fields.pageOrder as PdfPageOrderEntry[] | undefined;
+      const heights = order
+        ? order.map((page) =>
+            page.kind === 'blank'
+              ? page.size.h
+              : (pageSizes[page.originalIndex]?.h ?? 0),
+          )
+        : pageSizes.map((size) => size.h);
       const [sx, sy] = scaleOf(fields).map((s) => Math.max(Math.abs(s), 0.001));
       const kept = Math.abs(was?.scale[0] ?? 1) || 1;
-      const width = Math.max(0, ...sourceSizes.map((size) => size[0]));
+      const width = Math.max(0, ...pageSizes.map((size) => size.w));
       const uniform = sx / kept;
       return {
-        rect: [
-          0,
-          0,
-          width * uniform,
-          pdfExtent({ horizontal, pages }) * uniform,
-        ],
+        rect: [0, 0, width * uniform, pdfExtent(heights, horizontal) * uniform],
         // Core scales pages evenly from the width, so a stretch is left to the transform.
         scale: [kept, sy / uniform],
         body: {
@@ -291,7 +304,7 @@ const TRANSLATIONS: { [K in BlockKind]: Translation<K> } = {
           blob: blobOf(fields.pdfData, was, cx),
           fileName: str(fields.fileName),
           horizontal,
-          pageSizes: sourceSizes,
+          pageSizes: pageSizes.map(({ w, h }): Pair => [w, h]),
         },
       };
     },

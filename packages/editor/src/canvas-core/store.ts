@@ -5,11 +5,11 @@ import {
 } from '../element-ordering';
 import type { ElementRecord } from '../element-record';
 import type { DrawableElement } from '../elements/drawable-element';
-import type { ElementType } from '../elements/element-type';
+import { ElementType } from '../elements/element-type';
 import { InkElement } from '../elements/ink-element';
 import type { Vector2 } from '../geometry';
 import { rgbaOf } from './color';
-import type { CanvasDocument, DocumentChange } from './document';
+import type { CanvasCopy, CanvasDocument, DocumentChange } from './document';
 import { LiveStroke, PenOptions } from './generated/canvas_wasm.js';
 
 export interface CoreCanvasStoreOptions {
@@ -161,6 +161,19 @@ export class CoreCanvasStore implements CanvasStore {
 
   public erase(center: Vector2, radius: number, precise: boolean): void {
     this.document.erase([center.x, center.y, radius], precise);
+  }
+
+  public copy(elements: readonly DrawableElement[]): CanvasCopy | null {
+    // Attached cards are placed next to their code by the editor.
+    const cards = elements.filter((e) => e.type === ElementType.CODE_OUTPUT);
+    return this.document.copy(
+      elements.map((element) => element.uuid),
+      new Map(cards.map((card) => [card.uuid, card.boundingBox])),
+    );
+  }
+
+  public paste(copy: CanvasCopy, by: Vector2): string[] {
+    return this.document.paste(copy, by);
   }
 
   public canReorder(

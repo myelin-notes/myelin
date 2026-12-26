@@ -1,3 +1,4 @@
+import type { CanvasCopy } from './canvas-core/document';
 import type { Vector2 } from './drawable-canvas';
 import type { ElementReorderDirection } from './element-ordering';
 import type { AnchorableElement } from './elements/anchorable-element';
@@ -42,6 +43,10 @@ export interface CanvasStore {
   deleteElements(elements: readonly DrawableElement[]): void;
   /** Absent where the eraser tool edits the elements itself. */
   erase?(center: Vector2, radius: number, precise: boolean): void;
+  /** Null when there is nothing to copy. Absent where the clipboard reads the elements itself. */
+  copy?(elements: readonly DrawableElement[]): CanvasCopy | null;
+  /** Returns the ids of the new elements. Throws when the copy is damaged. */
+  paste?(copy: CanvasCopy, by: Vector2): string[];
   canReorder(
     uuids: Iterable<string>,
     direction: ElementReorderDirection,

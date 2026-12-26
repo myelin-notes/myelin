@@ -21,6 +21,7 @@ export interface CanvasElementFactoryOptions {
   document?: CanvasDocument;
   getElements: () => readonly DrawableElement[];
   getZoom?: () => number;
+  endStep?: () => void;
   getFlagColor?: (flagTypeId: string) => string | undefined;
   onChange: () => void;
   invalidateContentBounds: () => void;
@@ -125,6 +126,7 @@ export class CanvasElementFactory {
     return {
       getElements: this.options.getElements,
       getZoom: this.options.getZoom,
+      endStep: this.options.endStep,
       getFlagColor: this.options.getFlagColor,
       resolveNoteLink: this.options.resolveNoteLink,
       resolveMedia: this.options.resolveMedia,

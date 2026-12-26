@@ -338,11 +338,12 @@ export class TextElement
         owner._richText = next.doc;
         owner._text = getDocText(next.doc);
         if (transaction.docChanged) {
+          owner.updateBounds();
           owner.writeFields({
             text: owner._text,
             richText: owner._richText.toJSON(),
+            boxHeight: owner._boxHeight,
           });
-          owner.updateBounds();
         }
         if (
           transaction.docChanged ||

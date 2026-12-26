@@ -38,6 +38,8 @@ export interface PdfPageAnchor {
 export interface StoredAnchor {
   kind: 'stored';
   frameId: string;
+  /** Only on a PDF. */
+  page?: PdfPageKey;
 }
 
 export type PageAnchor = PageFrameAnchor | PdfPageAnchor | StoredAnchor;

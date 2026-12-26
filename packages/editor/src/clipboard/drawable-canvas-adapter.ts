@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import type * as Y from 'yjs';
+import { Logger } from '@myelin/shared/logger';
 import type { DrawableCanvas } from '../drawable-canvas';
 import { ElementType, isBackgroundElement } from '../elements/element-type';
 import { PageFrameElement } from '../elements/page-frame-element';
@@ -7,19 +8,24 @@ import { TextElement } from '../elements/text/element';
 import type { VFSNodeId } from '../sync/types';
 import { yMapOf } from '../y-element-record';
 import {
+  buildCanvasClipboardSnapshot,
   cloneYMap,
+  copyOfSnapshot,
   copyXmlFragmentInto,
   openCanvasClipboardDocument,
+  snapshotOfCopy,
 } from './snapshot';
 import type {
   CanvasClipboardPort,
-  CanvasClipboardSelection,
   CanvasClipboardSnapshot,
   CanvasPasteContext,
   CanvasPastePlacement,
   CanvasPasteResult,
+  CanvasPoint,
   CanvasRect,
 } from './types';
+
+const logger = new Logger('CanvasClipboard');
 
 function rectFromDomRect(rect: DOMRect): CanvasRect {
   return {
@@ -51,6 +57,20 @@ function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
 
+/** Nothing when the clipboard held no canvas we can read; anything can write to it. */
+function pasteCopy(
+  into: NonNullable<DrawableCanvas['clipboard']>,
+  snapshot: CanvasClipboardSnapshot,
+  by: CanvasPoint,
+): string[] {
+  try {
+    return into.paste(copyOfSnapshot(snapshot), by);
+  } catch (error) {
+    logger.warn('Could not paste canvas elements', error);
+    return [];
+  }
+}
+
 export class DrawableCanvasClipboardAdapter implements CanvasClipboardPort {
   public constructor(
     private readonly drawableCanvasRef: RefObject<DrawableCanvas | null>,
@@ -65,13 +85,19 @@ export class DrawableCanvasClipboardAdapter implements CanvasClipboardPort {
     return Boolean(this.canvas?.editingElement);
   }
 
-  public getSelection(): CanvasClipboardSelection | null {
+  public copySelection(): CanvasClipboardSnapshot | null {
     const canvas = this.canvas;
-    if (!canvas) {
+    const selected = canvas?.getSelectedElements() ?? [];
+    if (!canvas || selected.length === 0) {
       return null;
     }
+    if (canvas.clipboard) {
+      const copy = canvas.clipboard.copy(selected);
+      const bounds = selected.map((e) => rectFromDomRect(e.boundingBox));
+      return copy && snapshotOfCopy(copy, this.noteId, unionRects(bounds));
+    }
 
-    const items = canvas.getSelectedElements().flatMap((element) => {
+    const items = selected.flatMap((element) => {
       const yMap = yMapOf(element.record);
       if (!yMap) {
         return [];
@@ -95,11 +121,11 @@ export class DrawableCanvasClipboardAdapter implements CanvasClipboardPort {
       return null;
     }
 
-    return {
+    return buildCanvasClipboardSnapshot({
       noteId: this.noteId,
       bounds: unionRects(items.map((item) => item.bounds)),
       items,
-    };
+    });
   }
 
   public getPasteContext(): CanvasPasteContext | null {
@@ -146,6 +172,15 @@ export class DrawableCanvasClipboardAdapter implements CanvasClipboardPort {
     const canvas = this.canvas;
     if (!canvas) {
       return null;
+    }
+
+    if ((snapshot.version === 2) !== (canvas.clipboard !== null)) {
+      return null;
+    }
+    if (canvas.clipboard) {
+      const pasted = pasteCopy(canvas.clipboard, snapshot, placement.translate);
+      canvas.selectElementsByUuid(pasted);
+      return pasted.length > 0 ? { pastedElementUuids: pasted } : null;
     }
 
     const clipboardDoc = openCanvasClipboardDocument(snapshot);

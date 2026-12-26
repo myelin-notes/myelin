@@ -143,10 +143,7 @@ export class CoreAnchoring extends PageFrameAnchoring {
     pdf: PdfElement,
     point: Vector2,
   ): boolean {
-    const pages = this.document.record(pdf.uuid)?.get('pages') as
-      | { id: string }[]
-      | undefined;
-    const page = pages?.[pdf.findPageAt(point, true)];
+    const page = this.document.pdfPages(pdf.uuid)[pdf.findPageAt(point, true)];
     return (
       page !== undefined &&
       this.document.edit((core) =>

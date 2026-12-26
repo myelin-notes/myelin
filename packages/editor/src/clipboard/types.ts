@@ -15,10 +15,14 @@ export interface CanvasRect {
 }
 
 export interface CanvasClipboardSnapshot {
-  version: 1;
+  /** The version of the canvas in `payload`: 1 is a Yjs document, 2 a version 1 canvas. */
+  version: 1 | 2;
   sourceNoteId: VFSNodeId;
   selectionBounds: CanvasRect;
+  /** Base64. */
   payload: string;
+  /** Version 2 only: base64 by digest. */
+  media?: Record<string, string>;
 }
 
 export interface CanvasClipboardSelectionItem {
@@ -53,7 +57,7 @@ export interface CanvasPasteResult {
 
 export interface CanvasClipboardPort {
   isEditing(): boolean;
-  getSelection(): CanvasClipboardSelection | null;
+  copySelection(): CanvasClipboardSnapshot | null;
   getPasteContext(): CanvasPasteContext | null;
   deleteSelection(): void;
   pasteText(text: string): boolean;

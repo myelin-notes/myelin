@@ -1,7 +1,9 @@
 import type { ElementRecord } from '../element-record';
 import { ElementType } from '../elements/element-type';
 import type { InkOutline } from '../elements/ink-element';
+import type { Vector2 } from '../geometry';
 import type { ResolvedMedia } from '../page-frame/pm/embed/renderer';
+import type { PdfPageOrderEntry } from '../pdf-renderer';
 import {
   type BlockKind,
   blockOf,
@@ -9,7 +11,9 @@ import {
   type Fields,
   type FormulaInk,
   fieldsOf,
+  type PdfPage,
   patchBetween,
+  pdfPageKey,
   same,
 } from './block-fields';
 import type {
@@ -22,6 +26,7 @@ import { cssOf, HIGHLIGHT, type Palette, rgbaOf } from './color';
 import {
   Canvas,
   type LiveStroke,
+  mediaReferences,
   UndoResult,
 } from './generated/canvas_wasm.js';
 import { PageText } from './page/page-text';
@@ -36,6 +41,7 @@ import {
   type Pose,
   poseOf,
 } from './pose';
+import { CoreCanvasStyle } from './style';
 
 const TYPES: Record<BlockKind, ElementType> = {
   text: ElementType.TEXT,
@@ -98,6 +104,14 @@ export interface DocumentChange {
   style: boolean;
 }
 
+/** Elements on their way to another place or canvas. */
+export interface CanvasCopy {
+  /** A version 1 canvas with just these. */
+  canvas: Uint8Array;
+  /** By digest, as far as this device has it. */
+  media: ReadonlyMap<string, Uint8Array>;
+}
+
 /** An open version 1 canvas. Elements read and write their fields through its records. */
 export class CanvasDocument {
   public readonly core: Canvas;
@@ -121,6 +135,7 @@ export class CanvasDocument {
   private remoteHolds = 0;
   private readonly heldUpdates: Uint8Array[] = [];
   public readonly fieldContext: FieldContext;
+  public readonly canvasStyle = new CoreCanvasStyle(this);
 
   /** Throws when `bytes` is not a version 1 canvas. Without bytes it starts a new one. */
   public constructor(
@@ -163,6 +178,10 @@ export class CanvasDocument {
       layer.visible ? (this.orders.get(layer.id) ?? []) : [],
     );
     return this.orderCache;
+  }
+
+  public get media(): MediaSource {
+    return this.host.media;
   }
 
   public get style(): CanvasLook | null {
@@ -217,6 +236,21 @@ export class CanvasDocument {
         : 'empty';
   }
 
+  /** For when `measureFormula` gives other sizes than before: a formula's scale follows from its size. */
+  public remeasureFormulas(): void {
+    this.flush();
+    const change = nothing('remote');
+    for (const [id, record] of this.records) {
+      const keys = record.type === ElementType.LATEX ? record.reload() : [];
+      if (keys.length > 0) {
+        change.synced.set(id, keys);
+      }
+    }
+    if (change.synced.size > 0) {
+      this.emit(change);
+    }
+  }
+
   /** The text of a page. Every caller shares one, which stays current. */
   public page(id: string): PageText {
     let text = this.pages.get(id);
@@ -225,6 +259,12 @@ export class CanvasDocument {
       this.pages.set(id, text);
     }
     return text;
+  }
+
+  /** The shown pages of a PDF in order. */
+  public pdfPages(id: string): readonly PdfPage[] {
+    const record = this.records.get(id);
+    return record instanceof BlockRecord ? record.pdfPages : [];
   }
 
   /** What is attached to a page, by where in its text. */
@@ -387,6 +427,49 @@ export class CanvasDocument {
   /** `circles` is x, y and radius in world units, repeated. */
   public erase(circles: number[], precise: boolean): void {
     this.edit((core) => core.erase(Float32Array.from(circles), precise));
+  }
+
+  /** `shown` has the elements that are displayed elsewhere than they are stored. Null when there is nothing to copy. */
+  public copy(
+    ids: string[],
+    shown: ReadonlyMap<string, DOMRect>,
+  ): CanvasCopy | null {
+    this.flush();
+    this.settle();
+    const rects = [...shown.values()].flatMap((r) => [
+      r.x,
+      r.y,
+      r.width,
+      r.height,
+    ]);
+    const canvas = this.core.copy(
+      ids,
+      [...shown.keys()],
+      Float32Array.from(rects),
+    );
+    if (!canvas) {
+      return null;
+    }
+    const media = new Map<string, Uint8Array>();
+    for (const digest of mediaReferences(canvas)) {
+      const bytes = this.host.media.get(digest);
+      if (bytes) {
+        media.set(digest, bytes);
+      }
+    }
+    return { canvas, media };
+  }
+
+  /** Adds copied elements on top, as one undo step, and returns their ids. Throws when the copy is damaged. */
+  public paste({ canvas, media }: CanvasCopy, by: Vector2): string[] {
+    for (const bytes of media.values()) {
+      this.host.media.put(bytes);
+    }
+    const ids = this.edit((core) =>
+      core.paste(this.drawingLayer(), canvas, by.x, by.y),
+    );
+    this.endStep();
+    return ids;
   }
 
   public reorder(ids: string[], higher: boolean): void {
@@ -686,6 +769,11 @@ function nothing(origin: DocumentChange['origin']): DocumentChange {
   };
 }
 
+interface StoredPlace {
+  frame: string;
+  pdfPage?: string | null;
+}
+
 abstract class StoredRecord implements ElementRecord {
   public deleted = false;
   public locked = false;
@@ -705,8 +793,20 @@ abstract class StoredRecord implements ElementRecord {
         return this.id;
       case 'locked':
         return this.locked;
-      case 'pageAnchor':
-        return this.anchor && { kind: 'stored', frameId: this.anchor.frame };
+      case 'pageAnchor': {
+        const { anchor } = this;
+        const pages = anchor?.pdfPage
+          ? this.document.pdfPages(anchor.frame)
+          : null;
+        const page = pages?.find((p) => p.id === anchor?.pdfPage);
+        return (
+          anchor && {
+            kind: 'stored',
+            frameId: anchor.frame,
+            ...(page && { page: pdfPageKey(page) }),
+          }
+        );
+      }
       default:
         return this.fields[key];
     }
@@ -727,7 +827,7 @@ abstract class StoredRecord implements ElementRecord {
     this.change(rest);
   }
 
-  protected abstract get anchor(): { frame: string } | null;
+  protected abstract get anchor(): StoredPlace | null;
   protected abstract change(fields: Fields): void;
   /** Writes what changed. False when the document refused it. */
   public abstract store(core: Canvas): boolean;
@@ -782,6 +882,9 @@ class BlockRecord extends StoredRecord {
       return true;
     }
     this.storeResults(core, this.stored);
+    if (!this.storePdfPages(core)) {
+      return false;
+    }
     const patch = patchBetween(
       blockOf(this.kind, this.base, this.stored, cx),
       next,
@@ -794,6 +897,34 @@ class BlockRecord extends StoredRecord {
     return true;
   }
 
+  public get pdfPages(): readonly PdfPage[] {
+    const body = this.stored?.body;
+    return (body?.kind === 'pdf' && body.pages) || [];
+  }
+
+  /** Stores inserted blank pages and deleted pages. False when the document refused one. */
+  private storePdfPages(core: Canvas): boolean {
+    const order = this.fields.pageOrder as PdfPageOrderEntry[] | undefined;
+    if (!order || same(order, this.base.pageOrder)) {
+      return true;
+    }
+    const keys = new Set(
+      order.map((page) => (page.kind === 'pdf' ? page.originalIndex : page.id)),
+    );
+    const stored = new Set(this.pdfPages.map(pdfPageKey));
+    const gone = this.pdfPages.filter((page) => !keys.has(pdfPageKey(page)));
+    const done =
+      gone.every((page) => core.removePdfPage(this.id, page.id)) &&
+      order.every(
+        (page, at) =>
+          page.kind === 'pdf' ||
+          stored.has(page.id ?? '') ||
+          core.insertPdfBlank(this.id, at, page.size.w, page.size.h),
+      );
+    this.base.pageOrder = order;
+    return done;
+  }
+
   /** Results of background work have their own writers, which work on locked elements and skip undo. */
   private storeResults(core: Canvas, stored: CanvasBlock): void {
     const changed = (key: string) => !same(this.base[key], this.fields[key]);
@@ -804,6 +935,16 @@ class BlockRecord extends StoredRecord {
         typeof state === 'string' ? state : undefined,
       );
       this.base.state = state;
+    }
+    const texts = this.fields.pdfText;
+    if (Array.isArray(texts) && changed('pdfText')) {
+      const pages = this.pdfPages.filter((page) => page.sourceIndex !== null);
+      core.setPdfText(
+        this.id,
+        pages.map((page) => page.id),
+        pages.map((page) => texts[page.sourceIndex ?? 0] ?? ''),
+      );
+      this.base.pdfText = texts;
     }
     if (stored.body.kind !== 'audio') {
       return;
@@ -859,9 +1000,12 @@ class BlockRecord extends StoredRecord {
     const anchored = moved ? ['pageAnchor', 'makesSpace'] : [];
     const now = this.read();
     if (own) {
+      // The document names inserted pages itself.
+      const named = this.kind === 'pdf' ? ['pageOrder'] : [];
+      const renamed = named.filter((key) => !same(now[key], this.fields[key]));
       this.fields = { ...now, ...this.fields };
       this.base = { ...now, ...this.base };
-      return anchored;
+      return [...this.take(now, renamed), ...anchored];
     }
     let keys = differing(old, now);
     if (keys.some((key) => GEOMETRY.has(key))) {
@@ -880,6 +1024,22 @@ class BlockRecord extends StoredRecord {
     );
   }
 
+  /** By place in the file. Undefined unless all shown pages have been read. */
+  private storedPdfText(): string[] | undefined {
+    const texts: string[] = [];
+    for (const { id, sourceIndex } of this.pdfPages) {
+      if (sourceIndex === null) {
+        continue;
+      }
+      const text = this.document.core.pdfText(this.id, id);
+      if (text === undefined) {
+        return undefined;
+      }
+      texts[sourceIndex] = text;
+    }
+    return Array.from(texts, (text) => text ?? '');
+  }
+
   public mediaArrived(): string[] {
     const now = this.read();
     const keys = ['imageData', 'pdfData', 'audioData'];
@@ -891,7 +1051,10 @@ class BlockRecord extends StoredRecord {
 
   public override get(key: string): unknown {
     if (key === 'makesSpace') {
-      return this.anchor?.makesSpace;
+      return this.stored?.anchor?.makesSpace;
+    }
+    if (key === 'pdfText' && this.kind === 'pdf') {
+      return this.fields.pdfText ?? this.storedPdfText();
     }
     return super.get(key);
   }
@@ -920,6 +1083,7 @@ export class InkRecord extends StoredRecord {
   public readonly type = ElementType.STROKE;
   public frame: string | null;
   private makesSpace: boolean | undefined;
+  private pdfPage: string | null;
   /** From stored coordinates to the world. */
   private matrix: Matrix;
   /** From local coordinates to where the stored stroke is. `fields` can be ahead of it. */
@@ -934,6 +1098,7 @@ export class InkRecord extends StoredRecord {
     super(document, stroke.id);
     this.frame = stroke.frame ?? null;
     this.makesSpace = stroke.makesSpace;
+    this.pdfPage = stroke.pdfPage ?? null;
     this.matrix = stroke.matrix ?? IDENTITY;
     this.storedPose = poseOf(this.matrix);
     this.storedBounds = stroke.bounds;
@@ -941,8 +1106,8 @@ export class InkRecord extends StoredRecord {
     this.fields = { ...this.storedPose };
   }
 
-  protected get anchor(): { frame: string } | null {
-    return this.frame ? { frame: this.frame } : null;
+  protected get anchor(): StoredPlace | null {
+    return this.frame ? { frame: this.frame, pdfPage: this.pdfPage } : null;
   }
 
   private get pose(): Pose {
@@ -1083,10 +1248,13 @@ export class InkRecord extends StoredRecord {
   public accept(stroke: CanvasStroke, own: boolean): string[] {
     const frame = stroke.frame ?? null;
     const anchored =
-      frame !== this.frame || stroke.makesSpace !== this.makesSpace
+      frame !== this.frame ||
+      stroke.makesSpace !== this.makesSpace ||
+      (stroke.pdfPage ?? null) !== this.pdfPage
         ? ['pageAnchor', 'makesSpace']
         : [];
     this.makesSpace = stroke.makesSpace;
+    this.pdfPage = stroke.pdfPage ?? null;
     const matrix = stroke.matrix ?? IDENTITY;
     this.frame = frame;
     this.storedBounds = stroke.bounds;

@@ -82,7 +82,8 @@ function createPort(
 ): CanvasClipboardPort {
   return {
     isEditing: () => false,
-    getSelection: () => createSelection('note-1'),
+    copySelection: () =>
+      buildCanvasClipboardSnapshot(createSelection('note-1')),
     getPasteContext: () => ({
       noteId: 'note-1',
       viewportCenter: { x: 400, y: 300 },

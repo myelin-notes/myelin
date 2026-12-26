@@ -400,7 +400,8 @@ it('stays equal to the document through random edits on two devices', () => {
           made = tr;
         });
       } catch (error) {
-        if (!(error instanceof RangeError)) {
+        const { name } = error as Error;
+        if (name !== 'RangeError' && name !== 'TransformError') {
           throw error;
         }
       }
