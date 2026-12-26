@@ -1,4 +1,5 @@
 import { parseNoteLinkTarget } from '@myelin/editor/note/link-target';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import {
   type FileType,
   getFileViewer,
@@ -83,7 +84,7 @@ export async function openNoteLink(
   openNote(
     controller,
     {
-      fileType: 'mcanvas',
+      fileType: NOTE_FILE_TYPE,
       id: noteId,
       pageFrameName: parsedTarget?.pageFrameName ?? null,
       pageFrameId: target.pageFrameId ?? null,

@@ -26,7 +26,7 @@ function entry(
     id: noteName,
     name: noteName,
     type: 'file',
-    fileType: 'mcanvas',
+    fileType: 'myelin',
     parentId: folders.at(-1)?.id ?? null,
     tags: [],
     createdAt: 0,

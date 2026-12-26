@@ -1,8 +1,7 @@
-import { readFileSync } from 'node:fs';
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, type Transaction } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import { beforeAll, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import type { DrawableCanvas } from '../drawable-canvas';
 import type { AnchorableElement } from '../elements/anchorable-element';
 import { getElementDescriptor } from '../elements/element-descriptors';
@@ -13,16 +12,11 @@ import { ShapeElement } from '../elements/shape-element';
 import { anchorGapsKey, anchorGapsPlugin } from '../page-frame/pm/anchoring';
 import type { PageFrameEditorState } from '../page-frame/pm/editor-state';
 import { schema } from '../page-frame/pm/schema';
+import { testDocument } from '../test/canvas-document';
 import { CoreAnchoring } from './anchoring';
-import { CanvasDocument } from './document';
-import { initSync, mediaDigest } from './generated/canvas_wasm.js';
+import type { CanvasDocument } from './document';
 import { PageBinding } from './page/binding';
 import { CoreCanvasStore } from './store';
-
-beforeAll(() => {
-  const wasm = new URL('./generated/canvas_wasm_bg.wasm', import.meta.url);
-  initSync({ module: readFileSync(wasm) });
-});
 
 const PAGE = '00000000-0000-4000-8000-000000000001';
 const LINE = 20;
@@ -42,15 +36,7 @@ class Note {
   private readonly binding;
 
   public constructor(bytes: Uint8Array | null) {
-    this.document = new CanvasDocument(bytes, {
-      device: 'test',
-      media: {
-        get: () => undefined,
-        put: (data) => mediaDigest(data),
-        load: async () => null,
-      },
-      measureFormula: () => ({ width: 10, height: 10, top: 0 }),
-    });
+    this.document = testDocument(bytes);
     if (!bytes) {
       this.document.add(ElementType.PAGE_FRAME, PAGE, {
         ...new PageFrameElement(PAGE).initialFields(),

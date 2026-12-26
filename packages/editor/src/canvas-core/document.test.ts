@@ -1,23 +1,17 @@
-import { readFileSync } from 'node:fs';
-import { beforeAll, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { ElementType } from '../elements/element-type';
+import { testHost } from '../test/canvas-document';
 import type { Fields } from './block-fields';
 import { CanvasDocument, type DocumentHost, type InkRecord } from './document';
-import { initSync, LiveStroke, PenOptions } from './generated/canvas_wasm.js';
+import { LiveStroke, PenOptions } from './generated/canvas_wasm.js';
 
 /** `MYELIN`, the canvas version and the encoding, before the update. */
 const HEADER = 8;
 
-beforeAll(() => {
-  const wasm = new URL('./generated/canvas_wasm_bg.wasm', import.meta.url);
-  initSync({ module: readFileSync(wasm) });
-});
-
 function host(device: string): DocumentHost {
   return {
-    device,
-    media: { get: () => undefined, put: () => '', load: async () => null },
+    ...testHost(device),
     // Another app may measure a formula differently, see the formula test.
     measureFormula: (source) => ({
       width: source.length * 10,
@@ -149,24 +143,6 @@ it('does not rewrite another app’s formula size when it is only moved', () => 
   expect(reopened?.get('offsetX')).toBe(15);
 });
 
-it('keeps a formula’s stored size when it was first measured without its fonts', () => {
-  let width = 10;
-  const measureFormula = () => ({ width, height: 20, top: 0 });
-  const document = new CanvasDocument(null, { ...host('a'), measureFormula });
-  const id = crypto.randomUUID();
-  document.add(ElementType.LATEX, id, { ...pose, latex: 'x' });
-  const record = document.record(id);
-  width = 20;
-  document.remeasureFormulas();
-  expect(record?.get('scaleX')).toBeCloseTo(0.5);
-  record?.write({ scaleX: 1, scaleY: 2 });
-  const reopened = new CanvasDocument(document.encode(), {
-    ...host('b'),
-    measureFormula,
-  });
-  expect(reopened.record(id)?.get('scaleX')).toBeCloseTo(1);
-});
-
 it('leaves elements out while their layer is hidden', () => {
   const { a, b } = pair((document) =>
     document.add(ElementType.TEXT, crypto.randomUUID(), box),
@@ -181,8 +157,10 @@ it('leaves elements out while their layer is hidden', () => {
     const before = Y.encodeStateVector(native);
     const layers = native.getMap<Y.Map<unknown>>('layers');
     layers.get(a.core.layerIds()[0])?.set('visible', visible);
-    a.applyRemote(Y.encodeStateAsUpdate(native, before));
-    b.applyRemote(Y.encodeStateAsUpdate(native, before));
+    const header = a.encode().subarray(0, HEADER);
+    const update = Y.encodeStateAsUpdate(native, before);
+    a.applyRemote(Uint8Array.from([...header, ...update]));
+    b.applyRemote(Uint8Array.from([...header, ...update]));
   };
   show(false);
   expect(b.order).toEqual([]);

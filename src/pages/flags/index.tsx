@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { resolveFlagType } from '@myelin/editor/elements/flag-element';
 import { useLocale, useMessages } from '@myelin/editor/i18n';
 import { formatNumber } from '@myelin/editor/i18n/format';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import type { FlagType } from '@myelin/editor/sync/repo/types';
 import { cn } from '@myelin/editor/utils';
 import { Logger } from '@myelin/shared/logger';
@@ -260,7 +261,11 @@ export function FlagsPage() {
                   onOpen={() =>
                     openNote(
                       tabController,
-                      { fileType: 'mcanvas', id: flag.noteId, flagId: flag.id },
+                      {
+                        fileType: NOTE_FILE_TYPE,
+                        id: flag.noteId,
+                        flagId: flag.id,
+                      },
                       flag.note.name,
                     )
                   }

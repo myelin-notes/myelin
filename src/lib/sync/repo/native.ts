@@ -2,6 +2,7 @@ import {
   NODES_DELETED_EVENT,
   type NodesDeletedDetail,
 } from '@myelin/editor/events';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { removeThumbnail } from '@myelin/editor/thumbnails';
 import { Logger } from '@myelin/shared/logger';
 import { invoke } from '@tauri-apps/api/core';
@@ -199,6 +200,9 @@ export class NativeRepository implements Repository {
   private disposed = false;
   private released = false;
   private readonly unlisteners: UnlistenFn[] = [];
+  private readonly dataListeners = new Set<
+    (changed: readonly string[]) => void
+  >();
   private unlistenDiagnostics: UnlistenFn | null = null;
   private nativeVersion = -1;
   // Shared by read paths only. Mutators load their own copy through `loadMetadataImpl`, so a
@@ -354,7 +358,16 @@ export class NativeRepository implements Repository {
     });
   }
 
+  /** Calls `listener` with the ids of files that changed on disk. */
+  subscribeData(listener: (changed: readonly string[]) => void): () => void {
+    this.dataListeners.add(listener);
+    return () => this.dataListeners.delete(listener);
+  }
+
   private async onData(data: DataEvent): Promise<void> {
+    for (const listener of this.dataListeners) {
+      listener(data.changed);
+    }
     for (const id of data.deleted) {
       noteContentIndex.remove(this, id);
       await removeThumbnail(id);
@@ -370,7 +383,11 @@ export class NativeRepository implements Repository {
     const { manifest } = await this.loadMetadataImpl();
     for (const id of data.changed) {
       const node = manifest.nodes[id];
-      if (node?.type !== 'file' || node.fileType !== 'mcanvas' || node.system) {
+      if (
+        node?.type !== 'file' ||
+        !isCanvasFileType(node.fileType) ||
+        node.system
+      ) {
         noteContentIndex.remove(this, id);
         continue;
       }
@@ -515,7 +532,7 @@ export class NativeRepository implements Repository {
     bytes?: Uint8Array,
     options?: CreateFileOptions,
   ): Promise<VFSNodeId> {
-    if (fileType === 'mcanvas' && !(await this.backend.canCreateNotes())) {
+    if (isCanvasFileType(fileType) && !(await this.backend.canCreateNotes())) {
       throw new RepositorySetupIncompleteError();
     }
     const node = createFileNode(
@@ -662,6 +679,34 @@ export class NativeRepository implements Repository {
       stateVector: decode(result.stateVectorBase64),
       revision: result.revision,
     };
+  }
+  /** Resolves once the media is on disk, and returns its SHA-256, the name canvases use for it. */
+  async storeMedia(bytes: Uint8Array): Promise<string> {
+    await this.initialize();
+    return invoke<string>('repository_store_media', bytes, {
+      headers: { 'x-repository-handle': this.handle },
+    });
+  }
+  /** Turns a canvas from before version 1 into one, once the media it had inside is on disk. */
+  async convertLegacyCanvas(bytes: Uint8Array): Promise<Uint8Array> {
+    await this.initialize();
+    const data = await invoke<ArrayBuffer | number[]>(
+      'repository_convert_canvas',
+      bytes,
+      { headers: { 'x-repository-handle': this.handle } },
+    );
+    return new Uint8Array(data);
+  }
+  /** Null when this device does not have the media. */
+  async loadMedia(hash: string): Promise<Uint8Array | null> {
+    await this.initialize();
+    // An array on Android, whose webview has no binary responses.
+    const data = await invoke<ArrayBuffer | number[]>('repository_load_media', {
+      handle: this.handle,
+      hash,
+    });
+    const bytes = new Uint8Array(data);
+    return bytes.length > 0 ? bytes : null;
   }
   async flushDocument(nodeId: string): Promise<void> {
     await this.operation({ kind: 'checkpoint-document', nodeId });
@@ -1106,7 +1151,7 @@ export class NativeRepository implements Repository {
       deletedFiles.map(async (file) => {
         await this.deleteFileBytes(file.id, file.fileType);
         await removeThumbnail(file.id);
-        if (file.fileType === 'mcanvas' && !file.system) {
+        if (isCanvasFileType(file.fileType) && !file.system) {
           noteContentIndex.remove(this, file.id);
         }
       }),
@@ -1280,7 +1325,9 @@ export class NativeRepository implements Repository {
     const nodeIds = Object.values(manifest.nodes)
       .filter(
         (node) =>
-          node.type === 'file' && node.fileType === 'mcanvas' && !node.system,
+          node.type === 'file' &&
+          isCanvasFileType(node.fileType) &&
+          !node.system,
       )
       .map((node) => node.id);
     const paths = await this.operation({ kind: 'paths', nodeIds });

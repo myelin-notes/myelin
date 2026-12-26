@@ -1,3 +1,4 @@
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import type {
   ReadableRepository,
   VFSFileNode,
@@ -90,7 +91,7 @@ export async function planFolder(
   }
 
   for (const file of files) {
-    const isNote = file.fileType === 'mcanvas';
+    const isNote = isCanvasFileType(file.fileType);
     const base = sanitizeName(file.name) || (isNote ? 'Untitled' : 'file');
     const fileName = dedupeName(
       isNote ? `${base}.${noteExtension}` : base,

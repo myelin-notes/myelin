@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./canvas-core": "./src/canvas-core/index.ts",
     "./command-context": "./src/command-context.tsx",
     "./components/add-color-swatch": "./src/components/add-color-swatch.tsx",
     "./components/color-picker-dialog": "./src/components/color-picker-dialog.tsx",

@@ -22,7 +22,6 @@ import { schema as pageFrameSchema } from '@myelin/editor/page-frame/pm/schema';
 import { settleThumbnail } from '@myelin/editor/thumbnails';
 import type { ITool } from '@myelin/editor/tools/tool';
 import { UserPrefs } from '@myelin/editor/user-prefs';
-import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import { Logger } from '@myelin/shared/logger';
 import {
   preserveCanvasSession,
@@ -69,7 +68,6 @@ const logger = new Logger('CanvasSessionController');
 
 export interface CanvasSessionSnapshot {
   noteSession: NoteSession | null;
-  ydoc: YDocManager | null;
   fileName: string;
   status: NoteSessionStatus | null;
   error: Error | null;
@@ -78,7 +76,6 @@ export interface CanvasSessionSnapshot {
 
 const EMPTY_SNAPSHOT: CanvasSessionSnapshot = {
   noteSession: null,
-  ydoc: null,
   fileName: '',
   status: null,
   error: null,
@@ -189,7 +186,7 @@ export class CanvasSessionController {
       const frameNameCache: PageFrameNameCache = new Map();
       drawableCanvas = new DrawableCanvas(
         canvas,
-        session.ydoc,
+        session.document,
         this.canvasToolsRef.current,
         async (title) =>
           resolveNoteLinkRefByTitle(this.repository, title, frameNameCache),
@@ -400,7 +397,6 @@ export class CanvasSessionController {
 
     this.updateSnapshot({
       noteSession,
-      ydoc: noteSession.ydoc,
       fileName: options.fileName,
       error: null,
       ready: true,

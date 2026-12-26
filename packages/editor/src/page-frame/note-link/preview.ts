@@ -52,6 +52,6 @@ export async function getNoteLinkPreview(
   return {
     noteId,
     title: node.name || target.title,
-    body: extractCanvasPreviewText(snapshot.update) || 'Empty note',
+    body: (await extractCanvasPreviewText(snapshot.update)) || 'Empty note',
   };
 }

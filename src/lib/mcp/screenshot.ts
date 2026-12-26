@@ -1,8 +1,8 @@
 import { renderCanvasRegion } from '@myelin/editor/canvas-thumbnail';
 import { DrawableCanvas } from '@myelin/editor/drawable-canvas';
 import { createMediaPathResolver } from '@myelin/editor/page-frame/media-path/resolution';
-import type { ReadableRepository, VFSNodeId } from '@/lib/sync';
-import { loadMcpNote } from './read-model';
+import type { NativeRepository, VFSNodeId } from '@/lib/sync';
+import { withMcpNote } from './read-model';
 import type { McpScreenshot } from './types';
 
 const DEFAULT_MAX_SIZE = 1200;
@@ -31,51 +31,52 @@ export function clampScreenshotMaxSize(maxSize: number | undefined): number {
  * viewport is unused — `renderCanvasRegion` takes the world-space rect directly.
  */
 export async function renderMcpScreenshot(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   noteId: VFSNodeId,
   region: McpScreenshotRegion,
   maxSize: number,
 ): Promise<McpScreenshot> {
-  const { ydoc } = await loadMcpNote(repository, noteId);
-  const element = document.createElement('canvas');
-  const canvas = new DrawableCanvas(
-    element,
-    ydoc,
-    undefined,
-    undefined,
-    createMediaPathResolver(repository),
-  );
+  return withMcpNote(repository, noteId, async (loaded) => {
+    const element = document.createElement('canvas');
+    const canvas = new DrawableCanvas(
+      element,
+      loaded.document,
+      undefined,
+      undefined,
+      createMediaPathResolver(repository),
+    );
 
-  try {
-    const content = canvas.contentBounds;
-    if (isFitting(region) && content.width <= 0 && content.height <= 0) {
-      throw new Error(
-        `Note ${noteId} has no visible content to capture. read_note reports what is on the canvas.`,
-      );
+    try {
+      const content = canvas.contentBounds;
+      if (isFitting(region) && content.width <= 0 && content.height <= 0) {
+        throw new Error(
+          `Note ${noteId} has no visible content to capture. read_note reports what is on the canvas.`,
+        );
+      }
+
+      const capture = resolveCaptureRect(region, content);
+      if (capture.width <= 0 || capture.height <= 0) {
+        throw new Error(
+          'Screenshot width and height must both be greater than zero.',
+        );
+      }
+
+      const blob = await renderCanvasRegion(canvas.elements, capture, maxSize);
+      return {
+        noteId,
+        region: {
+          x: capture.x,
+          y: capture.y,
+          width: capture.width,
+          height: capture.height,
+        },
+        mimeType: 'image/png',
+        base64: await blobToBase64(blob),
+      };
+    } finally {
+      canvas.destroy();
     }
-
-    const capture = resolveCaptureRect(region, content);
-    if (capture.width <= 0 || capture.height <= 0) {
-      throw new Error(
-        'Screenshot width and height must both be greater than zero.',
-      );
-    }
-
-    const blob = await renderCanvasRegion(canvas.elements, capture, maxSize);
-    return {
-      noteId,
-      region: {
-        x: capture.x,
-        y: capture.y,
-        width: capture.width,
-        height: capture.height,
-      },
-      mimeType: 'image/png',
-      base64: await blobToBase64(blob),
-    };
-  } finally {
-    canvas.destroy();
-  }
+  });
 }
 
 /** True when no edge was pinned, i.e. the capture frames the whole note. */

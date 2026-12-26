@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import type * as Y from 'yjs';
 import {
   type CanvasStyle,
+  type CanvasStyleStore,
   getCanvasStyle,
   hasCanvasStyleOverride,
   subscribeCanvasStyle,
@@ -13,20 +13,22 @@ interface CanvasStyleState {
   overridden: boolean;
 }
 
-function readCanvasStyle(doc: Y.Doc | null): CanvasStyleState {
+function readCanvasStyle(store: CanvasStyleStore | null): CanvasStyleState {
   return {
-    style: getCanvasStyle(doc),
-    overridden: doc !== null && hasCanvasStyleOverride(doc),
+    style: getCanvasStyle(store),
+    overridden: store !== null && hasCanvasStyleOverride(store),
   };
 }
 
 /** `null` reads the global default. */
-export function useCanvasStyle(doc: Y.Doc | null): CanvasStyleState {
-  const [state, setState] = useState(() => readCanvasStyle(doc));
+export function useCanvasStyle(
+  store: CanvasStyleStore | null,
+): CanvasStyleState {
+  const [state, setState] = useState(() => readCanvasStyle(store));
   useEffect(() => {
-    const sync = () => setState(readCanvasStyle(doc));
+    const sync = () => setState(readCanvasStyle(store));
     sync();
-    return subscribeCanvasStyle(doc, sync);
-  }, [doc]);
+    return subscribeCanvasStyle(store, sync);
+  }, [store]);
   return state;
 }

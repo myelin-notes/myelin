@@ -1,3 +1,4 @@
+import type { CanvasDocument } from '@myelin/editor/canvas-core';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import {
   PAGE_HEIGHT,
@@ -8,7 +9,6 @@ import {
   getPdfPageSizes,
   type PdfPageSize,
 } from '@myelin/editor/pdf-renderer';
-import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import type { NativeRepository, VFSNodeId } from '@/lib/sync';
 import { createCanvasFile } from './canvas-file';
 
@@ -35,15 +35,15 @@ function getPdfCanvasTitle(fileName: string, fallback: string): string {
   return title.length > 0 ? title : fallback;
 }
 
-export function addPdfElementToYDoc(
-  ydoc: YDocManager,
+export function addPdfElement(
+  document: CanvasDocument,
   bytes: Uint8Array,
   fileName: string,
   pageSizes: PdfPageSize[] = [{ w: PAGE_WIDTH, h: PAGE_HEIGHT }],
 ): string {
   const uuid = crypto.randomUUID();
 
-  ydoc.insertElementMap(0, ElementType.PDF, uuid, {
+  document.add(ElementType.PDF, uuid, {
     offsetX: DEFAULT_PDF_IMPORT_OFFSET.x,
     offsetY: DEFAULT_PDF_IMPORT_OFFSET.y,
     scaleX: 1,
@@ -97,8 +97,8 @@ export async function importPdfBytes({
     parentId,
     title: getPdfCanvasTitle(fileName, fallbackTitle),
     label: 'PDF',
-    build: (ydoc) => {
-      addPdfElementToYDoc(ydoc, bytes, fileName, pageSizes);
+    build: (document) => {
+      addPdfElement(document, bytes, fileName, pageSizes);
     },
   });
 }

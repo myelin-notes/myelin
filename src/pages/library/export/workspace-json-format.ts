@@ -5,8 +5,8 @@
 
 import type { CustomColorTool, PenPreset } from '@/lib/sync';
 
-/** Schema version stamped on each exported note, for future import migration. */
-export const NOTE_JSON_VERSION = 1;
+/** 1 has the elements of a canvas from before version 1 of its format, see {@link LegacyNoteJson}. */
+export const NOTE_JSON_VERSION = 2;
 
 // A dotfile so the importer's note scan (and app versions that predate it) skip it.
 export const WORKSPACE_JSON_FILE = '.myelin-workspace.json';
@@ -50,16 +50,28 @@ export interface EncodedBytes {
   [BYTES_MARKER]: string;
 }
 
-export interface NoteJson {
-  version: number;
+interface NoteJsonMeta {
   name: string;
   fileType: string;
   tags: string[];
   createdAt: number;
   modifiedAt: number;
+}
+
+export interface NoteJson extends NoteJsonMeta {
+  version: typeof NOTE_JSON_VERSION;
+  /** The whole canvas and its media by SHA-256. An import reads only these. */
+  canvas: EncodedBytes;
+  media: Record<string, EncodedBytes>;
+  /** What is on the canvas, bottom to top, for other programs. */
+  contents: Record<string, unknown>[];
+}
+
+export interface LegacyNoteJson extends NoteJsonMeta {
+  version: 1;
   /** The canvas's own background style; absent when it follows the app default. */
   canvasStyle?: Record<string, unknown>;
-  /** Each element's Y.Map fields, plus `content` (ProseMirror JSON) on frames. */
+  /** Each element's fields, plus `content` (ProseMirror JSON) on frames. */
   elements: Record<string, unknown>[];
 }
 

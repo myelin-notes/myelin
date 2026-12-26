@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { LiveStroke, PenOptions } from '@myelin/editor/canvas-core';
 import type { DrawableCanvas } from '@myelin/editor/drawable-canvas';
-import { StrokeElement } from '@myelin/editor/elements/stroke-element';
+import { InkElement } from '@myelin/editor/elements/ink-element';
+import { testDocument } from '@myelin/editor/test/canvas-document';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import type { HandwritingStroke } from '@/platform/tauri/handwriting';
 import { HandwritingIndex } from './handwriting';
@@ -15,19 +17,22 @@ vi.mock('@/platform/tauri/handwriting', () => ({
     recognizeHandwriting(blocks),
 }));
 
+const document = testDocument();
+
 // A 20-unit-tall vertical stroke, like one letter.
-function letter(uuid: string, x: number, y: number): StrokeElement {
-  const stroke = new StrokeElement(uuid, [], false, {
-    color: '#000',
-    size: 2,
-  });
-  stroke.addPoint(x, y, 0.5);
-  stroke.addPoint(x, y + 20, 0.5);
-  return stroke;
+function letter(x: number, y: number): InkElement {
+  const pen = new PenOptions(2, false, 0, false, false);
+  const stroke = new LiveStroke(pen, 0.5);
+  stroke.point(x, y, 0.5, 1, false);
+  stroke.point(x, y + 20, 0.5, 1, false);
+  const id = document.addStroke(stroke, 0x000000ff)!;
+  const element = new InkElement(id);
+  element.bindRecord(document.record(id)!);
+  return element;
 }
 
-function canvasOf(...elements: StrokeElement[]): DrawableCanvas {
-  return { elements } as unknown as DrawableCanvas;
+function canvasOf(...elements: InkElement[]): DrawableCanvas {
+  return { elements, document } as unknown as DrawableCanvas;
 }
 
 function storeWith(saved: Record<string, string> = {}) {
@@ -49,22 +54,20 @@ describe('HandwritingIndex', () => {
     UserPrefs.set('plan', 'free');
 
     await expect(
-      new HandwritingIndex(storeWith(), 'note').collect(
-        canvasOf(letter('free', 0, 0)),
-      ),
+      new HandwritingIndex(storeWith(), 'note').collect(canvasOf(letter(0, 0))),
     ).resolves.toEqual([]);
     expect(recognizeHandwriting).not.toHaveBeenCalled();
   });
 
   it('recognizes a paragraph as one block and only re-sends new ink', async () => {
     const paragraph = [
-      letter('p-a', 0, 0),
-      letter('p-b', 10, 0),
+      letter(0, 0),
+      letter(10, 0),
       // Next word, then next line.
-      letter('p-c', 28, 0),
-      letter('p-d', 0, 35),
+      letter(28, 0),
+      letter(0, 35),
     ];
-    const farNote = letter('far', 500, 0);
+    const farNote = letter(500, 0);
     recognizeHandwriting
       .mockResolvedValueOnce(['first para'])
       .mockResolvedValueOnce(['far note']);
@@ -76,11 +79,14 @@ describe('HandwritingIndex', () => {
     expect(
       first.map(({ text, selectUuids }) => ({ text, selectUuids })),
     ).toEqual([
-      { text: 'first para', selectUuids: ['p-a', 'p-b', 'p-c', 'p-d'] },
-      { text: 'far note', selectUuids: ['far'] },
+      {
+        text: 'first para',
+        selectUuids: paragraph.map((stroke) => stroke.uuid),
+      },
+      { text: 'far note', selectUuids: [farNote.uuid] },
     ]);
 
-    const added = letter('added', 0, 500);
+    const added = letter(0, 500);
     recognizeHandwriting.mockResolvedValueOnce(['new ink']);
     const second = await index.collect(canvasOf(...paragraph, farNote, added));
 
@@ -94,8 +100,8 @@ describe('HandwritingIndex', () => {
   });
 
   it('reuses text saved by an earlier launch and drops erased blocks', async () => {
-    const kept = letter('kept', 0, 0);
-    const erased = letter('erased', 500, 0);
+    const kept = letter(0, 0);
+    const erased = letter(500, 0);
     const firstLaunch = storeWith();
     recognizeHandwriting
       .mockResolvedValueOnce(['kept'])
@@ -124,7 +130,7 @@ describe('HandwritingIndex', () => {
         finishSecond = resolve;
       }),
     );
-    const canvas = canvasOf(letter('first', 0, 0), letter('second', 500, 0));
+    const canvas = canvasOf(letter(0, 0), letter(500, 0));
     const index = new HandwritingIndex(storeWith(), 'note');
     const streamed: string[] = [];
 
@@ -144,9 +150,7 @@ describe('HandwritingIndex', () => {
     recognizeHandwriting.mockRejectedValueOnce(new Error('unavailable'));
 
     await expect(
-      new HandwritingIndex(storeWith(), 'note').collect(
-        canvasOf(letter('unsupported', 0, 0)),
-      ),
+      new HandwritingIndex(storeWith(), 'note').collect(canvasOf(letter(0, 0))),
     ).resolves.toEqual([]);
   });
 });

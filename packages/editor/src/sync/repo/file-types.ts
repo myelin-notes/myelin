@@ -11,7 +11,18 @@ interface FileTypeDescriptorDefinition {
   viewer: FileViewer;
 }
 
+/** The type of new notes. Those made before version 1 of the format may still be `mcanvas`. */
+export const NOTE_FILE_TYPE = 'myelin';
+
 export const FileTypeDescriptors = [
+  {
+    extension: NOTE_FILE_TYPE,
+    category: 'canvas',
+    mimeType: 'application/octet-stream',
+    importable: false,
+    iconKind: 'document',
+    viewer: 'canvas',
+  },
   {
     extension: 'mcanvas',
     category: 'canvas',
@@ -174,6 +185,10 @@ export function getFileTypeDescriptor(fileType: FileType): FileTypeDescriptor {
     throw new Error(`Unsupported file type: ${fileType}`);
   }
   return descriptor;
+}
+
+export function isCanvasFileType(fileType: FileType): boolean {
+  return getFileTypeDescriptor(fileType).category === 'canvas';
 }
 
 export function isImageFileType(fileType: FileType): boolean {

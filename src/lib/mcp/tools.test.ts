@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ElementType } from '@myelin/editor/elements/element-type';
-import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
+import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
 import { UserPrefs } from '@myelin/editor/user-prefs';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { buildCanvas } from '@/lib/sync/open-canvas';
 import { TestRepository } from '@/test/test-repository';
 import { McpToolService } from './tools';
 import type { McpNoteReadModel, McpPageFrameContent } from './types';
@@ -20,36 +20,39 @@ async function createEmptyRepository() {
 
 async function createRepositoryWithNote(markdown = '# Original\n\nBody') {
   const repository = await createEmptyRepository();
-  const ydoc = new YDocManager();
-  const firstFrameId = await addMarkdownPageFrameToYDoc(ydoc, markdown, {
-    displayName: 'First',
-  });
-  const secondFrameId = await addMarkdownPageFrameToYDoc(ydoc, 'Second body', {
-    displayName: 'Second',
-    offsetX: 900,
-    offsetY: 80,
+  let [firstFrameId, secondFrameId] = ['', ''];
+  const bytes = await buildCanvas(repository, async (document) => {
+    firstFrameId = await addMarkdownPage(document, markdown, {
+      displayName: 'First',
+    });
+    secondFrameId = await addMarkdownPage(document, 'Second body', {
+      displayName: 'Second',
+      offsetX: 900,
+      offsetY: 80,
+    });
   });
   const noteId = await repository.createFile(
     'Tool Note',
-    'mcanvas',
+    'myelin',
     null,
-    ydoc.encodeState(),
+    bytes,
   );
   return { repository, noteId, firstFrameId, secondFrameId };
 }
 
 async function createLinkedNotes() {
   const repository = await createEmptyRepository();
-  const targetId = await repository.createFile('MCP Target', 'mcanvas', null);
-  const ydoc = new YDocManager();
-  await addMarkdownPageFrameToYDoc(ydoc, 'See [[MCP Target]] for context.', {
-    repository,
+  const targetId = await repository.createFile('MCP Target', 'myelin', null);
+  const bytes = await buildCanvas(repository, async (document) => {
+    await addMarkdownPage(document, 'See [[MCP Target]] for context.', {
+      repository,
+    });
   });
   const sourceId = await repository.createFile(
     'MCP Source',
-    'mcanvas',
+    'myelin',
     null,
-    ydoc.encodeState(),
+    bytes,
   );
   return { repository, sourceId, targetId };
 }
@@ -427,7 +430,7 @@ describe('MCP tool service', () => {
           id: note.note.id,
           name: 'MCP Created',
           type: 'file',
-          fileType: 'mcanvas',
+          fileType: 'myelin',
         }),
       ],
     });
@@ -681,7 +684,8 @@ describe('MCP tool service', () => {
   it('exposes non-page-frame readers', async () => {
     const { repository, noteId } = await createRepositoryWithNote();
     const session = await repository.openSession(noteId);
-    session.ydoc.createElementMap(ElementType.LATEX, 'latex-1', {
+    const elementId = crypto.randomUUID();
+    session.document.add(ElementType.LATEX, elementId, {
       latex: 'x^2',
     });
     await session.save();
@@ -693,7 +697,7 @@ describe('MCP tool service', () => {
     });
 
     await expect(
-      service.callTool('read_element', { noteId, elementId: 'latex-1' }),
+      service.callTool('read_element', { noteId, elementId }),
     ).resolves.toMatchObject({
       latex: 'x^2',
     });

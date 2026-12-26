@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
 import type { HandwritingStroke } from '@/platform/tauri/handwriting';
 import { TestRepository } from '@/test/test-repository';
 import { McpToolService } from './tools';
@@ -20,12 +19,7 @@ async function noteWithInk() {
     `repositories/mcp-handwriting-${repositoryCounter}`,
   );
   await repository.initialize();
-  const noteId = await repository.createFile(
-    'Ink Note',
-    'mcanvas',
-    null,
-    new YDocManager().encodeState(),
-  );
+  const noteId = await repository.createFile('Ink Note', 'myelin', null);
   const service = new McpToolService({
     repository,
     allowDirectWrites: () => true,

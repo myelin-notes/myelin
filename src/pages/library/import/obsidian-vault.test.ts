@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
 import { ElementType } from '@myelin/editor/elements/element-type';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
 import type { FileType, VFSNodeId } from '@/lib/sync/repo/types';
 import {
   getRepositoryTestStorage,
@@ -120,14 +118,9 @@ describe('Obsidian vault import', () => {
     ).toEqual(['project', 'research']);
     const session = await repository.openSession(alpha.id);
     try {
-      const pageFrame = session.ydoc.elements.get(0);
-      expect(pageFrame.get('type')).toBe(ElementType.PAGE_FRAME);
-      const pageFrameUuid = pageFrame.get('uuid');
-      expect(typeof pageFrameUuid).toBe('string');
-      const doc = yXmlFragmentToProseMirrorRootNode(
-        session.ydoc.getXmlFragment(pageFrameUuid as string),
-        schema,
-      );
+      const [page] = session.document.elements;
+      expect(page.type).toBe(ElementType.PAGE_FRAME);
+      const { doc } = session.document.page(page.id);
       expect(doc.textContent).toBe(
         'See Archive/Beta, Beta, Missing, and Alias.',
       );

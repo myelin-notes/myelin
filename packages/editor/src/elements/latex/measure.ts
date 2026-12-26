@@ -63,14 +63,16 @@ export function measureFormula(latex: string): FormulaInk {
     : { width: EMPTY_WIDTH, height: EMPTY_HEIGHT, top: 0 };
 }
 
-/** Calls `listener` when formulas measure differently because KaTeX's fonts have arrived. */
-export function onFormulaFonts(listener: () => void): () => void {
-  const loaded = (event: FontFaceSetLoadEvent) => {
-    if (event.fontfaces.some((face) => face.family.includes('KaTeX'))) {
-      cache.clear();
-      listener();
-    }
-  };
-  document.fonts.addEventListener('loadingdone', loaded);
-  return () => document.fonts.removeEventListener('loadingdone', loaded);
+let fonts: Promise<unknown> | null = null;
+
+/** Formulas measure differently before KaTeX's fonts are there. */
+export async function loadFormulaFonts(): Promise<void> {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const faces = [...document.fonts].filter((face) =>
+    face.family.includes('KaTeX'),
+  );
+  fonts ??= Promise.allSettled(faces.map((face) => face.load()));
+  await fonts;
 }

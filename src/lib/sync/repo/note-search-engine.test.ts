@@ -14,7 +14,7 @@ const note = (
   name,
   tags,
   kind: 'file',
-  fileType: 'mcanvas',
+  fileType: 'myelin',
   content,
 });
 

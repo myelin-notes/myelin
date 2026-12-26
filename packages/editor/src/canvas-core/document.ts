@@ -4,6 +4,7 @@ import type { InkOutline } from '../elements/ink-element';
 import type { Vector2 } from '../geometry';
 import type { ResolvedMedia } from '../page-frame/pm/embed/renderer';
 import type { PdfPageOrderEntry } from '../pdf-renderer';
+import type { StoredNoteLink } from '../sync/repo/types';
 import {
   type BlockKind,
   blockOf,
@@ -29,6 +30,7 @@ import {
   mediaReferences,
   UndoResult,
 } from './generated/canvas_wasm.js';
+import type { MediaSource } from './media';
 import { PageText } from './page/page-text';
 import type { TextPlace } from './page/positions';
 import {
@@ -63,15 +65,6 @@ const KINDS = new Map(
 const INK_FLUSH_MS = 300;
 /** World units an outline may stray from the true edge. */
 const OUTLINE_TOLERANCE = 0.05;
-
-/** Bytes of images, PDFs and recordings, by SHA-256. The document only stores the digests. */
-export interface MediaSource {
-  get(digest: string): Uint8Array | undefined;
-  /** Returns the digest; the bytes must reach the disk before the document does. */
-  put(bytes: Uint8Array): string;
-  /** Null when nothing has the bytes. */
-  load(digest: string): Promise<Uint8Array | null>;
-}
 
 export interface DocumentHost {
   /** Names this installation: it marks recordings as this device's own. */
@@ -112,6 +105,14 @@ export interface CanvasCopy {
   media: ReadonlyMap<string, Uint8Array>;
 }
 
+/** One element as it is in the document. Fields have the names the element classes bind. */
+export type CanvasRecord = ElementRecord & {
+  readonly id: string;
+  readonly type: ElementType;
+  /** Those of a stroke only place it. */
+  readonly fields: Readonly<Fields>;
+};
+
 /** An open version 1 canvas. Elements read and write their fields through its records. */
 export class CanvasDocument {
   public readonly core: Canvas;
@@ -124,6 +125,8 @@ export class CanvasDocument {
   private look: CanvasLook | null = null;
   private orderCache: string[] | null = null;
   private readonly listeners = new Set<(change: DocumentChange) => void>();
+  private readonly editListeners = new Set<() => void>();
+  private unsentEdits = 0;
   private depth = 0;
   private readonly dirty = new Set<StoredRecord>();
   private readonly unsettled = new Set<InkRecord>();
@@ -164,7 +167,14 @@ export class CanvasDocument {
     this.closed = true;
     this.clearInkTimer();
     this.listeners.clear();
+    this.editListeners.clear();
     this.core.free();
+  }
+
+  /** Calls `listener` when an edit made here waits in `takeUpdate`. */
+  public onLocalEdit(listener: () => void): () => void {
+    this.editListeners.add(listener);
+    return () => this.editListeners.delete(listener);
   }
 
   public onChange(listener: (change: DocumentChange) => void): () => void {
@@ -188,8 +198,13 @@ export class CanvasDocument {
     return this.look;
   }
 
-  public record(id: string): (ElementRecord & { type: ElementType }) | null {
+  public record(id: string): CanvasRecord | null {
     return this.records.get(id) ?? null;
+  }
+
+  /** The elements in shown layers, bottom to top. */
+  public get elements(): CanvasRecord[] {
+    return this.order.flatMap((id) => this.records.get(id) ?? []);
   }
 
   /** Writes inside `edit` are stored together when the outermost call returns. */
@@ -234,21 +249,6 @@ export class CanvasDocument {
       : result === UndoResult.Locked
         ? 'locked'
         : 'empty';
-  }
-
-  /** For when `measureFormula` gives other sizes than before: a formula's scale follows from its size. */
-  public remeasureFormulas(): void {
-    this.flush();
-    const change = nothing('remote');
-    for (const [id, record] of this.records) {
-      const keys = record.type === ElementType.LATEX ? record.reload() : [];
-      if (keys.length > 0) {
-        change.synced.set(id, keys);
-      }
-    }
-    if (change.synced.size > 0) {
-      this.emit(change);
-    }
   }
 
   /** The text of a page. Every caller shares one, which stays current. */
@@ -297,6 +297,19 @@ export class CanvasDocument {
     this.drain('local', new Set());
   }
 
+  /** The links to other notes in the text of pages. */
+  public noteLinks(): StoredNoteLink[] {
+    return JSON.parse(this.core.noteLinks());
+  }
+
+  /** Points every link at the note `resolve` gives for its title, or at none. */
+  public relinkNotes(resolve: (title: string) => string | null): void {
+    const ids = Object.fromEntries(
+      this.noteLinks().map(({ title }) => [title, resolve(title)]),
+    );
+    this.edit((core) => core.relinkNotes(JSON.stringify(ids)));
+  }
+
   /** Stores a file given as a data URL and returns the reference pages use for it. */
   public storeDataUrl(url: string): string {
     const [head, body] = [
@@ -310,11 +323,17 @@ export class CanvasDocument {
   }
 
   /** The stored file a page refers to as `src`, to be shown until it is revoked. */
-  public async resolveMedia(src: string): Promise<ResolvedMedia | null> {
+  public async resolveMedia(
+    src: string,
+    onArrival?: () => void,
+  ): Promise<ResolvedMedia | null> {
     const digest = src.slice('blob:'.length);
     const { media } = this.host;
     const bytes = media.get(digest) ?? (await media.load(digest));
     if (!bytes) {
+      if (onArrival) {
+        media.onArrival(digest, onArrival);
+      }
       return null;
     }
     const head = String.fromCharCode(...bytes.subarray(0, 64));
@@ -350,7 +369,10 @@ export class CanvasDocument {
     };
   }
 
-  /** Throws when the update is damaged; the document is then unchanged. */
+  /**
+   * Takes an update or a whole canvas. Throws when it is damaged or in another format; the document is
+   * then unchanged.
+   */
   public applyRemote(update: Uint8Array): void {
     if (this.remoteHolds > 0) {
       this.heldUpdates.push(update);
@@ -366,6 +388,12 @@ export class CanvasDocument {
   public takeUpdate(): Uint8Array | undefined {
     this.flush();
     this.settle();
+    return this.takeStored();
+  }
+
+  /** Like `takeUpdate`, but leaves out ink that is being moved or resized right now. */
+  public takeStored(): Uint8Array | undefined {
+    this.unsentEdits = 0;
     return this.core.takeUpdate();
   }
 
@@ -539,6 +567,12 @@ export class CanvasDocument {
       (record) => !record.deleted && !record.store(this.core),
     );
     this.drain('local', new Set(written.map((record) => record.id)));
+    for (const record of written) {
+      if (record instanceof BlockRecord && record.hasNewText) {
+        this.dirty.add(record);
+      }
+    }
+    this.flush();
     this.revert(refused);
   }
 
@@ -592,6 +626,17 @@ export class CanvasDocument {
   }
 
   private drain(origin: DocumentChange['origin'], own: Set<string>): void {
+    this.readChange(origin, own);
+    const unsent = this.core.unsentEdits();
+    if (unsent > this.unsentEdits) {
+      this.unsentEdits = unsent;
+      for (const listener of [...this.editListeners]) {
+        listener();
+      }
+    }
+  }
+
+  private readChange(origin: DocumentChange['origin'], own: Set<string>): void {
     const json = this.core.takeChange();
     if (!json) {
       return;
@@ -734,11 +779,19 @@ export class CanvasDocument {
     }
     const ids = new Set([block.id]);
     this.awaited.set(digest, ids);
+    this.loadAwaited(digest, ids);
+  }
+
+  private loadAwaited(digest: string, ids: Set<string>): void {
     void this.host.media.load(digest).then((bytes) => {
-      this.awaited.delete(digest);
-      if (!bytes || this.closed) {
+      if (this.closed) {
         return;
       }
+      if (!bytes) {
+        this.host.media.onArrival(digest, () => this.loadAwaited(digest, ids));
+        return;
+      }
+      this.awaited.delete(digest);
       const change = nothing('remote');
       for (const id of ids) {
         const record = this.records.get(id);
@@ -778,7 +831,7 @@ abstract class StoredRecord implements ElementRecord {
   public deleted = false;
   public locked = false;
   public abstract readonly type: ElementType;
-  protected fields: Fields = {};
+  public fields: Fields = {};
 
   protected constructor(
     protected readonly document: CanvasDocument,
@@ -862,6 +915,11 @@ class BlockRecord extends StoredRecord {
     return this.stored === null;
   }
 
+  /** The text of a PDF goes by the ids its pages get when it is stored. */
+  public get hasNewText(): boolean {
+    return !this.isDraft && !same(this.base.pdfText, this.fields.pdfText);
+  }
+
   protected get anchor(): CanvasBlock['anchor'] {
     return this.stored?.anchor ?? null;
   }
@@ -877,7 +935,8 @@ class BlockRecord extends StoredRecord {
     if (!this.stored) {
       const layer = this.document.drawingLayer();
       if (core.addBlock(layer, this.id, JSON.stringify(next))) {
-        this.base = { ...this.fields };
+        const { pdfText: _, ...stored } = this.fields;
+        this.base = stored;
       }
       return true;
     }
@@ -1150,7 +1209,13 @@ export class InkRecord extends StoredRecord {
   public samples(): Float32Array {
     const samples =
       this.document.core.strokeSamples(this.id) ?? new Float32Array();
-    transform(samples, 4, this.toLocal());
+    const toLocal = this.toLocal();
+    transform(samples, 4, toLocal);
+    const [a, b, c, d] = toLocal;
+    const scale = Math.sqrt(Math.abs(a * d - b * c));
+    for (let i = 2; i < samples.length; i += 4) {
+      samples[i] *= scale;
+    }
     return samples;
   }
 

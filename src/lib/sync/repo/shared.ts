@@ -1,4 +1,4 @@
-import * as Y from 'yjs';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import {
   createSearchIndex,
   type SearchField,
@@ -100,14 +100,6 @@ export function createFileNode(
     modifiedAt: now,
     ...(system ? { system } : {}),
   };
-}
-
-export function createDocFromBytes(bytes: Uint8Array | null): Y.Doc {
-  const doc = new Y.Doc();
-  if (bytes && bytes.byteLength > 0) {
-    Y.applyUpdate(doc, bytes);
-  }
-  return doc;
 }
 
 export function getChildren(
@@ -431,7 +423,9 @@ function isGraphCanvasNode(
   node: VFSNode | null | undefined,
 ): node is VFSFileNode {
   return (
-    node?.type === 'file' && node.fileType === 'mcanvas' && !isSystemNode(node)
+    node?.type === 'file' &&
+    isCanvasFileType(node.fileType) &&
+    !isSystemNode(node)
   );
 }
 
@@ -579,7 +573,7 @@ export function normalizeCustomColor(color: string): string | null {
 export function getStoredFileName(
   node: Pick<VFSFileNode, 'id' | 'fileType'>,
 ): string {
-  if (node.fileType === 'mcanvas') {
+  if (isCanvasFileType(node.fileType)) {
     return getNoteFileName(node.id);
   }
   return `${node.id}.${node.fileType}`;

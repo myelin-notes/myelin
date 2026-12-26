@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import {
   joinBackward,
   setBlockType,
@@ -15,7 +14,7 @@ import {
 } from 'prosemirror-state';
 import { tableEditing } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
-import { beforeAll, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { ElementType } from '../../elements/element-type';
 import { noteLinkPlugin } from '../../page-frame/pm/markdown/note-links';
 import { redo, undo } from '../../page-frame/pm/page-source';
@@ -27,29 +26,16 @@ import {
   buildDeleteTableRowTransaction,
   createTableNode,
 } from '../../page-frame/pm/table/commands';
-import { CanvasDocument } from '../document';
-import { initSync, mediaDigest } from '../generated/canvas_wasm.js';
+import { testDocument, testHost } from '../../test/canvas-document';
+import type { CanvasDocument } from '../document';
 import { PageBinding } from './binding';
 import { wellFormed } from './schema-map';
-
-beforeAll(() => {
-  const wasm = new URL('../generated/canvas_wasm_bg.wasm', import.meta.url);
-  initSync({ module: readFileSync(wasm) });
-});
 
 const PAGE = '00000000-0000-4000-8000-000000000001';
 const { nodes, marks } = schema;
 
 function open(bytes: Uint8Array | null, device: string) {
-  const document = new CanvasDocument(bytes, {
-    device,
-    media: {
-      get: () => undefined,
-      put: (data) => mediaDigest(data),
-      load: async () => null,
-    },
-    measureFormula: () => ({ width: 10, height: 10, top: 0 }),
-  });
+  const document = testDocument(bytes, testHost(device));
   if (!bytes) {
     document.add(ElementType.PAGE_FRAME, PAGE, {
       displayName: 'Page',

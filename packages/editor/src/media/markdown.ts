@@ -1,6 +1,6 @@
 import type { DrawableCanvas } from '../drawable-canvas';
 import { PageFrameElement } from '../elements/page-frame-element';
-import { writeMarkdownToPageFrameFragment } from '../page-frame/markdown/import';
+import { writeMarkdownToPage } from '../page-frame/markdown/import';
 import { UserPrefs } from '../user-prefs';
 import { getDevicePixelRatio } from '../utils';
 import type { MediaImportOptions } from './index';
@@ -15,12 +15,9 @@ export async function markdownImportHandler(
     (uuid) =>
       new PageFrameElement(uuid, undefined, UserPrefs.get('defaultPageLayout')),
   );
-  const frag = pf.yXmlFragment;
-  if (frag) {
-    await writeMarkdownToPageFrameFragment(text, frag, {
-      repository: options.repository,
-    });
-  }
+  await writeMarkdownToPage(canvas.document, pf.uuid, text, {
+    repository: options.repository,
+  });
 
   const dpr = getDevicePixelRatio();
   const cx = options.screenX ?? canvas.ctx.canvas.width / dpr / 2;

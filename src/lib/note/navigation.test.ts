@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FileTypeDescriptors } from '@myelin/editor/sync/repo/file-types';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { testDocument } from '@myelin/editor/test/canvas-document';
 import type { NativeRepository } from '@/lib/sync';
 import { TabStateController } from '@/lib/tabs/controller';
 import { openNote, openNoteLink } from './navigation';
@@ -33,7 +33,7 @@ describe('note navigation', () => {
 
   it('opens a canvas note as a tab', () => {
     const controller = new TabStateController();
-    openNote(controller, { fileType: 'mcanvas', id: 'note-123' }, undefined);
+    openNote(controller, { fileType: 'myelin', id: 'note-123' }, undefined);
 
     const state = controller.getSnapshot();
     const pane = state.layout.type === 'pane' ? state.layout : null;
@@ -126,7 +126,7 @@ describe('note navigation', () => {
         id: 'current-note',
         name: 'Current Note',
         type: 'file',
-        fileType: 'mcanvas',
+        fileType: 'myelin',
         parentId: 'folder-1',
         tags: [],
         createdAt: 0,
@@ -146,13 +146,13 @@ describe('note navigation', () => {
       repository.createFile.mock.calls[0];
     expect({ name, fileType, parentId }).toEqual({
       name: 'Alpha Note',
-      fileType: 'mcanvas',
+      fileType: 'myelin',
       parentId: 'folder-1',
     });
     expect(bytes).toBeInstanceOf(Uint8Array);
-    const ydoc = YDocManager.fromUpdate(bytes);
-    expect(ydoc.elements.length).toBe(1);
-    expect(ydoc.elements.get(0).get('displayName')).toBe('Research Notes');
+    const { elements } = testDocument(bytes);
+    expect(elements).toHaveLength(1);
+    expect(elements[0].get('displayName')).toBe('Research Notes');
 
     const state = controller.getSnapshot();
     const pane = state.layout.type === 'pane' ? state.layout : null;

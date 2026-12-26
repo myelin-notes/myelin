@@ -181,7 +181,7 @@ export function useCanvasSessionSaving({
     const cleanupRepository = repository;
     const cleanupSession = noteSession;
     // Empty notes keep the library's placeholder rather than a blank image.
-    if (noteSession.ydoc.elements.length > 0) {
+    if (noteSession.document.order.length > 0) {
       void ensureThumbnail(noteSession.id, {
         delayMs: MISSING_THUMBNAIL_DELAY_MS,
       }).catch((error) => {

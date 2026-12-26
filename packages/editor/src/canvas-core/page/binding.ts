@@ -112,6 +112,11 @@ export class PageBinding {
     this.show('local');
   }
 
+  /** Stores a new text for the page, without an editor. `maps` lead from `doc` to `next`. */
+  public write(next: PMNode, maps: readonly StepMap[]): void {
+    this.push(next, maps);
+  }
+
   /** Stores what was edited here. */
   private push(now: PMNode, maps: readonly StepMap[]): void {
     this.writing = true;

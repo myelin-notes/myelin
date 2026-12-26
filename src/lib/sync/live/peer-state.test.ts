@@ -4,7 +4,6 @@ import type { PeerControlMessage } from './protocol';
 
 function hello(peerId: string): PeerControlMessage {
   return {
-    type: 'peer',
     peerId,
     kind: 'hello',
     mode: 'owner-device',

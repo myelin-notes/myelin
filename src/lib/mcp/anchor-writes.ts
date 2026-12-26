@@ -1,132 +1,61 @@
-import {
-  absolutePositionToRelativePosition,
-  initProseMirrorDoc,
-} from 'y-prosemirror';
-import * as Y from 'yjs';
-import type {
-  PageFrameAnchor,
-  PdfPageAnchor,
-} from '@myelin/editor/elements/anchorable-element';
+import type { CanvasDocument, CanvasRecord } from '@myelin/editor/canvas-core';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import { PdfDocumentModel } from '@myelin/editor/elements/pdf/document-model';
 import { getPositiveScale } from '@myelin/editor/elements/pdf/export-adapter';
-import {
-  findPdfPageAt,
-  getPdfPageKey,
-} from '@myelin/editor/elements/pdf/layout';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
+import { findPdfPageAt } from '@myelin/editor/elements/pdf/layout';
 import { normalizePdfPageSizes } from '@myelin/editor/pdf-renderer';
-import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import { getMcpElementBounds } from './read-model';
 
-const ANCHORABLE_TYPES = new Set([
-  ElementType.STROKE,
-  ElementType.TEXT,
-  ElementType.IMAGE,
-  ElementType.SHAPE,
-  ElementType.LATEX,
-  ElementType.AUDIO,
-  ElementType.CODE_OUTPUT,
-  ElementType.FLAG,
-  ElementType.WIDGET,
-]);
-
-function numberField(yMap: Y.Map<unknown>, key: string, fallback: number) {
-  const value = yMap.get(key);
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-/** Where `text` starts a top-level block of the frame, mirroring PageFrameAnchoring.attachAtPosition. */
-function blockAnchorPositions(
-  fragment: Y.XmlFragment,
+/** The index of the page's first block containing `text`, or of its first block. */
+function blockWith(
+  document: CanvasDocument,
+  page: string,
   text: string | undefined,
-): Pick<PageFrameAnchor, 'position' | 'blockPosition'> {
-  const { doc, mapping } = initProseMirrorDoc(fragment, schema);
-  let blockStart = -1;
-  let pos = 0;
-  doc.forEach((block, offset) => {
-    if (blockStart >= 0 || (text && !block.textContent.includes(text))) {
-      return;
-    }
-    blockStart = offset;
-    // A figure is a textblock only for its caption; the gap goes above it like other source blocks.
-    const source = ['codeBlock', 'mathBlock', 'figure'].includes(
-      block.type.name,
-    );
-    pos = block.isTextblock && !source ? offset + 1 : offset;
-  });
-  if (blockStart < 0) {
-    if (text) {
-      throw new Error(`No block of the page frame contains: ${text}`);
-    }
-    blockStart = 0;
+): number {
+  if (!text) {
+    return 0;
   }
-  const encode = (at: number) =>
-    Array.from(
-      Y.encodeRelativePosition(
-        absolutePositionToRelativePosition(at, fragment, mapping),
-      ),
-    );
-  return { position: encode(pos), blockPosition: encode(blockStart) };
+  const { doc } = document.page(page);
+  const index = doc.children.findIndex((block) =>
+    block.textContent.includes(text),
+  );
+  if (index < 0) {
+    throw new Error(`No block of the page frame contains: ${text}`);
+  }
+  return index;
 }
 
-function pdfModel(pdf: Y.Map<unknown>): PdfDocumentModel {
+function pdfPageUnder(
+  document: CanvasDocument,
+  pdf: CanvasRecord,
+  element: CanvasRecord,
+): string {
   const model = new PdfDocumentModel(
     pdf.get('pageLayout') === 'horizontal' ? 'horizontal' : 'vertical',
   );
   model.setPageSizes(normalizePdfPageSizes(pdf.get('pageSizes')));
   model.setPageOrder(pdf.get('pageOrder'), pdf.get('pageOrderCustom') === true);
-  return model;
-}
-
-function pdfAnchor(
-  pdf: Y.Map<unknown>,
-  element: Y.Map<unknown>,
-  elementId: string,
-): PdfPageAnchor {
-  const model = pdfModel(pdf);
-  const scale = {
-    x: getPositiveScale(numberField(pdf, 'scaleX', 1)),
-    y: getPositiveScale(numberField(pdf, 'scaleY', 1)),
-  };
-  const pdfX = numberField(pdf, 'offsetX', 0);
-  const pdfY = numberField(pdf, 'offsetY', 0);
   const bounds = getMcpElementBounds(element);
   const position = findPdfPageAt(
     model.layout,
     model.pageLayout,
     {
-      x: (bounds.x + bounds.width / 2 - pdfX) / scale.x,
-      y: (bounds.y + bounds.height / 2 - pdfY) / scale.y,
+      x:
+        (bounds.x + bounds.width / 2 - (pdf.get('offsetX') as number)) /
+        getPositiveScale(pdf.get('scaleX') as number),
+      y:
+        (bounds.y + bounds.height / 2 - (pdf.get('offsetY') as number)) /
+        getPositiveScale(pdf.get('scaleY') as number),
     },
     true,
   );
-  const page = model.layout.pages[position];
+  const page = document.pdfPages(pdf.id)[position];
   if (!page) {
     throw new Error(
-      `${elementId} is not over a page of the PDF; move it onto the page first.`,
+      `${element.id} is not over a page of the PDF; move it onto the page first.`,
     );
   }
-  let key = getPdfPageKey(page);
-  if (key === undefined) {
-    // Blank pages get an id only once something anchors to them, as PdfElement.getAnchorPageKey does.
-    key = model.ensureBlankPageId(position)!;
-    pdf.set('pageOrder', model.pageEntries);
-    pdf.set('pageOrderCustom', true);
-  }
-  return {
-    kind: 'pdf',
-    frameId: pdf.get('uuid') as string,
-    page: key,
-    x:
-      (numberField(element, 'offsetX', 0) - (pdfX + page.localLeft * scale.x)) /
-      scale.x,
-    y:
-      (numberField(element, 'offsetY', 0) - (pdfY + page.localTop * scale.y)) /
-      scale.y,
-    scaleX: numberField(element, 'scaleX', 1) / scale.x,
-    scaleY: numberField(element, 'scaleY', 1) / scale.y,
-  };
+  return page.id;
 }
 
 /**
@@ -136,49 +65,50 @@ function pdfAnchor(
  * so the stored y stays stale until the note is opened.
  */
 export function anchorElements(
-  ydoc: YDocManager,
-  target: Y.Map<unknown>,
-  elements: readonly { id: string; yMap: Y.Map<unknown> }[],
+  document: CanvasDocument,
+  target: CanvasRecord,
+  elements: readonly CanvasRecord[],
   text: string | undefined,
 ): void {
-  const targetType = target.get('type');
-  const targetId = target.get('uuid') as string;
-  if (targetType !== ElementType.PAGE_FRAME && targetType !== ElementType.PDF) {
-    throw new Error(`${targetId} is not a page frame or PDF.`);
+  if (
+    target.type !== ElementType.PAGE_FRAME &&
+    target.type !== ElementType.PDF
+  ) {
+    throw new Error(`${target.id} is not a page frame or PDF.`);
   }
-  if (targetType === ElementType.PDF && text !== undefined) {
+  if (target.type === ElementType.PDF && text !== undefined) {
     throw new Error('text only applies when anchoring to a page frame.');
   }
-  for (const { id, yMap } of elements) {
-    if (!ANCHORABLE_TYPES.has(yMap.get('type') as ElementType)) {
+  for (const { id, type } of elements) {
+    if (type === ElementType.PAGE_FRAME || type === ElementType.PDF) {
       throw new Error(`${id} cannot be anchored.`);
     }
   }
 
-  ydoc.transact(() => {
-    if (targetType === ElementType.PDF) {
-      for (const { id, yMap } of elements) {
-        yMap.set('pageAnchor', pdfAnchor(target, yMap, id));
-      }
-      return;
-    }
-    const fragment = ydoc.getXmlFragment(targetId);
-    const positions = blockAnchorPositions(fragment, text);
-    const frameX = numberField(target, 'offsetX', 0);
-    const frameScaleY = Math.abs(numberField(target, 'scaleY', 1)) || 1;
-    const groupTop = Math.min(
-      ...elements.map(({ yMap }) => getMcpElementBounds(yMap).y),
+  if (target.type === ElementType.PDF) {
+    const pages = elements.map((element) =>
+      pdfPageUnder(document, target, element),
     );
-    for (const { yMap } of elements) {
-      const offsetY = numberField(yMap, 'offsetY', 0);
-      const top = getMcpElementBounds(yMap).y;
-      yMap.set('pageAnchor', {
-        frameId: targetId,
-        ...positions,
-        spaceBefore: (top - groupTop) / frameScaleY,
-        x: numberField(yMap, 'offsetX', 0) - frameX,
-        y: offsetY - groupTop,
-      } satisfies PageFrameAnchor);
+    document.edit((core) => {
+      elements.forEach(({ id }, i) => {
+        core.anchorToPdf(id, target.id, pages[i]);
+      });
+    });
+    return;
+  }
+  const spot = JSON.stringify({
+    node: blockWith(document, target.id, text),
+    drop: 0,
+  });
+  const groupTop = Math.min(
+    ...elements.map((element) => getMcpElementBounds(element).y),
+  );
+  const top =
+    (groupTop - (target.get('offsetY') as number)) /
+    (target.get('scaleY') as number);
+  document.edit((core) => {
+    for (const { id } of elements) {
+      core.anchorToPage(id, target.id, spot, top, true);
     }
   });
 }

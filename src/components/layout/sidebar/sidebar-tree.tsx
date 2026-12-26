@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 import { useLocale, useMessages } from '@myelin/editor/i18n';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { cn } from '@myelin/editor/utils';
 import { Logger } from '@myelin/shared/logger';
 import { isApplePlatform } from '@myelin/shared/os';
@@ -613,7 +614,7 @@ export function SidebarTree({
               .then((id) =>
                 startNewFile(
                   strings.library.createNew.untitledCanvas,
-                  'mcanvas',
+                  NOTE_FILE_TYPE,
                   id,
                   null,
                 ).then(() => reload()),

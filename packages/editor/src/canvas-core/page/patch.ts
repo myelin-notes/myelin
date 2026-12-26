@@ -1,5 +1,5 @@
 import type { Node as PMNode } from 'prosemirror-model';
-import type { Transaction } from 'prosemirror-state';
+import type { Transform } from 'prosemirror-transform';
 
 /** One top-level node of a page. The id is null when it isn't stored. */
 export interface Shown {
@@ -9,7 +9,7 @@ export interface Shown {
 
 /** Turns the document, now made of `old`, into `next` while touching as little of it as possible. */
 export function patchPage(
-  tr: Transaction,
+  tr: Transform,
   old: readonly Shown[],
   next: readonly Shown[],
 ): void {
@@ -33,7 +33,7 @@ export function patchPage(
 }
 
 function patchItems(
-  tr: Transaction,
+  tr: Transform,
   start: number,
   old: readonly Shown[],
   next: readonly Shown[],
@@ -84,7 +84,7 @@ function add(size: number, item: Shown): number {
 }
 
 function patchNode(
-  tr: Transaction,
+  tr: Transform,
   pos: number,
   old: PMNode,
   next: PMNode,
@@ -113,7 +113,7 @@ function patchNode(
 }
 
 function patchText(
-  tr: Transaction,
+  tr: Transform,
   pos: number,
   old: PMNode,
   next: PMNode,

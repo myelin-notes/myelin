@@ -1,16 +1,16 @@
 import { EditorState } from 'prosemirror-state';
-import type * as Y from 'yjs';
-import { ELEMENT_Z_ORDER_KEY } from '@myelin/editor/canvas-document-binding';
-import { ADAPTIVE_INK } from '@myelin/editor/canvas-theme';
-import type { PageFrameAnchor } from '@myelin/editor/elements/anchorable-element';
-import { getElementDescriptor } from '@myelin/editor/elements/element-descriptors';
 import {
-  ElementType,
-  isBackgroundElement,
-} from '@myelin/editor/elements/element-type';
+  type CanvasDocument,
+  type CanvasRecord,
+  LiveStroke,
+  PenOptions,
+} from '@myelin/editor/canvas-core';
+import { rgbaOf } from '@myelin/editor/canvas-core/color';
+import { ADAPTIVE_INK } from '@myelin/editor/canvas-theme';
+import { getElementDescriptor } from '@myelin/editor/elements/element-descriptors';
+import { ElementType } from '@myelin/editor/elements/element-type';
 import { LATEX_FONT_SIZE_BASE } from '@myelin/editor/elements/latex/element';
 import { PdfDocumentModel } from '@myelin/editor/elements/pdf/document-model';
-import { StrokeElement } from '@myelin/editor/elements/stroke-element';
 import {
   TextElement,
   type TextStyle,
@@ -31,7 +31,6 @@ import {
   WIDGET_MAX_STATE_BYTES,
 } from '@myelin/editor/elements/widget/limits';
 import type { PdfPageSize } from '@myelin/editor/pdf-renderer';
-import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import { getMcpElementBounds } from './read-model';
 
 // TextElement lays text out at 1.3x its font size.
@@ -49,58 +48,42 @@ export const DEFAULT_STROKE_COLOR = ADAPTIVE_INK;
 export const DEFAULT_STROKE_SIZE = 8;
 
 function numberField(
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
   key: string,
   fallback: number,
 ): number {
-  const value = yMap.get(key);
+  const value = record.get(key);
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-// Mirrors CanvasDocumentBinding.addElement: foreground elements go on top, backdrops (PDFs) go to
-// the bottom of the background layer. The canvas falls back to array index for a missing zOrder.
-function insertionZOrder(ydoc: YDocManager, background: boolean): number {
-  let lowest = Number.POSITIVE_INFINITY;
-  let highest = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index < ydoc.elements.length; index++) {
-    const yMap = ydoc.elements.get(index);
-    if (isBackgroundElement(yMap.get('type') as ElementType) !== background) {
-      continue;
-    }
-    const zOrder = numberField(yMap, ELEMENT_Z_ORDER_KEY, index);
-    lowest = Math.min(lowest, zOrder);
-    highest = Math.max(highest, zOrder);
-  }
-  if (background) {
-    return Number.isFinite(lowest) ? lowest - 1 : -1;
-  }
-  return Number.isFinite(highest) ? highest + 1 : 0;
-}
-
 function insertElement(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   type: ElementType,
   placement: { x: number; y: number; scale?: number },
-  props: Record<string, unknown>,
-): Y.Map<unknown> {
-  const background = isBackgroundElement(type);
+  fields: Record<string, unknown>,
+): CanvasRecord {
   const scale = placement.scale ?? 1;
-  const fullProps = {
+  const id = crypto.randomUUID();
+  document.add(type, id, {
     offsetX: placement.x,
     offsetY: placement.y,
     scaleX: scale,
     scaleY: scale,
-    [ELEMENT_Z_ORDER_KEY]: insertionZOrder(ydoc, background),
-    ...props,
-  };
-  const uuid = crypto.randomUUID();
-  return background
-    ? ydoc.insertElementMap(0, type, uuid, fullProps)
-    : ydoc.createElementMap(type, uuid, fullProps);
+    ...fields,
+  });
+  return stored(document, id);
+}
+
+function stored(document: CanvasDocument, id: string | null): CanvasRecord {
+  const record = id && document.order.includes(id) && document.record(id);
+  if (!record) {
+    throw new Error('The canvas cannot store this element.');
+  }
+  return record;
 }
 
 export function insertCanvasText(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   input: {
     text: string;
     x: number;
@@ -108,7 +91,7 @@ export function insertCanvasText(
     width?: number;
     style: TextStyle;
   },
-): Y.Map<unknown> {
+): CanvasRecord {
   // The canvas grows a box to fit its text but never persists that, so size it to the line count.
   const lines = input.text.split('\n').length;
   const element = new TextElement(
@@ -119,7 +102,7 @@ export function insertCanvasText(
     lines * input.style.fontSize * TEXT_LINE_HEIGHT,
   );
   return insertElement(
-    ydoc,
+    document,
     ElementType.TEXT,
     { x: input.x, y: input.y },
     element.initialFields(),
@@ -127,11 +110,11 @@ export function insertCanvasText(
 }
 
 export function insertLatex(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   input: { latex: string; x: number; y: number; fontSize?: number },
-): Y.Map<unknown> {
+): CanvasRecord {
   return insertElement(
-    ydoc,
+    document,
     ElementType.LATEX,
     {
       x: input.x,
@@ -143,7 +126,7 @@ export function insertLatex(
 }
 
 export function insertImage(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   input: {
     bytes: Uint8Array;
     naturalWidth: number;
@@ -152,9 +135,9 @@ export function insertImage(
     y: number;
     width?: number;
   },
-): Y.Map<unknown> {
+): CanvasRecord {
   return insertElement(
-    ydoc,
+    document,
     ElementType.IMAGE,
     {
       x: input.x,
@@ -174,7 +157,7 @@ export function insertImage(
 }
 
 export function insertPdf(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   input: {
     bytes: Uint8Array;
     fileName: string;
@@ -182,13 +165,13 @@ export function insertPdf(
     x: number;
     y: number;
   },
-): Y.Map<unknown> {
+): CanvasRecord {
   const model = new PdfDocumentModel();
   model.setBytes(input.bytes);
   model.setFileName(input.fileName);
   model.setPageSizes(input.pageSizes);
   return insertElement(
-    ydoc,
+    document,
     ElementType.PDF,
     { x: input.x, y: input.y },
     model.initialFields(),
@@ -249,13 +232,13 @@ interface WidgetWrites {
 }
 
 function prepareWidgetWrites(
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
   changes: McpElementChanges,
 ): WidgetWrites {
   if (changes.html !== undefined && changes.htmlEdits !== undefined) {
     throw new Error('Pass html or htmlEdits, not both. Nothing was changed.');
   }
-  const currentHtml = yMap.get('html');
+  const currentHtml = record.get('html');
   const html =
     changes.htmlEdits !== undefined
       ? applyHtmlEdits(
@@ -272,26 +255,26 @@ function prepareWidgetWrites(
       changes.state !== undefined ? widgetStateJson(changes.state) : undefined,
     height:
       changes.height !== undefined
-        ? changes.height / Math.abs(numberField(yMap, 'scaleY', 1))
+        ? changes.height / Math.abs(numberField(record, 'scaleY', 1))
         : undefined,
   };
 }
 
-function applyWidgetWrites(yMap: Y.Map<unknown>, writes: WidgetWrites): void {
+function applyWidgetWrites(record: CanvasRecord, writes: WidgetWrites): void {
   if (writes.html !== undefined) {
-    yMap.set('html', writes.html);
+    record.write({ html: writes.html });
   }
   if (writes.state !== undefined) {
-    yMap.set('state', writes.state);
+    record.write({ state: writes.state });
   }
   if (writes.height !== undefined) {
-    yMap.set('height', writes.height);
-    yMap.set('autoSize', false);
+    record.write({ height: writes.height });
+    record.write({ autoSize: false });
   }
 }
 
 export function insertWidget(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   input: {
     html: string;
     x: number;
@@ -299,10 +282,10 @@ export function insertWidget(
     width?: number;
     height?: number;
   },
-): Y.Map<unknown> {
+): CanvasRecord {
   assertWidgetHtmlSize(input.html);
   return insertElement(
-    ydoc,
+    document,
     ElementType.WIDGET,
     { x: input.x, y: input.y },
     {
@@ -324,31 +307,21 @@ export interface McpStrokeInput {
 }
 
 export function insertStrokes(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   strokes: readonly McpStrokeInput[],
-): Y.Map<unknown>[] {
-  const yMaps: Y.Map<unknown>[] = [];
-  ydoc.transact(() => {
-    for (const stroke of strokes) {
-      // No stabilization: the points are deliberate, so they render where they were placed.
-      // Without pressure the width stays uniform rather than following simulated pen speed.
-      const element = new StrokeElement('', stroke.points, stroke.hasPressure, {
-        color: stroke.color,
-        size: stroke.size,
-        stabilization: 0,
-        simulatePressure: stroke.hasPressure ? undefined : false,
-      });
-      yMaps.push(
-        insertElement(
-          ydoc,
-          ElementType.STROKE,
-          { x: 0, y: 0 },
-          element.initialFields(),
-        ),
-      );
+): CanvasRecord[] {
+  return strokes.map(({ points, hasPressure, color, size }) => {
+    const { rgba, highlight } = rgbaOf(color);
+    // No stabilization: the points are deliberate, so they render where they were placed.
+    const pen = new PenOptions(size, hasPressure, 0, false, highlight);
+    const stroke = new LiveStroke(pen, points[2]);
+    for (let i = 0; i < points.length; i += 3) {
+      stroke.point(points[i], points[i + 1], points[i + 2], 1, false);
     }
+    pen.free();
+    // Takes the stroke with it.
+    return stored(document, document.addStroke(stroke, rgba));
   });
-  return yMaps;
 }
 
 export interface McpElementChanges {
@@ -398,7 +371,7 @@ const EDITABLE_FIELDS: Partial<
 };
 
 function updateTextContent(
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
   changes: McpElementChanges,
 ): void {
   const styleUpdates: Partial<TextStyle> = {};
@@ -411,12 +384,12 @@ function updateTextContent(
     return;
   }
 
-  const currentText = yMap.get('text');
+  const currentText = record.get('text');
   let doc =
     changes.text !== undefined
       ? docFromText(changes.text)
       : docFromJson(
-          yMap.get('richText'),
+          record.get('richText'),
           typeof currentText === 'string' ? currentText : '',
         );
   // Same pass as TextElement.setWholeDocumentStyle: per-run marks are overwritten, not left to
@@ -427,58 +400,84 @@ function updateTextContent(
   }
 
   if (changes.text !== undefined) {
-    yMap.set('text', changes.text);
+    record.write({ text: changes.text });
   }
   for (const [key, value] of Object.entries(styleUpdates)) {
-    yMap.set(key, value);
+    record.write({ [key]: value });
   }
-  yMap.set('richText', doc.toJSON());
+  record.write({ richText: doc.toJSON() });
 }
 
-function updateWidth(yMap: Y.Map<unknown>, width: number): void {
-  const type = yMap.get('type');
-  const scaleX = numberField(yMap, 'scaleX', 1);
+function updateWidth(record: CanvasRecord, width: number): void {
+  const { type } = record;
+  const scaleX = numberField(record, 'scaleX', 1);
   if (type === ElementType.TEXT) {
-    yMap.set('boxWidth', width / Math.abs(scaleX));
+    record.write({ boxWidth: width / Math.abs(scaleX) });
     return;
   }
   if (type === ElementType.WIDGET) {
-    yMap.set('width', width / Math.abs(scaleX));
+    record.write({ width: width / Math.abs(scaleX) });
     return;
   }
 
-  const current = getMcpElementBounds(yMap).width;
+  const current = getMcpElementBounds(record).width;
   if (current <= 0) {
     throw new Error('Element has no width to scale from.');
   }
   const ratio = width / current;
-  yMap.set('scaleX', scaleX * ratio);
-  yMap.set('scaleY', numberField(yMap, 'scaleY', 1) * ratio);
+  record.write({ scaleX: scaleX * ratio });
+  record.write({ scaleY: numberField(record, 'scaleY', 1) * ratio });
 }
 
-// Moves the bounds' top-left. Anchored elements render at their anchor plus the anchor's x/y, so
-// those shift too, as AnchorableElement.setOffset does.
-function moveTo(yMap: Y.Map<unknown>, x?: number, y?: number): void {
-  const bounds = getMcpElementBounds(yMap);
+// Moves the bounds' top-left.
+function moveTo(record: CanvasRecord, x?: number, y?: number): void {
+  const bounds = getMcpElementBounds(record);
   const dx = x === undefined ? 0 : x - bounds.x;
   const dy = y === undefined ? 0 : y - bounds.y;
   if (dx === 0 && dy === 0) {
     return;
   }
-  yMap.set('offsetX', numberField(yMap, 'offsetX', 0) + dx);
-  yMap.set('offsetY', numberField(yMap, 'offsetY', 0) + dy);
-  const anchor = yMap.get('pageAnchor') as PageFrameAnchor | null | undefined;
-  if (anchor) {
-    yMap.set('pageAnchor', { ...anchor, x: anchor.x + dx, y: anchor.y + dy });
+  record.write({
+    offsetX: numberField(record, 'offsetX', 0) + dx,
+    offsetY: numberField(record, 'offsetY', 0) + dy,
+  });
+}
+
+export function assertUnlocked(record: CanvasRecord): void {
+  if (record.get('locked') === true) {
+    throw new Error(
+      `${record.id} is locked, so it cannot be changed until someone unlocks it in the app. Nothing was changed.`,
+    );
   }
 }
 
+/** `records` and what is anchored to them, which is deleted with them. */
+export function withAttached(
+  document: CanvasDocument,
+  records: readonly CanvasRecord[],
+): CanvasRecord[] {
+  const ids = new Set(records.map(({ id }) => id));
+  return document.elements.filter((record) => {
+    const anchor = record.get('pageAnchor') as { frameId: string } | null;
+    return ids.has(record.id) || (anchor && ids.has(anchor.frameId));
+  });
+}
+
+export function removeElements(
+  document: CanvasDocument,
+  records: readonly CanvasRecord[],
+): void {
+  withAttached(document, records).forEach(assertUnlocked);
+  document.remove(records.map(({ id }) => id));
+}
+
 export function updateElement(
-  ydoc: YDocManager,
-  yMap: Y.Map<unknown>,
+  document: CanvasDocument,
+  record: CanvasRecord,
   changes: McpElementChanges,
 ): void {
-  const type = yMap.get('type') as ElementType;
+  assertUnlocked(record);
+  const { type } = record;
   const kind = getElementDescriptor(type)?.name ?? 'unknown';
   const allowed = EDITABLE_FIELDS[type];
   if (!allowed) {
@@ -503,26 +502,26 @@ export function updateElement(
 
   // Validated before the transaction so a bad edit or oversized value changes nothing.
   const widgetWrites =
-    type === ElementType.WIDGET ? prepareWidgetWrites(yMap, changes) : null;
+    type === ElementType.WIDGET ? prepareWidgetWrites(record, changes) : null;
 
-  ydoc.transact(() => {
+  document.transact(() => {
     if (type === ElementType.TEXT) {
-      updateTextContent(yMap, changes);
+      updateTextContent(record, changes);
     }
     if (widgetWrites) {
-      applyWidgetWrites(yMap, widgetWrites);
+      applyWidgetWrites(record, widgetWrites);
     }
     if (changes.latex !== undefined) {
-      yMap.set('latex', changes.latex);
+      record.write({ latex: changes.latex });
     }
     if (type === ElementType.LATEX && changes.fontSize !== undefined) {
       const scale = changes.fontSize / LATEX_FONT_SIZE_BASE;
-      yMap.set('scaleX', scale);
-      yMap.set('scaleY', scale);
+      record.write({ scaleX: scale });
+      record.write({ scaleY: scale });
     }
     if (changes.width !== undefined) {
-      updateWidth(yMap, changes.width);
+      updateWidth(record, changes.width);
     }
-    moveTo(yMap, changes.x, changes.y);
+    moveTo(record, changes.x, changes.y);
   });
 }

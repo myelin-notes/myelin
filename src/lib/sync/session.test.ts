@@ -1,99 +1,41 @@
 import { describe, expect, it, vi } from 'vitest';
-import * as Y from 'yjs';
-import { ElementType } from '@myelin/editor/elements/element-type';
 import {
-  REPOSITORY_SYNC_ORIGIN,
-  YDocManager,
-} from '@myelin/editor/ydoc-manager';
-import type {
-  NativeDocumentSnapshot,
-  NativeDocumentTarget,
-  NativeDocumentWriteResult,
-} from './native-document-target';
+  canvasWith,
+  nativeCanvasTarget,
+  writeFormula,
+} from '@/test/native-canvas-target';
 import { NoteSession } from './session';
-
-function createSyncTarget(doc = new Y.Doc()) {
-  const snapshot = (): NativeDocumentSnapshot => ({
-    update: Y.encodeStateAsUpdate(doc),
-    stateVector: Y.encodeStateVector(doc),
-    revision: 'test',
-    generation: 'original',
-  });
-  const persistDocumentUpdate = vi.fn(
-    async (
-      _id: string,
-      update: Uint8Array,
-    ): Promise<NativeDocumentWriteResult> => {
-      Y.applyUpdate(doc, update);
-      return {
-        ...snapshot(),
-        accepted: true,
-        changed: true,
-      };
-    },
-  );
-  const target = {
-    nativeRepositoryHandle: 'test',
-    loadDocument: async () => snapshot(),
-    pullUpdates: async () => snapshot(),
-    persistDocumentUpdate,
-    flushDocument: vi.fn(async () => {}),
-    subscribeDocument: async () => async () => {},
-  } satisfies NativeDocumentTarget;
-  return { doc, target };
-}
 
 describe('NoteSession', () => {
   it('fires local change listeners for edits and ignores repository updates', async () => {
-    const native = createSyncTarget();
+    const native = nativeCanvasTarget();
     const session = await NoteSession.open('note', native.target);
     const listener = vi.fn();
     const unsubscribe = session.subscribeLocalChanges(listener);
-    session.ydoc.doc.getMap('test').set('value', 1);
-    const remoteDoc = new Y.Doc();
-    remoteDoc.getMap('remote').set('value', 2);
-    session.applyUpdate(
-      Y.encodeStateAsUpdate(remoteDoc),
-      REPOSITORY_SYNC_ORIGIN,
-    );
+    writeFormula(session.document, 'local');
+    session.document.applyRemote(await canvasWith('remote'));
     expect(listener).toHaveBeenCalledOnce();
     unsubscribe();
-    session.ydoc.doc.getMap('test').set('value', 3);
+    writeFormula(session.document, 'unheard');
     expect(listener).toHaveBeenCalledOnce();
     await session.close();
-    remoteDoc.destroy();
-    native.doc.destroy();
   });
 
   it('persists delete-only canvas edits and marks them saved after checkpointing', async () => {
-    const ydoc = new YDocManager();
-    ydoc.createElementMap(ElementType.PAGE_FRAME, 'frame', {
-      offsetX: 0,
-      offsetY: 0,
-      scaleX: 1,
-      scaleY: 1,
-      pageWidth: 100,
-      pageHeight: 100,
-    });
-    const native = createSyncTarget();
-    Y.applyUpdate(native.doc, ydoc.encodeState());
+    const native = nativeCanvasTarget(await canvasWith('x'));
     const session = await NoteSession.open('note', native.target);
-    session.ydoc.removeElementMap(session.ydoc.elements.get(0));
+    session.document.remove([...session.document.order]);
     expect(session.hasUnsyncedChanges()).toBe(true);
     expect(await session.save()).toBe(true);
-    const stored = YDocManager.fromUpdate(Y.encodeStateAsUpdate(native.doc));
-    expect(stored.elements.length).toBe(0);
+    expect(native.formulas()).toEqual([]);
     expect(session.hasUnsyncedChanges()).toBe(false);
     expect(native.target.flushDocument).toHaveBeenCalledWith('note');
     expect(await session.save()).toBe(false);
     await session.close();
-    stored.doc.destroy();
-    ydoc.doc.destroy();
-    native.doc.destroy();
   });
 
   it('waits for persistence before save and close checkpoint without sending edits twice', async () => {
-    const native = createSyncTarget();
+    const native = nativeCanvasTarget();
     const persist =
       native.target.persistDocumentUpdate.getMockImplementation()!;
     let resolve!: () => void;
@@ -116,17 +58,16 @@ describe('NoteSession', () => {
         saving();
       }
     });
-    session.ydoc.doc.getText('content').insert(0, 'queued');
+    writeFormula(session.document, 'queued');
     const save = session.save();
     const close = session.close();
     await started;
     expect(native.target.flushDocument).not.toHaveBeenCalled();
     resolve();
     await Promise.all([save, close]);
-    expect(native.doc.getText('content').toString()).toBe('queued');
+    expect(native.formulas()).toEqual(['queued']);
     expect(native.target.persistDocumentUpdate).toHaveBeenCalledOnce();
     expect(session.hasUnsyncedChanges()).toBe(false);
     expect(native.target.flushDocument).toHaveBeenCalledTimes(2);
-    native.doc.destroy();
   });
 });

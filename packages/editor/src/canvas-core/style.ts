@@ -113,6 +113,12 @@ export class CoreCanvasStyle implements CanvasStyleStore {
       return;
     }
     void media.load(digest).then((loaded) => {
+      if (!loaded) {
+        media.onArrival(
+          digest,
+          () => this.image === image && this.load(digest),
+        );
+      }
       show(loaded);
       if (this.image === image && image.src) {
         this.changed();

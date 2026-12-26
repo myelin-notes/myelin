@@ -215,6 +215,13 @@ export class DrawableCanvas {
     this.stopUpdates = this.store.onUpdate(() => this.requestRedraw());
   }
 
+  public get document(): CanvasDocument {
+    if (!(this.source instanceof CanvasDocument)) {
+      throw new Error('A canvas in the old format has no version 1 document');
+    }
+    return this.source;
+  }
+
   /** Only for canvases in the old format. */
   public get ydoc(): YDocManager {
     if (this.source instanceof CanvasDocument) {

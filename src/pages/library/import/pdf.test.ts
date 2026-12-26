@@ -1,11 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import * as Y from 'yjs';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import {
   PAGE_HEIGHT,
   PAGE_WIDTH,
 } from '@myelin/editor/elements/page-frame-constants';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { testDocument } from '@myelin/editor/test/canvas-document';
 import type { NativeRepository } from '@/lib/sync';
 import { importPdfFile, isNativeGoodnotesFile, isPdfFile } from './pdf';
 
@@ -22,6 +21,7 @@ function createRepository() {
   return {
     getUniqueFileName: vi.fn(async (name: string) => name),
     createFile: vi.fn(async () => 'canvas-1'),
+    storeMedia: vi.fn(async () => ''),
     deleteNode: vi.fn(async () => {}),
   } as unknown as NativeRepository;
 }
@@ -63,26 +63,24 @@ describe('PDF library import', () => {
     );
     expect(repository.createFile).toHaveBeenCalledWith(
       'Deck',
-      'mcanvas',
+      'myelin',
       'folder-1',
       expect.any(Uint8Array),
     );
-    const ydoc = new YDocManager();
     const bytes = vi.mocked(repository.createFile).mock.calls[0][3]!;
-    Y.applyUpdate(ydoc.doc, bytes);
+    const { elements } = testDocument(bytes as Uint8Array);
 
-    expect(ydoc.elements.length).toBe(1);
-    const pdfElement = ydoc.elements.get(0);
-    expect(pdfElement.get('type')).toBe(ElementType.PDF);
-    expect(typeof pdfElement.get('uuid')).toBe('string');
+    expect(elements).toHaveLength(1);
+    const [pdfElement] = elements;
+    expect(pdfElement.type).toBe(ElementType.PDF);
     expect(pdfElement.get('offsetX')).toBe(160);
     expect(pdfElement.get('offsetY')).toBe(80);
     expect(pdfElement.get('scaleX')).toBe(1);
     expect(pdfElement.get('scaleY')).toBe(1);
     expect(pdfElement.get('fileName')).toBe('Deck.pdf');
-    expect(Array.from(pdfElement.get('pdfData') as Uint8Array)).toEqual([
-      1, 2, 3,
-    ]);
+    expect(repository.storeMedia).toHaveBeenCalledWith(
+      new Uint8Array([1, 2, 3]),
+    );
     expect(pdfElement.get('pageSizes')).toEqual([
       { w: PAGE_WIDTH, h: PAGE_HEIGHT },
     ]);

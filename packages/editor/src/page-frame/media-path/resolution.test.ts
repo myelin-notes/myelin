@@ -47,7 +47,7 @@ const TREE: Record<string, [VFSFolderNode[], VFSFileNode[]]> = {
     [
       file('file-cat', 'cat.png', 'png'),
       file('file-dog', 'dog.jpg', 'jpg'),
-      file('file-notes', 'notes.mcanvas', 'mcanvas'),
+      file('file-notes', 'notes.mcanvas', 'myelin'),
     ],
   ],
   'f-wild': [[], [file('file-lion', 'lion.mp4', 'mp4')]],

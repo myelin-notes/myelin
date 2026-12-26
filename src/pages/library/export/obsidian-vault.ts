@@ -1,11 +1,10 @@
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import { serializeDocToMarkdownChunked } from '@myelin/editor/page-frame/markdown/serializer';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
 import type { PickedFolder } from '@/lib/folder-picker';
-import type { ReadableRepository, VFSFileNode, VFSNodeId } from '@/lib/sync';
+import type { NativeRepository, VFSFileNode, VFSNodeId } from '@/lib/sync';
+import { withSavedCanvas } from '@/lib/sync/open-canvas';
 import {
   type ExportPlan,
   type ExportProgress,
@@ -25,7 +24,7 @@ export interface ExportObsidianVaultResult {
 }
 
 export interface ExportObsidianVaultOptions {
-  repository: ReadableRepository;
+  repository: NativeRepository;
   /** Selected destination; the vault is created as a subfolder. */
   destDir: PickedFolder;
   /** Name of the root vault folder created under {@link destDir}. */
@@ -57,45 +56,33 @@ function buildFrontmatter(node: VFSFileNode): string {
 
 // Non-page-frame elements (embedded media, canvas text, drawings) are ignored.
 async function noteMarkdownBody(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   noteId: VFSNodeId,
 ): Promise<string> {
-  const snapshot = await repository.loadDocument(noteId);
-  const ydoc = snapshot.update
-    ? YDocManager.fromUpdate(snapshot.update)
-    : new YDocManager();
-
-  const frames: string[] = [];
-  for (let index = 0; index < ydoc.elements.length; index++) {
-    const yMap = ydoc.elements.get(index);
-    if (yMap.get('type') !== ElementType.PAGE_FRAME) {
-      continue;
+  return withSavedCanvas(repository, noteId, async ({ document }) => {
+    const pages: string[] = [];
+    for (const element of document.elements) {
+      if (element.type !== ElementType.PAGE_FRAME) {
+        continue;
+      }
+      const { doc } = document.page(element.id);
+      const markdown = (await serializeDocToMarkdownChunked(doc)).trim();
+      if (markdown.length > 0) {
+        pages.push(markdown);
+      }
     }
-    const uuid = yMap.get('uuid');
-    if (typeof uuid !== 'string') {
-      continue;
-    }
-    const doc = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment(uuid),
-      schema,
-    );
-    const markdown = (await serializeDocToMarkdownChunked(doc)).trim();
-    if (markdown.length > 0) {
-      frames.push(markdown);
-    }
-  }
-
-  return frames.join('\n\n');
+    return pages.join('\n\n');
+  });
 }
 
 /** Build the markdown body / source path a single file contributes, or null to skip. */
 async function buildFileEntry(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   file: PlannedFile,
 ): Promise<{ entry: VaultFileEntry; isNote: boolean } | null> {
   const relPath = [...file.segments, file.fileName].join('/');
 
-  if (file.node.fileType === 'mcanvas') {
+  if (isCanvasFileType(file.node.fileType)) {
     const body = await noteMarkdownBody(repository, file.node.id);
     return {
       entry: { relPath, text: `${buildFrontmatter(file.node)}${body}\n` },

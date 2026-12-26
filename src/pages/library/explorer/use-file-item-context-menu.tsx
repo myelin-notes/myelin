@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { VersionHistoryDialog } from '@/components/version-history-dialog';
 import type { VFSFileNode } from '@/lib/sync';
 import { TagManageDialog } from '../tag-manage-dialog';
@@ -52,7 +53,7 @@ export function useFileItemContextMenu(
     initialRenaming: options?.initialRenaming,
     initialRenameValue: options?.initialRenameValue,
     onRenameEnd: options?.onRenameEnd,
-    renameReferencesOnRename: node.fileType === 'mcanvas',
+    renameReferencesOnRename: isCanvasFileType(node.fileType),
   });
 
   const templateActions = useTemplateActions(

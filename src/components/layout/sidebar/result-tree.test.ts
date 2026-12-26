@@ -19,7 +19,7 @@ function file(id: string, parentId: string | null): VFSFileNode {
     id,
     name: id,
     type: 'file',
-    fileType: 'mcanvas',
+    fileType: 'myelin',
     parentId,
     tags: [],
     createdAt: 0,

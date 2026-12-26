@@ -259,9 +259,9 @@ export class PageFrameElement
     this.pmEditor = new PageFrameEditorState(
       new PageBinding(document, this.uuid),
       this._noteLinkResolver,
-      async (src) =>
+      async (src, onArrival) =>
         isStoredMedia(src)
-          ? document.resolveMedia(src)
+          ? document.resolveMedia(src, onArrival)
           : ((await resolve?.(src)) ?? null),
       this._uiServices?.ensureCodeOutputCard,
     );

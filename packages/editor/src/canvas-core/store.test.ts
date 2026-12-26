@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DrawableCanvas } from '../drawable-canvas';
 import type { DrawableElement } from '../elements/drawable-element';
 import { getElementDescriptor } from '../elements/element-descriptors';
@@ -10,17 +9,11 @@ import { applyInkStyle, readInkStyle } from '../elements/ink-style';
 import { ShapeElement } from '../elements/shape-element';
 import { catalogs } from '../i18n/messages';
 import { Ruler } from '../ruler';
+import { testDocument, testHost } from '../test/canvas-document';
 import { EraserTool } from '../tools/eraser-tool';
 import { HighlighterTool } from '../tools/highlighter-tool';
 import { PenTool } from '../tools/pen-tool';
-import { CanvasDocument } from './document';
-import { initSync, mediaDigest } from './generated/canvas_wasm.js';
 import { CoreCanvasStore } from './store';
-
-beforeAll(() => {
-  const wasm = new URL('./generated/canvas_wasm_bg.wasm', import.meta.url);
-  initSync({ module: readFileSync(wasm) });
-});
 
 const media = new Map<string, Uint8Array>();
 beforeEach(() => {
@@ -30,19 +23,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 function open(bytes: Uint8Array | null = null) {
-  const document = new CanvasDocument(bytes, {
-    device: 'test',
-    media: {
-      get: (digest) => media.get(digest),
-      put: (data) => {
-        const digest = mediaDigest(data);
-        media.set(digest, data);
-        return digest;
-      },
-      load: async () => null,
-    },
-    measureFormula: () => ({ width: 10, height: 10, top: 0 }),
-  });
+  const document = testDocument(bytes, testHost('test', media));
   const removed: DrawableElement[] = [];
   const store = new CoreCanvasStore({
     document,

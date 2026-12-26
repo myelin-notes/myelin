@@ -1,11 +1,10 @@
+import type { Node as PMNode } from 'prosemirror-model';
 import { describe, expect, it } from 'vitest';
-import {
-  prosemirrorToYXmlFragment,
-  yXmlFragmentToProseMirrorRootNode,
-} from 'y-prosemirror';
-import * as Y from 'yjs';
+import type { CanvasDocument } from '../../canvas-core/document';
+import { ElementType } from '../../elements/element-type';
+import { testDocument } from '../../test/canvas-document';
 import { schema } from '../pm/schema';
-import { writeMarkdownToPageFrameFragment } from './import';
+import { addMarkdownPage, rewritePage, writeMarkdownToPage } from './import';
 import { parseMarkdownToDoc } from './parser';
 import { serializeDocToMarkdown } from './serializer';
 
@@ -53,32 +52,39 @@ describe('document structure markdown', () => {
   });
 });
 
-describe('writeMarkdownToPageFrameFragment over existing content', () => {
-  function styledFrame() {
-    const fragment = new Y.Doc().getXmlFragment('frame');
-    const red = schema.marks.textColor.create({ color: '#f00' });
-    prosemirrorToYXmlFragment(
-      schema.nodes.doc.create(null, [
-        schema.nodes.paragraph.create(null, schema.text('keep me', [red])),
-        schema.nodes.figure.create({ src: '/a.png', width: 0.4 }),
-        schema.nodes.paragraph.create(null, schema.text('old typo')),
-      ]),
-      fragment,
+describe('writeMarkdownToPage over existing content', () => {
+  async function pageOf(document: CanvasDocument, ...blocks: PMNode[]) {
+    const page = await addMarkdownPage(document, '');
+    rewritePage(document, page, schema.nodes.doc.create(null, blocks));
+    return page;
+  }
+
+  const paragraph = (text: string) =>
+    schema.nodes.paragraph.create(null, schema.text(text));
+
+  function styledPage(document: CanvasDocument) {
+    const red = schema.marks.textColor.create({ color: '#ff0000' });
+    return pageOf(
+      document,
+      schema.nodes.paragraph.create(null, schema.text('keep me', [red])),
+      schema.nodes.figure.create({ src: '/a.png', width: 0.4 }),
+      paragraph('old typo'),
     );
-    return fragment;
   }
 
   it('keeps styling on blocks the markdown left unchanged', async () => {
-    const fragment = styledFrame();
+    const document = testDocument();
+    const page = await styledPage(document);
 
-    await writeMarkdownToPageFrameFragment(
+    await writeMarkdownToPage(
+      document,
+      page,
       'keep me\n\n![](/a.png)\n\nfixed typo\n',
-      fragment,
     );
 
-    const doc = yXmlFragmentToProseMirrorRootNode(fragment, schema);
+    const { doc } = document.page(page);
     expect(doc.child(0).child(0).marks[0].type.name).toBe('textColor');
-    expect(doc.child(1).attrs.width).toBe(0.4);
+    expect(doc.child(1).attrs.width).toBeCloseTo(0.4);
     expect(doc.child(2).textContent).toBe('fixed typo');
   });
 
@@ -86,45 +92,45 @@ describe('writeMarkdownToPageFrameFragment over existing content', () => {
     [
       'an insertion above and an edit below',
       'first\n\nnew\n\nkept one\n\nlast edited\n',
+      2,
     ],
-    ['a deletion above and an edit below', 'kept one\n\nlast edited\n'],
+    ['a deletion above and an edit below', 'kept one\n\nlast edited\n', 0],
     [
       'insertions on both sides',
       'first\n\nnew\n\nkept one\n\nnew too\n\nlast\n',
+      2,
     ],
-  ])('keeps ink anchored to an unchanged block between %s', async (_, markdown) => {
-    const ydoc = new Y.Doc();
-    const fragment = ydoc.getXmlFragment('frame');
-    prosemirrorToYXmlFragment(
-      schema.nodes.doc.create(
-        null,
-        ['first', 'kept one', 'last'].map((text) =>
-          schema.nodes.paragraph.create(null, schema.text(text)),
-        ),
-      ),
-      fragment,
+  ])('keeps an element anchored to an unchanged block between %s', async (_, markdown, block) => {
+    const document = testDocument();
+    const page = await pageOf(
+      document,
+      ...['first', 'kept one', 'last'].map(paragraph),
     );
-    // Ink anchors are Yjs relative positions like this one, inside "kept one".
-    const keptText = (fragment.get(1) as Y.XmlElement).get(0) as Y.XmlText;
-    const anchor = Y.createRelativePositionFromTypeIndex(keptText, 2);
+    const id = crypto.randomUUID();
+    document.add(ElementType.LATEX, id, { latex: 'x' });
+    document.edit((core) => {
+      core.anchorToPage(
+        id,
+        page,
+        JSON.stringify({ node: 1, drop: 0 }),
+        0,
+        true,
+      );
+    });
+    expect(document.slots(page)[0].node).toBe(1);
 
-    await writeMarkdownToPageFrameFragment(markdown, fragment);
+    await writeMarkdownToPage(document, page, markdown);
 
-    const resolved = Y.createAbsolutePositionFromRelativePosition(anchor, ydoc);
-    expect(resolved?.type.toString()).toBe('kept one');
-    expect(
-      serializeDocToMarkdown(
-        yXmlFragmentToProseMirrorRootNode(fragment, schema),
-      ),
-    ).toBe(markdown);
+    expect(document.slots(page)[0].node).toBe(block);
+    expect(serializeDocToMarkdown(document.page(page).doc)).toBe(markdown);
   });
 
   it('removes blocks the markdown dropped', async () => {
-    const fragment = styledFrame();
+    const document = testDocument();
+    const page = await styledPage(document);
 
-    await writeMarkdownToPageFrameFragment('keep me\n', fragment);
+    await writeMarkdownToPage(document, page, 'keep me\n');
 
-    const doc = yXmlFragmentToProseMirrorRootNode(fragment, schema);
-    expect(doc.childCount).toBe(1);
+    expect(document.page(page).doc.childCount).toBe(1);
   });
 });

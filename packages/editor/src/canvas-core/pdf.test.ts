@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import {
   getCanvasStyle,
   hasCanvasStyleOverride,
@@ -18,8 +17,7 @@ import { InkElement } from '../elements/ink-element';
 import { PdfElement } from '../elements/pdf';
 import { ShapeElement } from '../elements/shape-element';
 import { openPdfDocument } from '../pdf-renderer';
-import { CanvasDocument } from './document';
-import { initSync, mediaDigest } from './generated/canvas_wasm.js';
+import { testDocument, testHost } from '../test/canvas-document';
 import { CoreCanvasStore } from './store';
 
 vi.mock('../pdf-renderer', async () => ({
@@ -29,11 +27,6 @@ vi.mock('../pdf-renderer', async () => ({
   getPdfPageTexts: vi.fn(async () => ['first', 'second', 'third']),
   openPdfDocument: vi.fn(),
 }));
-
-beforeAll(() => {
-  const wasm = new URL('./generated/canvas_wasm_bg.wasm', import.meta.url);
-  initSync({ module: readFileSync(wasm) });
-});
 
 beforeEach(() => {
   vi.mocked(openPdfDocument).mockResolvedValue({
@@ -46,19 +39,7 @@ const FILE = new Uint8Array([1, 2, 3]);
 const SIZES = [100, 200, 300].map((h) => ({ w: 400, h }));
 
 function open(bytes: Uint8Array | null, files = new Map<string, Uint8Array>()) {
-  const document = new CanvasDocument(bytes, {
-    device: crypto.randomUUID(),
-    media: {
-      get: (digest) => files.get(digest),
-      put: (data) => {
-        const digest = mediaDigest(data);
-        files.set(digest, data);
-        return digest;
-      },
-      load: async (digest) => files.get(digest) ?? null,
-    },
-    measureFormula: () => ({ width: 10, height: 10, top: 0 }),
-  });
+  const document = testDocument(bytes, testHost(crypto.randomUUID(), files));
   const store = new CoreCanvasStore({
     document,
     createElement: (record, uuid) => {

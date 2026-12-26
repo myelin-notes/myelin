@@ -1,16 +1,16 @@
 import * as scoped from 'tauri-plugin-scoped-storage-api';
+import { Canvas, mediaDigest } from '@myelin/editor/canvas-core';
+import { readCanvas } from '@myelin/editor/canvas-core/read';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
 import type {
   NativeDocumentSnapshot,
   NativeDocumentWriteResult,
 } from '@/lib/sync/native-document-target';
-import { processDocumentAsync } from '@/lib/sync/repo/document-worker';
 import { NativeRepository } from '@/lib/sync/repo/native';
 import type { MetadataPatch } from '@/lib/sync/repo/native-operations';
 import { noteContentIndex } from '@/lib/sync/repo/note-content-index';
-import { extractStoredNoteLinks } from '@/lib/sync/repo/note-link-index';
 import {
-  createDocFromBytes,
   createEmptyManifest,
   getStoredFileName,
   type VFSManifest,
@@ -58,13 +58,13 @@ export class TestRepository extends NativeRepository {
 
   override async pullUpdates(
     nodeId: VFSNodeId,
-    stateVector?: Uint8Array | null,
   ): Promise<NativeDocumentSnapshot> {
     const { bytes, revision } = await this.loadFileBytes(nodeId);
-    const result = await processDocumentAsync({ bytes, stateVector });
+    const canvas = new Canvas(bytes ?? undefined, 'test');
     return {
-      update: result.update,
-      stateVector: result.stateVector,
+      // A whole canvas is an update too.
+      update: canvas.encode(),
+      stateVector: canvas.stateVector(),
       revision,
       generation: 'test',
     };
@@ -75,19 +75,39 @@ export class TestRepository extends NativeRepository {
     update: Uint8Array,
   ): Promise<NativeDocumentWriteResult> {
     const { bytes } = await this.loadFileBytes(nodeId);
-    const result = await processDocumentAsync({ bytes, update });
+    const canvas = new Canvas(bytes ?? undefined, 'test');
+    canvas.applyRemote(update);
     const node = await this.getNode(nodeId);
     if (!node || node.type !== 'file') {
       throw new Error('Repository file is missing');
     }
-    const revision = await this.saveFileBytes(node, result.update!);
+    const revision = await this.saveFileBytes(node, canvas.encode());
     await this.onFileSaved(nodeId);
     return {
-      stateVector: result.stateVector,
+      stateVector: canvas.stateVector(),
       revision,
       accepted: true,
-      changed: result.changed,
+      changed: true,
     };
+  }
+
+  override async storeMedia(bytes: Uint8Array): Promise<string> {
+    const digest = mediaDigest(bytes);
+    await getRepositoryTestStorage().writeFile(
+      this.path(`media/${digest}`),
+      bytes,
+    );
+    return digest;
+  }
+
+  override async loadMedia(digest: string): Promise<Uint8Array | null> {
+    const storage = getRepositoryTestStorage();
+    const path = this.path(`media/${digest}`);
+    return (await storage.exists(path)) ? storage.readFile(path) : null;
+  }
+
+  override subscribeData(): () => void {
+    return () => {};
   }
 
   override async flushDocument(): Promise<void> {}
@@ -171,15 +191,17 @@ export class TestRepository extends NativeRepository {
     for (const { node, links: providedLinks } of patch.nodes) {
       // MCP link tests need the links the native engine would derive from saved bytes.
       let links = providedLinks;
-      if (node.type === 'file' && node.fileType === 'mcanvas' && !node.system) {
+      if (
+        node.type === 'file' &&
+        isCanvasFileType(node.fileType) &&
+        !node.system
+      ) {
         const path = this.path(`files/${getStoredFileName(node)}`);
         if (await storage.exists(path)) {
-          const doc = createDocFromBytes(await storage.readFile(path));
-          try {
-            links = extractStoredNoteLinks(doc);
-          } finally {
-            doc.destroy();
-          }
+          links =
+            (await readCanvas(await storage.readFile(path), (document) =>
+              document.noteLinks(),
+            )) ?? [];
         }
       }
       await storage.writeTextFile(
@@ -284,7 +306,7 @@ export class TestRepository extends NativeRepository {
       const node = manifest.nodes[nodeId];
       if (node && node.type === 'file') {
         node.modifiedAt = Date.now();
-        indexable = node.fileType === 'mcanvas' && !node.system;
+        indexable = isCanvasFileType(node.fileType) && !node.system;
       }
     });
     if (indexable) {

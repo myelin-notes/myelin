@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Clock3, ImageIcon, LoaderCircle, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLocale, useMessages } from '@myelin/editor/i18n';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { cn } from '@myelin/editor/utils';
 import { Button } from '@myelin/ui/button';
 import {
@@ -208,7 +209,7 @@ export function VersionHistoryDialog({
           >
             {restoring ? (
               <LoaderCircle className="size-4 animate-spin" />
-            ) : fileType === 'mcanvas' ? (
+            ) : isCanvasFileType(fileType) ? (
               <RotateCcw className="size-4" />
             ) : (
               <ImageIcon className="size-4" />

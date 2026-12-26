@@ -1,9 +1,11 @@
+import type { CanvasDocument } from '@myelin/editor/canvas-core';
 import { ADAPTIVE_INK } from '@myelin/editor/canvas-theme';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import type { Messages } from '@myelin/editor/i18n';
-import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import type { NativeRepository, VFSNodeId } from '@/lib/sync';
+import { buildCanvas } from '@/lib/sync/open-canvas';
 
 type StarterCopy = Messages['onboarding']['starter'];
 
@@ -95,13 +97,13 @@ function buildMarkdown(copy: StarterCopy): string {
 }
 
 function addText(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   text: string,
   offsetY: number,
   fontSize: number,
   boxHeight: number,
 ): void {
-  ydoc.createElementMap(ElementType.TEXT, crypto.randomUUID(), {
+  document.add(ElementType.TEXT, crypto.randomUUID(), {
     offsetX: CANVAS_COLUMN_X,
     offsetY,
     scaleX: 1,
@@ -126,27 +128,26 @@ export async function createStarterCanvasFile(
   strings: Messages,
 ): Promise<VFSNodeId> {
   const copy = strings.onboarding.starter;
-  const ydoc = new YDocManager();
+  const bytes = await buildCanvas(repository, async (document) => {
+    await addMarkdownPage(document, buildMarkdown(copy), {
+      offsetX: FRAME_X,
+      offsetY: FRAME_Y,
+      displayName: copy.frameName,
+    });
 
-  await addMarkdownPageFrameToYDoc(ydoc, buildMarkdown(copy), {
-    offsetX: FRAME_X,
-    offsetY: FRAME_Y,
-    displayName: copy.frameName,
+    addText(document, copy.canvas.heading, FRAME_Y + 16, 30, 48);
+    addText(document, copy.canvas.body, FRAME_Y + 84, 20, 120);
+    addText(document, copy.canvas.latexCaption, FRAME_Y + 236, 18, 40);
+
+    document.add(ElementType.LATEX, crypto.randomUUID(), {
+      offsetX: CANVAS_COLUMN_X,
+      offsetY: FRAME_Y + 296,
+      scaleX: 1,
+      scaleY: 1,
+      latex: CANVAS_LATEX,
+    });
+
+    addText(document, copy.canvas.toolbarHint, FRAME_Y + 404, 18, 80);
   });
-
-  addText(ydoc, copy.canvas.heading, FRAME_Y + 16, 30, 48);
-  addText(ydoc, copy.canvas.body, FRAME_Y + 84, 20, 120);
-  addText(ydoc, copy.canvas.latexCaption, FRAME_Y + 236, 18, 40);
-
-  ydoc.createElementMap(ElementType.LATEX, crypto.randomUUID(), {
-    offsetX: CANVAS_COLUMN_X,
-    offsetY: FRAME_Y + 296,
-    scaleX: 1,
-    scaleY: 1,
-    latex: CANVAS_LATEX,
-  });
-
-  addText(ydoc, copy.canvas.toolbarHint, FRAME_Y + 404, 18, 80);
-
-  return repository.createFile(name, 'mcanvas', null, ydoc.encodeState());
+  return repository.createFile(name, NOTE_FILE_TYPE, null, bytes);
 }

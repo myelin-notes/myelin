@@ -280,8 +280,14 @@ export interface ResolvedMedia {
   revoke: () => void;
 }
 
-/** `null` if the path doesn't point at an existing image/video. */
-export type ResolveMediaSrc = (path: string) => Promise<ResolvedMedia | null>;
+/**
+ * `null` if the path doesn't point at an existing image/video. `onArrival` may be called later if the
+ * file turns up after all.
+ */
+export type ResolveMediaSrc = (
+  path: string,
+  onArrival?: () => void,
+) => Promise<ResolvedMedia | null>;
 
 function isLibraryPath(url: string): boolean {
   return url.startsWith('/') && !url.startsWith('//');
@@ -330,7 +336,12 @@ function renderLibraryMedia(
       return;
     }
     state = 'loading';
-    loading = resolveMedia(url)
+    loading = resolveMedia(url, () => {
+      state = 'idle';
+      if (visible || pinned) {
+        load();
+      }
+    })
       .then((media) => {
         if (!media) {
           // Leave the skeleton showing the raw path so a broken/missing

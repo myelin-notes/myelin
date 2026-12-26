@@ -43,6 +43,7 @@ import type { NoteLinkOpenRequestDetail } from '@myelin/editor/page-frame/pm/mar
 import { usePageFrameAutocomplete } from '@myelin/editor/page-frame/use-page-frame-autocomplete';
 import { PenPresetsProvider } from '@myelin/editor/pen-presets';
 import { getPlatform } from '@myelin/editor/platform';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { regenerateThumbnailNow } from '@myelin/editor/thumbnails';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import { Logger } from '@myelin/shared/logger';
@@ -454,8 +455,8 @@ function CanvasViewInner({
   }, []);
   // A custom canvas color overrides the theme's `bg-page` fill on the surface
   // behind the background pattern.
-  const canvasDoc = engine.drawableCanvas?.ydoc.doc ?? null;
-  const { style: canvasStyle } = useCanvasStyle(canvasDoc);
+  const ownStyle = engine.drawableCanvas?.document.canvasStyle ?? null;
+  const { style: canvasStyle } = useCanvasStyle(ownStyle);
   const surfaceStyle =
     canvasStyle.backgroundColorMode === 'custom'
       ? { backgroundColor: canvasStyle.backgroundColor }
@@ -467,7 +468,11 @@ function CanvasViewInner({
   );
   const openBacklinkSource = useEffectEvent(async (sourceId: VFSNodeId) => {
     await engine.saveBeforeExit();
-    openNote(tabController, { fileType: 'mcanvas', id: sourceId }, undefined);
+    openNote(
+      tabController,
+      { fileType: NOTE_FILE_TYPE, id: sourceId },
+      undefined,
+    );
   });
   const handleOpenBacklinkSource = useCallback((sourceId: VFSNodeId) => {
     void openBacklinkSource(sourceId).catch((error) => {
@@ -583,7 +588,7 @@ function CanvasViewInner({
               </TooltipContent>
             </Tooltip>
           )}
-          <CanvasStyleButton doc={canvasDoc} />
+          <CanvasStyleButton store={ownStyle} />
           <Tooltip>
             <TooltipTrigger
               render={
@@ -612,7 +617,7 @@ function CanvasViewInner({
     onUndo,
     onRedo,
     canvasSearch.openSearch,
-    canvasDoc,
+    ownStyle,
     id,
     engine.ready,
     engine.drawableCanvas,

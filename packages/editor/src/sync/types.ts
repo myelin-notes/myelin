@@ -1,11 +1,11 @@
 export type VFSNodeId = string;
 
 /**
- * `update` holds the Yjs changes needed to bring a local document forward; `stateVector` describes
+ * `update` holds the changes needed to bring a local document forward; `stateVector` describes
  * the remote's known state after that snapshot. `revision` is repository-specific optimistic
  * concurrency metadata, null for backends that don't version documents.
  */
-export interface YjsSyncSnapshot {
+export interface DocumentSnapshot {
   /** Full document contents on initial load, or a diff on pull. */
   update: Uint8Array | null;
   /** Remote state after applying `update`. Used for future diff calculations. */
@@ -15,7 +15,7 @@ export interface YjsSyncSnapshot {
 }
 
 export interface DocumentSource {
-  loadDocument(nodeId: VFSNodeId): Promise<YjsSyncSnapshot>;
+  loadDocument(nodeId: VFSNodeId): Promise<DocumentSnapshot>;
 }
 
 export interface NoteSessionStatus {

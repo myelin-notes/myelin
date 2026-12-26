@@ -1,3 +1,4 @@
+import { readCanvas } from '../../canvas-core/read';
 import { ElementType } from '../../elements/element-type';
 import { normalizePageFrameDisplayName } from '../../elements/page-frame-constants';
 import {
@@ -7,6 +8,7 @@ import {
   unescapeNoteLinkSegment,
 } from '../../note/link-syntax';
 import { parseNoteLinkTarget } from '../../note/link-target';
+import { isCanvasFileType } from '../../sync/repo/file-types';
 import type {
   Repository,
   VFSFileNode,
@@ -14,7 +16,6 @@ import type {
   VFSNodeId,
 } from '../../sync/repo/types';
 import type { DocumentSource } from '../../sync/types';
-import { YDocManager } from '../../ydoc-manager';
 import type { PageFrameAutocompleteItem } from '../pm/autocomplete';
 
 export type NoteLinkResolveSource = Pick<
@@ -126,32 +127,18 @@ async function getNoteLinkPath(
   };
 }
 
-function getPageFrameMetas(update: Uint8Array | null): PageFrameMeta[] {
-  if (!update || update.byteLength === 0) {
-    return [];
-  }
-
-  const ydoc = YDocManager.fromUpdate(update);
-  const metas: PageFrameMeta[] = [];
-
-  for (let i = 0; i < ydoc.elements.length; i++) {
-    const yMap = ydoc.elements.get(i);
-    if (yMap.get('type') !== ElementType.PAGE_FRAME) {
-      continue;
-    }
-
-    const uuid = yMap.get('uuid');
-    if (typeof uuid !== 'string') {
-      continue;
-    }
-
-    metas.push({
-      id: uuid,
-      displayName: normalizePageFrameDisplayName(yMap.get('displayName')),
-    });
-  }
-
-  return metas;
+async function getPageFrameMetas(
+  bytes: Uint8Array | null,
+): Promise<PageFrameMeta[]> {
+  const metas = await readCanvas(bytes, (document) =>
+    document.elements
+      .filter((element) => element.type === ElementType.PAGE_FRAME)
+      .map((element) => ({
+        id: element.id,
+        displayName: normalizePageFrameDisplayName(element.get('displayName')),
+      })),
+  );
+  return metas ?? [];
 }
 
 export async function resolveNoteLinkIdByTitle(
@@ -192,7 +179,7 @@ async function loadFrameMetas(
     return cached;
   }
   const snapshot = await loadDocument(noteId);
-  const metas = getPageFrameMetas(snapshot.update);
+  const metas = await getPageFrameMetas(snapshot.update);
   cache?.set(noteId, metas);
   return metas;
 }
@@ -364,5 +351,5 @@ async function searchNoteLinkPageFrameAutocompleteItems(
 }
 
 export function isCanvasNote(node: VFSNode | null): node is VFSFileNode {
-  return node?.type === 'file' && node.fileType === 'mcanvas';
+  return node?.type === 'file' && isCanvasFileType(node.fileType);
 }

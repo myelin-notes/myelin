@@ -1,5 +1,6 @@
 import { ChevronRight, LayoutTemplate } from 'lucide-react';
 import { useMessages } from '@myelin/editor/i18n';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { cn } from '@myelin/editor/utils';
 import { ContextMenu, ContextMenuTrigger } from '@myelin/ui/context-menu';
 import { openNote } from '@/lib/note/navigation';
@@ -178,7 +179,7 @@ export function SidebarFolderRow({
             onNewTemplate={() =>
               onNewFile(
                 strings.library.createNew.untitledCanvas,
-                'mcanvas',
+                NOTE_FILE_TYPE,
                 null,
               )
             }

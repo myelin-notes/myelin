@@ -17,7 +17,7 @@ describe('searchNodes index cache', () => {
   it('reflects a rename after the index was already built for a prior query', async () => {
     const repository = new TestRepository('repositories/search-cache-rename');
     await repository.initialize();
-    const fileId = await repository.createFile('Alpha', 'mcanvas', null);
+    const fileId = await repository.createFile('Alpha', 'myelin', null);
 
     // Populate the cache, then rename and confirm the stale name is gone.
     expect(await ids(repository, 'Alpha')).toEqual([fileId]);
@@ -30,11 +30,11 @@ describe('searchNodes index cache', () => {
   it('reflects newly created and deleted nodes across cached queries', async () => {
     const repository = new TestRepository('repositories/search-cache-crud');
     await repository.initialize();
-    const alpha = await repository.createFile('Alpha', 'mcanvas', null);
+    const alpha = await repository.createFile('Alpha', 'myelin', null);
 
     expect(await ids(repository, 'Alpha')).toEqual([alpha]);
 
-    const alphaTwo = await repository.createFile('Alpha two', 'mcanvas', null);
+    const alphaTwo = await repository.createFile('Alpha two', 'myelin', null);
     expect((await ids(repository, 'Alpha')).sort()).toEqual(
       [alpha, alphaTwo].sort(),
     );

@@ -40,7 +40,7 @@ function file(
     id,
     name,
     type: 'file',
-    fileType: 'mcanvas',
+    fileType: 'myelin',
     parentId,
     tags,
     createdAt: 1,
@@ -166,7 +166,7 @@ class TestExplorerRepository implements ExplorerRepository {
 
 function createModel(repository: TestExplorerRepository): ExplorerModel {
   return new ExplorerModel(repository, (name, parentId) =>
-    repository.createFile(name, 'mcanvas', parentId),
+    repository.createFile(name, 'myelin', parentId),
   );
 }
 
@@ -228,7 +228,7 @@ describe('ExplorerModel', () => {
       const createdFile = await model.createFile(
         configuration.folderId,
         'Untitled Canvas',
-        'mcanvas',
+        'myelin',
         { locale: 'en' },
       );
       expect(createdFolder.parentId).toBe(configuration.folderId);
@@ -253,17 +253,17 @@ describe('ExplorerModel', () => {
         repository,
         (name, parentId, templateId) => {
           templateIds.push(templateId);
-          return repository.createFile(name, 'mcanvas', parentId);
+          return repository.createFile(name, 'myelin', parentId);
         },
       );
 
-      const inFolder = await model.createFile('daily', 'Untitled', 'mcanvas', {
+      const inFolder = await model.createFile('daily', 'Untitled', 'myelin', {
         locale: 'en',
       });
-      const inSub = await model.createFile('sub', 'Untitled', 'mcanvas', {
+      const inSub = await model.createFile('sub', 'Untitled', 'myelin', {
         locale: 'en',
       });
-      const blank = await model.createFile('daily', 'Untitled', 'mcanvas', {
+      const blank = await model.createFile('daily', 'Untitled', 'myelin', {
         locale: 'en',
         templateId: null,
       });

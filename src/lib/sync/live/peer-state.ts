@@ -1,4 +1,4 @@
-import type { PeerMode, SyncMessage } from './protocol';
+import type { PeerControlMessage, PeerMode } from './protocol';
 
 export interface ConnectedPeer {
   peerId: string;
@@ -29,11 +29,7 @@ export class PeerState {
     private readonly localMode: PeerMode,
   ) {}
 
-  public applyMessage(message: SyncMessage, now: number): boolean {
-    if (message.type !== 'peer') {
-      return false;
-    }
-
+  public applyMessage(message: PeerControlMessage, now: number): boolean {
     if (message.peerId === this.localPeerId) {
       return false;
     }

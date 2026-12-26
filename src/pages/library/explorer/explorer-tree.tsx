@@ -12,6 +12,7 @@ import { Import, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { VirtualList } from '@myelin/editor/components/virtual-list';
 import { useLocale, useMessages } from '@myelin/editor/i18n';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { cn } from '@myelin/editor/utils';
 import { Logger } from '@myelin/shared/logger';
 import { Button } from '@myelin/ui/button';
@@ -231,13 +232,13 @@ export function ExplorerTree({
     void (async () => {
       const rootId = await repository.ensureTemplatesRoot();
       if (rootId === currentFolderId) {
-        await startNewFile(title, 'mcanvas', null);
+        await startNewFile(title, NOTE_FILE_TYPE, null);
         return;
       }
       const { node, renameValue } = await explorer.createFile(
         rootId,
         title,
-        'mcanvas',
+        NOTE_FILE_TYPE,
         { templateId: null, locale },
       );
       setRenamingNewId(node.id);

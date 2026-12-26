@@ -54,7 +54,7 @@ describe('repository readiness', () => {
     });
 
     await expect(
-      repository.createFile('Untitled Canvas', 'mcanvas', null),
+      repository.createFile('Untitled Canvas', 'myelin', null),
     ).rejects.toBeInstanceOf(RepositorySetupIncompleteError);
   });
 });

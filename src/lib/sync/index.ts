@@ -21,8 +21,6 @@ export type {
   PeerControlMessage,
   PeerMessageKind,
   PeerMode,
-  SyncMessage,
-  YjsUpdateMessage,
 } from './live/protocol';
 export {
   DEFAULT_GOOGLE_DRIVE_FOLDER_NAME,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, Focus, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { Messages } from '@myelin/editor/i18n';
 import { useMessages } from '@myelin/editor/i18n';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
 import { openNote } from '@/lib/note/navigation';
 import { useRepository, type VFSNodeId } from '@/lib/sync';
@@ -194,7 +195,11 @@ export function GraphPage() {
       if (!node) {
         return;
       }
-      openNote(tabController, { fileType: 'mcanvas', id: node.id }, node.name);
+      openNote(
+        tabController,
+        { fileType: NOTE_FILE_TYPE, id: node.id },
+        node.name,
+      );
     },
     [tabController],
   );

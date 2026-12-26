@@ -1,7 +1,9 @@
-import * as Y from 'yjs';
-import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
+import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
 import { getPdfPageSizes } from '@myelin/editor/pdf-renderer';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import {
+  isCanvasFileType,
+  NOTE_FILE_TYPE,
+} from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
 import type { PickedFolder } from '@/lib/folder-picker';
 import { createFolderReader, type FolderReader } from '@/lib/folder-reader';
@@ -11,6 +13,7 @@ import {
   type NativeRepository,
   type VFSNodeId,
 } from '@/lib/sync';
+import { buildCanvas } from '@/lib/sync/open-canvas';
 import type { ImportProgress } from './dialog';
 import { importStoragePath } from './files';
 import {
@@ -20,7 +23,7 @@ import {
   getPathBasename,
 } from './import-tree';
 import { MARKDOWN_EXTENSION_RE } from './markdown';
-import { addPdfElementToYDoc, PDF_EXTENSION_RE } from './pdf';
+import { addPdfElement, PDF_EXTENSION_RE } from './pdf';
 
 const logger = new Logger('ObsidianVaultImport');
 
@@ -258,7 +261,7 @@ function getImportFile(
   }
 
   const fileType = getFileTypeForName(fileName);
-  if (fileType && fileType !== 'mcanvas') {
+  if (fileType && !isCanvasFileType(fileType)) {
     return {
       kind: 'storage',
       sourcePath,
@@ -406,19 +409,10 @@ async function writeMarkdownFile({
     await repository.setTags(file.nodeId, parsedMarkdown.tags);
   }
 
-  const ydoc = new YDocManager();
-  try {
-    await addMarkdownPageFrameToYDoc(ydoc, parsedMarkdown.body, {
-      resolveNoteLinkId,
-    });
-    ydoc.sweepOrphanPageFrameFragments();
-    await repository.writeFileBytes(
-      file.nodeId,
-      Y.encodeStateAsUpdate(ydoc.doc),
-    );
-  } finally {
-    ydoc.doc.destroy();
-  }
+  const bytes = await buildCanvas(repository, async (document) => {
+    await addMarkdownPage(document, parsedMarkdown.body, { resolveNoteLinkId });
+  });
+  await repository.writeFileBytes(file.nodeId, bytes);
 }
 
 async function importPdfVaultFile({
@@ -434,18 +428,15 @@ async function importPdfVaultFile({
 }): Promise<void> {
   const bytes = await reader.readFile(file.sourcePath);
   const pageSizes = await getPdfPageSizes(bytes);
-  const ydoc = new YDocManager();
-  try {
-    addPdfElementToYDoc(ydoc, bytes, file.name, pageSizes);
-    await repository.createFile(
-      getPdfCanvasName(file.name),
-      'mcanvas',
-      parentId,
-      Y.encodeStateAsUpdate(ydoc.doc),
-    );
-  } finally {
-    ydoc.doc.destroy();
-  }
+  const canvas = await buildCanvas(repository, (document) => {
+    addPdfElement(document, bytes, file.name, pageSizes);
+  });
+  await repository.createFile(
+    getPdfCanvasName(file.name),
+    NOTE_FILE_TYPE,
+    parentId,
+    canvas,
+  );
 }
 
 async function importStorageVaultFile({
@@ -507,7 +498,7 @@ export async function importObsidianVault({
       for (const file of markdownFiles) {
         file.nodeId = await repository.createFile(
           file.noteName,
-          'mcanvas',
+          NOTE_FILE_TYPE,
           getImportParentId(root, folderIds, file.folderPath),
         );
       }
