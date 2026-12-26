@@ -725,6 +725,7 @@ name = "canvas-wasm"
 version = "0.0.0"
 dependencies = [
  "myelin-core",
+ "serde",
  "serde_json",
  "uuid",
  "wasm-bindgen",

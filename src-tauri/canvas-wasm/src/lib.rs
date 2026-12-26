@@ -2,6 +2,7 @@ mod blocks;
 mod changes;
 mod edits;
 mod outline;
+mod pages;
 mod pen;
 
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,7 @@ pub struct Canvas {
     doc: Document,
     unsent: Arc<Mutex<Vec<Vec<u8>>>>,
     seen: changes::Seen,
+    pages: pages::SeenPages,
 }
 
 #[wasm_bindgen]
@@ -35,6 +37,7 @@ impl Canvas {
             doc,
             unsent,
             seen: Default::default(),
+            pages: Default::default(),
         })
     }
 
