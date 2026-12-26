@@ -398,9 +398,10 @@ fn body(doc: &Document, block: &Block) -> Value {
         BlockKind::Latex { src, color } => {
             json!({ "kind": "latex", "source": src, "color": color })
         }
-        BlockKind::Pdf { blob, .. } => json!({
+        BlockKind::Pdf { blob, pages } => json!({
             "kind": "pdf",
             "blob": &**blob,
+            "sourceSizes": pages,
             "fileName": doc.pdf_file_name(block.id),
             "horizontal": doc.pdf_horizontal(block.id),
             "pages": doc.pdf_pages(block.id).map(|pages| {

@@ -106,6 +106,8 @@ export type CanvasBlockBody =
       blob: string;
       fileName: string | null;
       horizontal: boolean;
+      /** Every page of the file, shown or not. The widest one spans the rect at scale 1. */
+      sourceSizes: Point[];
       /** `sourceIndex` is null for an inserted blank page. */
       pages: { id: Id; sourceIndex: number | null; size: Point }[] | null;
     }
