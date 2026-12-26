@@ -1,5 +1,6 @@
 import { ElementType } from '@myelin/editor/elements/element-type';
 import { StrokeElement } from '@myelin/editor/elements/stroke-element';
+import { YElementRecord } from '@myelin/editor/y-element-record';
 import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import type { NativeRepository, VFSNodeId } from '@/lib/sync';
 import { HandwritingIndex } from '@/pages/canvas/search/handwriting';
@@ -24,7 +25,7 @@ export async function readMcpInk(
         color: 'black',
         size: 12,
       });
-      stroke.bindToYMap(yMap);
+      stroke.bindRecord(new YElementRecord(yMap));
       strokes.push(stroke);
     }
   }

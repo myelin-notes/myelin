@@ -5,6 +5,7 @@ import { ElementType, isBackgroundElement } from '../elements/element-type';
 import { PageFrameElement } from '../elements/page-frame-element';
 import { TextElement } from '../elements/text/element';
 import type { VFSNodeId } from '../sync/types';
+import { yMapOf } from '../y-element-record';
 import {
   cloneYMap,
   copyXmlFragmentInto,
@@ -71,7 +72,8 @@ export class DrawableCanvasClipboardAdapter implements CanvasClipboardPort {
     }
 
     const items = canvas.getSelectedElements().flatMap((element) => {
-      if (!element.yMap) {
+      const yMap = yMapOf(element.record);
+      if (!yMap) {
         return [];
       }
 
@@ -80,7 +82,7 @@ export class DrawableCanvasClipboardAdapter implements CanvasClipboardPort {
           uuid: element.uuid,
           type: element.type,
           bounds: rectFromDomRect(element.boundingBox),
-          yMap: element.yMap,
+          yMap,
           offset: { ...element.offset },
           scale: { ...element.scale },
           pageFrameFragment:

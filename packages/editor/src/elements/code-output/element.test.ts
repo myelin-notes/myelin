@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { codeRunStore } from '../../page-frame/pm/code-block/run-store';
+import { YElementRecord } from '../../y-element-record';
 import { YDocManager } from '../../ydoc-manager';
 import { ElementType } from '../element-type';
 import { CodeOutputElement } from './element';
@@ -17,9 +18,11 @@ function finishRun(text: string): void {
 
 function createCard(ydoc: YDocManager): CodeOutputElement {
   const card = new CodeOutputElement('card', 'frame', 'block');
-  const { savedOutput: _, ...legacyProps } = card.getYMapProps();
-  card.bindToYMap(
-    ydoc.createElementMap(ElementType.CODE_OUTPUT, 'card', legacyProps),
+  const { savedOutput: _, ...legacyProps } = card.initialFields();
+  card.bindRecord(
+    new YElementRecord(
+      ydoc.createElementMap(ElementType.CODE_OUTPUT, 'card', legacyProps),
+    ),
   );
   return card;
 }
@@ -37,11 +40,11 @@ describe('CodeOutputElement detach', () => {
     const reloadedDoc = new YDocManager();
     reloadedDoc.applyUpdate(ydoc.encodeState());
     const reloaded = new CodeOutputElement('card');
-    reloaded.bindToYMap(reloadedDoc.elements.get(0));
+    reloaded.bindRecord(new YElementRecord(reloadedDoc.elements.get(0)));
 
     for (const element of [card, reloaded]) {
       expect(element.blockId).toBe('');
-      expect(element.getYMapProps().savedOutput).toMatchObject({
+      expect(element.initialFields().savedOutput).toMatchObject({
         language: 'python',
         items: [{ text: 'first' }],
         result: { exitCode: 0 },
@@ -56,10 +59,10 @@ describe('CodeOutputElement detach', () => {
     ydoc.undoManager.stopCapturing();
     ydoc.transact(() => card.detachFromBlock());
     ydoc.undoManager.undo();
-    card.syncFromYMap(['frameUuid', 'blockId', 'detached', 'savedOutput']);
+    card.syncFromRecord(['frameUuid', 'blockId', 'detached', 'savedOutput']);
 
     expect(card.blockId).toBe('block');
     expect(card.frameUuid).toBe('frame');
-    expect(card.getYMapProps().savedOutput).toBeNull();
+    expect(card.initialFields().savedOutput).toBeNull();
   });
 });

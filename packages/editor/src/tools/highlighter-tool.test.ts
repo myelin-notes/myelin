@@ -5,6 +5,7 @@ import { ShapeElement } from '../elements/shape-element';
 import { StrokeElement } from '../elements/stroke-element';
 import { catalogs } from '../i18n/messages';
 import { Ruler } from '../ruler';
+import { YElementRecord, yMapOf } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { HighlighterTool } from './highlighter-tool';
 
@@ -44,8 +45,9 @@ function makeCanvas() {
   let n = 0;
 
   const removeElement = vi.fn((el: DrawableElement) => {
-    if (el.yMap) {
-      ydoc.removeElementMap(el.yMap);
+    const yMap = yMapOf(el.record);
+    if (yMap) {
+      ydoc.removeElementMap(yMap);
     }
   });
   const transact = vi.fn((fn: () => void) => {
@@ -60,10 +62,10 @@ function makeCanvas() {
         offsetY: el.offset.y,
         scaleX: el.scale.x,
         scaleY: el.scale.y,
-        ...el.getYMapProps(),
+        ...el.initialFields(),
       };
       const yMap = ydoc.createElementMap(el.type, el.uuid, props);
-      el.bindToYMap(yMap);
+      el.bindRecord(new YElementRecord(yMap));
       created.push(el);
       return el;
     },

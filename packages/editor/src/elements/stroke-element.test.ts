@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { ElementType } from './element-type';
 import {
@@ -35,20 +36,20 @@ describe('StrokeElement points', () => {
       offsetY: 0,
       scaleX: 1,
       scaleY: 1,
-      ...s.getYMapProps(),
+      ...s.initialFields(),
     });
 
     // Stored as one plain array value, not a Y.Array of 3N items.
     expect(Array.isArray(yMap.get('points'))).toBe(true);
 
-    s.bindToYMap(yMap);
+    s.bindRecord(new YElementRecord(yMap));
     s.commit();
 
     const reloaded = new StrokeElement('s2', [], false, {
       color: 'x',
       size: 1,
     });
-    reloaded.bindToYMap(yMap);
+    reloaded.bindRecord(new YElementRecord(yMap));
     expect(reloaded.xyPoints).toEqual([
       [0, 0],
       [100, 0],
@@ -81,10 +82,10 @@ describe('StrokeElement points', () => {
       offsetY: 0,
       scaleX: 1,
       scaleY: 1,
-      ...s.getYMapProps(),
+      ...s.initialFields(),
     });
     // Bound before the sensor is detected, as the pen tool binds on pointerdown.
-    s.bindToYMap(yMap);
+    s.bindRecord(new YElementRecord(yMap));
     expect(yMap.get('hasPressure')).toBe(false);
 
     s.addPoint(0, 0, 0.3);
@@ -107,9 +108,9 @@ describe('StrokeElement points', () => {
       offsetY: 0,
       scaleX: 1,
       scaleY: 1,
-      ...s.getYMapProps(),
+      ...s.initialFields(),
     });
-    s.bindToYMap(yMap);
+    s.bindRecord(new YElementRecord(yMap));
 
     s.replacePoints([0, 0, 0.2, 20, 0, 0.6]);
 

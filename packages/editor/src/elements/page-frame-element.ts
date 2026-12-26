@@ -12,6 +12,7 @@ import { trackEvent } from '@myelin/shared/analytics';
 import { getCanvasPalette } from '../canvas-theme';
 import type { ChromeMenuItem } from '../chrome-menu';
 import type { DrawableCanvas } from '../drawable-canvas';
+import type { ElementRecord } from '../element-record';
 import type {
   ExportOptions,
   ExportResult,
@@ -212,7 +213,7 @@ export class PageFrameElement
     if (newWidth !== this._pageWidth) {
       this._pageWidth = newWidth;
       this._pagePreset = null;
-      this.syncToYMap({ pageWidth: newWidth, pagePreset: null });
+      this.writeFields({ pageWidth: newWidth, pagePreset: null });
     }
 
     // _scale stays at 1, so re-derive offset without a scale multiplier.
@@ -223,7 +224,7 @@ export class PageFrameElement
     this.setOffset(newOffsetX, originalOffset.y);
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       displayName: this._displayName,
       pageWidth: this._pageWidth,
@@ -252,9 +253,9 @@ export class PageFrameElement
     return this._yXmlFragment;
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       displayName: (v) => {
         this._displayName = normalizePageFrameDisplayName(v);
       },
@@ -323,7 +324,7 @@ export class PageFrameElement
       return;
     }
     this._displayName = next;
-    this.syncToYMap({ displayName: next });
+    this.writeFields({ displayName: next });
     this._onDisplayNameRenamed?.(this.uuid, next, previous);
   }
   public setPageLayout(pageLayout: PageFrameLayout): void {
@@ -331,7 +332,7 @@ export class PageFrameElement
       return;
     }
     this._pageLayout = pageLayout;
-    this.syncToYMap({ pageLayout });
+    this.writeFields({ pageLayout });
   }
   /** `null` keeps the current size and unlocks drag-resizing. */
   public setPagePreset(preset: PagePreset | null): void {
@@ -340,7 +341,7 @@ export class PageFrameElement
     }
     if (preset === null) {
       this._pagePreset = null;
-      this.syncToYMap({ pagePreset: null });
+      this.writeFields({ pagePreset: null });
       this.onRedrawNeeded?.();
       return;
     }
@@ -351,7 +352,7 @@ export class PageFrameElement
     this._pageWidth = width;
     this._pageHeight = height;
     this._pageMargin = pageMargin;
-    this.syncToYMap({
+    this.writeFields({
       pagePreset: preset,
       pageWidth: width,
       pageHeight: height,
@@ -366,12 +367,12 @@ export class PageFrameElement
       return;
     }
     this._pageMargin = next;
-    this.syncToYMap({ pageMargin: next });
+    this.writeFields({ pageMargin: next });
     this.onRedrawNeeded?.();
   }
   public setShowPageNumbers(show: boolean): void {
     this._showPageNumbers = show;
-    this.syncToYMap({ showPageNumbers: show });
+    this.writeFields({ showPageNumbers: show });
     this.onRedrawNeeded?.();
   }
   public setLineSpacing(spacing: LineSpacing): void {
@@ -379,7 +380,7 @@ export class PageFrameElement
       return;
     }
     this._lineSpacing = spacing;
-    this.syncToYMap({ lineSpacing: spacing });
+    this.writeFields({ lineSpacing: spacing });
     this.onRedrawNeeded?.();
   }
   public get numPages(): number {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type * as Y from 'yjs';
 import { CanvasDocumentBinding } from '../canvas-document-binding';
 import { parseCssColor } from '../pdf-export/color';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { applyInkStyle, readInkStyle } from './ink-style';
 import { ShapeElement } from './shape-element';
@@ -14,7 +15,8 @@ function createBinding(ydoc: YDocManager) {
   const binding = new CanvasDocumentBinding({
     ydoc,
     createElementFromYMap: (_yMap: Y.Map<unknown>) => null,
-    initializeElement: (element, yMap) => element.bindToYMap(yMap),
+    initializeElement: (element, yMap) =>
+      element.bindRecord(new YElementRecord(yMap)),
     onChange: () => {},
     onRemoteChange: () => {},
     onElementRemoved: () => {},
@@ -57,7 +59,7 @@ describe('ink style', () => {
 
     applyInkStyle([stroke], { thickness: 24 });
 
-    expect(stroke.yMap?.get('size')).toBe(24);
+    expect(stroke.record?.get('size')).toBe(24);
     expect(stroke.localBoundingBox.height).toBeGreaterThan(height * 2);
   });
 

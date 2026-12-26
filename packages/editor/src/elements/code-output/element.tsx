@@ -1,10 +1,10 @@
 import { Unplug as DetachIcon } from 'lucide-react';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import type * as Y from 'yjs';
 import { getCanvasPalette } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { DrawableCanvas, Vector2 } from '../../drawable-canvas';
+import type { ElementRecord } from '../../element-record';
 import type { Messages } from '../../i18n/messages';
 import {
   type CodeRunOutput,
@@ -117,19 +117,19 @@ export class CodeOutputElement extends SizedCardElement {
     return this._blockId;
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       frameUuid: this._frameUuid,
       blockId: this._blockId,
       detached: this._detached,
       savedOutput: this._savedOutput,
-      ...this.sizeYMapProps(),
+      ...this.sizeFields(),
     };
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       frameUuid: (v) => {
         this._frameUuid = typeof v === 'string' ? v : '';
         this._anchorEditorDom = null;
@@ -148,14 +148,14 @@ export class CodeOutputElement extends SizedCardElement {
         this.render();
       },
     });
-    this.bindSizeYFields(yMap);
+    this.bindSizeFields(record);
   }
 
-  public override syncFromYMap(keys: Iterable<string>): void {
+  public override syncFromRecord(keys: Iterable<string>): void {
     const changed = [...keys];
-    super.syncFromYMap(changed);
+    super.syncFromRecord(changed);
     // Undoing a detach on a card created without the key deletes it.
-    if (changed.includes('savedOutput') && !this.yMap?.has('savedOutput')) {
+    if (changed.includes('savedOutput') && !this.record?.has('savedOutput')) {
       this._savedOutput = null;
       this.render();
     }
@@ -204,7 +204,7 @@ export class CodeOutputElement extends SizedCardElement {
     this._anchorBlockDom = null;
     this._anchorWorldRect = null;
     this._detached = true;
-    this.syncToYMap({
+    this.writeFields({
       frameUuid: '',
       blockId: '',
       detached: true,
@@ -231,7 +231,7 @@ export class CodeOutputElement extends SizedCardElement {
     super.translate(dx, dy);
     if (!this._detached && (dx !== 0 || dy !== 0)) {
       this._detached = true;
-      this.syncToYMap({ detached: true });
+      this.writeFields({ detached: true });
     }
   }
 

@@ -2,8 +2,8 @@ import {
   Crop as CropIcon,
   ExternalLink as ExternalLinkIcon,
 } from 'lucide-react';
-import type * as Y from 'yjs';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
+import type { ElementRecord } from '../element-record';
 import { rotateVector } from '../geometry';
 import type { Messages } from '../i18n/messages';
 import type { PdfHarvestContext } from '../pdf-export/harvest';
@@ -57,7 +57,7 @@ export class ImageElement extends AnchorableElement {
     super(uuid, ElementType.IMAGE);
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       naturalWidth: this._naturalWidth,
       naturalHeight: this._naturalHeight,
@@ -68,9 +68,9 @@ export class ImageElement extends AnchorableElement {
     };
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       naturalWidth: (v) => {
         this._naturalWidth = v as number;
       },
@@ -169,7 +169,7 @@ export class ImageElement extends AnchorableElement {
     this._cropH = this._naturalHeight;
     this._sourceUrl = sourceUrl ?? null;
     this.updateBox();
-    this.syncToYMap({
+    this.writeFields({
       imageData: new Uint8Array(data),
       ...(sourceUrl ? { sourceUrl } : {}),
       naturalWidth: this._naturalWidth,
@@ -350,7 +350,7 @@ export class ImageElement extends AnchorableElement {
       this._cropW = snap.cropW;
       this._cropH = snap.cropH;
       this.updateBox();
-      this.syncToYMap({
+      this.writeFields({
         cropX: snap.cropX,
         cropY: snap.cropY,
         cropW: snap.cropW,
@@ -513,7 +513,7 @@ export class ImageElement extends AnchorableElement {
     this._cropW = newCw;
     this._cropH = newCh;
     this.updateBox();
-    this.syncToYMap({
+    this.writeFields({
       cropX: newCx,
       cropY: newCy,
       cropW: newCw,

@@ -9,6 +9,7 @@ import { ShapeElement } from '../elements/shape-element';
 import { catalogs } from '../i18n/messages';
 import { SelectionController } from '../selection-controller';
 import { CollisionHelper } from '../utils/collision-helper';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { SelectTool } from './select-tool';
 import { setToolOption } from './tool';
@@ -58,7 +59,7 @@ function makeImageElement(
     cropH: 80,
   });
   const image = new ImageElement(uuid);
-  image.bindToYMap(yMap);
+  image.bindRecord(new YElementRecord(yMap));
   (image as unknown as { _bitmap: ImageBitmap | null })._bitmap =
     {} as ImageBitmap;
   return { image, ydoc };
@@ -77,7 +78,7 @@ function makePageFrame(uuid = 'frame-uuid', offsetX = 0, offsetY = 0) {
     pageLayout: 'vertical',
   });
   const frame = new PageFrameElement(uuid);
-  frame.bindToYMap(yMap);
+  frame.bindRecord(new YElementRecord(yMap));
   return frame;
 }
 
@@ -93,9 +94,9 @@ function makeShape() {
     offsetY: 0,
     scaleX: 1,
     scaleY: 1,
-    ...shape.getYMapProps(),
+    ...shape.initialFields(),
   });
-  shape.bindToYMap(yMap);
+  shape.bindRecord(new YElementRecord(yMap));
   return { shape, yMap };
 }
 
@@ -701,7 +702,7 @@ describe('SelectTool rotation', () => {
     expect(center.y).toBeCloseTo(40);
 
     ydoc.undoManager.undo();
-    image.syncFromYMap(['rotation', 'offsetX', 'offsetY']);
+    image.syncFromRecord(['rotation', 'offsetX', 'offsetY']);
     expect(image.rotation).toBe(0);
     expect(image.offset).toEqual({ x: 0, y: 0 });
   });
@@ -820,7 +821,7 @@ describe('SelectTool rotation', () => {
 
       ydoc.undoManager.undo();
       for (const image of [a, b]) {
-        image.syncFromYMap(['rotation', 'offsetX', 'offsetY']);
+        image.syncFromRecord(['rotation', 'offsetX', 'offsetY']);
         expect(image.rotation).toBe(0);
       }
       expect(a.offset).toEqual({ x: 0, y: 0 });

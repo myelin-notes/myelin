@@ -1,13 +1,16 @@
 import type { LucideIcon } from 'lucide-react';
-import type * as Y from 'yjs';
 import { getCanvasPalette } from '../canvas-theme';
 import type { CanvasViewport } from '../canvas-viewport';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
+import {
+  applyFields,
+  type ElementRecord,
+  type FieldSetters,
+} from '../element-record';
 import { rotateVector } from '../geometry';
 import type { Messages } from '../i18n/messages';
 import type { PdfHarvestContext } from '../pdf-export/harvest';
 import { CollisionHelper } from '../utils/collision-helper';
-import { applyYFields, writeYMap, type YFieldMap } from '../y-fields';
 import type { SyncOrigin, YDocManager } from '../ydoc-manager';
 import type { CanvasElementContext } from './canvas-element-context';
 import { type ElementType, isBackgroundElement } from './element-type';
@@ -398,18 +401,17 @@ export abstract class DrawableElement {
    */
   public onRedrawNeeded?: () => void;
 
-  /** Yjs backing map — set after element is bound to a Y.Doc. */
-  protected _yMap: Y.Map<unknown> | null = null;
-  private _yFields: YFieldMap = {};
+  /** Set once the element is in a document. */
+  protected _record: ElementRecord | null = null;
+  private _setters: FieldSetters = {};
 
   protected constructor(
-    // Keys element-owned Yjs state such as page-frame ProseMirror fragments.
     public readonly uuid: string,
     public readonly type: ElementType,
   ) {}
 
-  public get yMap(): Y.Map<unknown> | null {
-    return this._yMap;
+  public get record(): ElementRecord | null {
+    return this._record;
   }
 
   public get offset(): Vector2 {
@@ -422,11 +424,11 @@ export abstract class DrawableElement {
     return this._rotation;
   }
 
-  // Future remote changes arrive via syncFromYMap.
-  public bindToYMap(yMap: Y.Map<unknown>): void {
-    this._yMap = yMap;
-    this._yFields = {};
-    this.bindYFields(yMap, {
+  // Later changes that this element did not make arrive through syncFromRecord.
+  public bindRecord(record: ElementRecord): void {
+    this._record = record;
+    this._setters = {};
+    this.bindFields(record, {
       offsetX: (v) => {
         this._offset.x = v as number;
       },
@@ -454,19 +456,19 @@ export abstract class DrawableElement {
     });
   }
 
-  protected bindYFields(yMap: Y.Map<unknown>, fields: YFieldMap): void {
-    Object.assign(this._yFields, fields);
-    applyYFields(yMap, fields);
+  protected bindFields(record: ElementRecord, setters: FieldSetters): void {
+    Object.assign(this._setters, setters);
+    applyFields(record, setters);
   }
 
-  /** Apply changed Y.Map fields after the canvas observes a remote update. */
-  public syncFromYMap(keys: Iterable<string>): void {
-    if (this._yMap) {
+  /** Reads fields that changed in the document other than through this element. */
+  public syncFromRecord(keys: Iterable<string>): void {
+    if (this._record) {
       const changedKeys = Array.from(keys);
-      applyYFields(this._yMap, this._yFields, changedKeys);
+      applyFields(this._record, this._setters, changedKeys);
       if (
         changedKeys.includes('locked') &&
-        this._yMap.get('locked') === undefined &&
+        this._record.get('locked') === undefined &&
         this._locked
       ) {
         this._locked = false;
@@ -475,21 +477,19 @@ export abstract class DrawableElement {
       // Undoing an element's first rotation deletes the key rather than writing 0.
       if (
         changedKeys.includes('rotation') &&
-        this._yMap.get('rotation') === undefined
+        this._record.get('rotation') === undefined
       ) {
         this._rotation = 0;
       }
     }
   }
 
-  /** Write key-value pairs to the backing Y.Map in a single transaction. */
-  protected syncToYMap(
+  /** Stores the fields together; does nothing before the element is in a document. */
+  protected writeFields(
     updates: Record<string, unknown>,
     origin?: SyncOrigin,
   ): void {
-    if (this._yMap) {
-      writeYMap(this._yMap, updates, origin);
-    }
+    this._record?.write(updates, origin);
   }
 
   public translate(dx: number, dy: number) {
@@ -501,21 +501,21 @@ export abstract class DrawableElement {
 
   public setOffset(x: number, y: number) {
     this._offset = { x, y };
-    this.syncToYMap({ offsetX: x, offsetY: y });
+    this.writeFields({ offsetX: x, offsetY: y });
     this.onTransformChanged?.();
   }
 
   public setScale(x: number, y: number) {
     this._scale = { x, y };
     this.updateBoundingBox();
-    this.syncToYMap({ scaleX: x, scaleY: y });
+    this.writeFields({ scaleX: x, scaleY: y });
     this.onTransformChanged?.();
   }
 
   // Turns about the local origin, so `offset` is unchanged. Callers pivoting elsewhere re-translate.
   public setRotation(rotation: number) {
     this._rotation = rotation;
-    this.syncToYMap({ rotation });
+    this.writeFields({ rotation });
     this.onTransformChanged?.();
   }
 
@@ -562,7 +562,7 @@ export abstract class DrawableElement {
       return;
     }
     this._locked = locked;
-    this.syncToYMap({ locked });
+    this.writeFields({ locked });
     this.onLockChanged?.();
   }
 
@@ -648,7 +648,7 @@ export abstract class DrawableElement {
     return false;
   }
 
-  // For shared state that does not live on the element's main Y.Map.
+  // For shared state that does not live in the element's record.
   public bindSharedYState(_ydoc: YDocManager): void {}
 
   public configureCanvas(_context: CanvasElementContext): void {}
@@ -876,8 +876,8 @@ export abstract class DrawableElement {
   /** Called once when a resize drag ends (commit or interrupt). */
   public endResize(): void {}
 
-  /** Return type-specific Y.Map properties for initial serialization. */
-  public abstract getYMapProps(): Record<string, unknown>;
+  /** The fields a new element of this type is stored with, besides its pose. */
+  public abstract initialFields(): Record<string, unknown>;
 
   /** Bounding box in element-local space (before scale/offset) */
   public abstract get localBoundingBox(): DOMRect;

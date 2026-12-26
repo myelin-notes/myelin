@@ -7,6 +7,7 @@ import { ElementType } from '../elements/element-type';
 import { resolveFlagType } from '../elements/flag-element';
 import { PdfElement } from '../elements/pdf';
 import { catalogs } from '../i18n/messages';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { FlagTool } from './flag-tool';
 import { setToolOption } from './tool';
@@ -20,10 +21,11 @@ function makeCanvas() {
         getElementDescriptor(yMap.get('type') as number)?.create(
           yMap.get('uuid') as string,
         ) ?? null;
-      element?.bindToYMap(yMap);
+      element?.bindRecord(new YElementRecord(yMap));
       return element;
     },
-    initializeElement: (element, yMap) => element.bindToYMap(yMap),
+    initializeElement: (element, yMap) =>
+      element.bindRecord(new YElementRecord(yMap)),
     onChange: () => {},
     onRemoteChange: () => {},
     onElementRemoved: () => {},

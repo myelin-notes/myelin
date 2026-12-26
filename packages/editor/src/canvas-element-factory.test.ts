@@ -14,7 +14,7 @@ class ConfigurableElement extends DrawableElement {
     super(uuid, ElementType.SHAPE);
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {};
   }
 
@@ -150,7 +150,7 @@ describe('CanvasElementFactory', () => {
       ydoc.createElementMap(
         ElementType.PAGE_FRAME,
         frame.uuid,
-        frame.getYMapProps(),
+        frame.initialFields(),
       ),
     );
     invalidateContentBounds.mockClear();

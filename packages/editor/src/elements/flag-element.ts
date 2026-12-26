@@ -1,4 +1,4 @@
-import type * as Y from 'yjs';
+import type { ElementRecord } from '../element-record';
 import type { FlagType } from '../sync/repo/types';
 import { CollisionHelper } from '../utils/collision-helper';
 import { AnchorableElement } from './anchorable-element';
@@ -47,7 +47,7 @@ export class FlagElement extends AnchorableElement {
 
   public setLabel(label: string): void {
     this._label = label;
-    this.syncToYMap({ label });
+    this.writeFields({ label });
   }
 
   /**
@@ -60,7 +60,7 @@ export class FlagElement extends AnchorableElement {
 
   public setFlagTypeId(flagTypeId: string): void {
     this._flagTypeId = flagTypeId;
-    this.syncToYMap({ flagTypeId });
+    this.writeFields({ flagTypeId });
   }
 
   public override get makesSpace(): boolean {
@@ -80,13 +80,13 @@ export class FlagElement extends AnchorableElement {
     }
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return { label: this._label, flagTypeId: this._flagTypeId };
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       label: (v) => {
         this._label = typeof v === 'string' ? v : '';
       },

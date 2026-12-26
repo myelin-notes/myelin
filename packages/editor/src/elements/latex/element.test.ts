@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { YElementRecord } from '../../y-element-record';
 import { YDocManager } from '../../ydoc-manager';
 import { ElementType } from '../element-type';
 import { LatexElement } from './element';
@@ -25,7 +26,7 @@ describe('LatexElement font size', () => {
       latex: '',
     });
     const latex = new LatexElement('latex-1');
-    latex.bindToYMap(yMap);
+    latex.bindRecord(new YElementRecord(yMap));
 
     latex.setFontSize(24);
 
@@ -33,7 +34,7 @@ describe('LatexElement font size', () => {
     expect(yMap.get('scaleY')).toBe(1.5);
 
     const reloaded = new LatexElement('latex-1');
-    reloaded.bindToYMap(yMap);
+    reloaded.bindRecord(new YElementRecord(yMap));
     expect(reloaded.fontSize).toBe(24);
   });
 });

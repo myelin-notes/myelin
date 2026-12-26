@@ -1,6 +1,6 @@
-import type * as Y from 'yjs';
 import type { CanvasViewport } from '../canvas-viewport';
 import type { Vector2 } from '../drawable-canvas';
+import type { ElementRecord } from '../element-record';
 import { AnchorableElement } from './anchorable-element';
 import type { ResizeHandle } from './drawable-element';
 import type { ElementType } from './element-type';
@@ -39,7 +39,7 @@ export abstract class SizedCardElement extends AnchorableElement {
   /** Runs after width or height changes from Yjs or a resize drag. No-op by default. */
   protected onCardSizeChanged(): void {}
 
-  protected sizeYMapProps(): Record<string, unknown> {
+  protected sizeFields(): Record<string, unknown> {
     return {
       autoSize: this._autoSize,
       width: this._width,
@@ -47,8 +47,8 @@ export abstract class SizedCardElement extends AnchorableElement {
     };
   }
 
-  protected bindSizeYFields(yMap: Y.Map<unknown>): void {
-    this.bindYFields(yMap, {
+  protected bindSizeFields(record: ElementRecord): void {
+    this.bindFields(record, {
       autoSize: (v) => {
         this._autoSize = v !== false;
       },
@@ -90,7 +90,7 @@ export abstract class SizedCardElement extends AnchorableElement {
       );
     }
     this._autoSize = false;
-    this.syncToYMap({
+    this.writeFields({
       width: this._width,
       height: this._height,
       autoSize: false,

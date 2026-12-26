@@ -3,8 +3,8 @@ import {
   getStrokePoints,
   type StrokePoint,
 } from 'perfect-freehand';
-import type * as Y from 'yjs';
 import { resolveInkColor } from '../canvas-theme';
+import type { ElementRecord } from '../element-record';
 import { parseCssColor } from '../pdf-export/color';
 import type { PdfHarvestContext } from '../pdf-export/harvest';
 import { CollisionHelper } from '../utils/collision-helper';
@@ -71,7 +71,7 @@ export class StrokeElement extends AnchorableElement {
     if (updates.size !== undefined) {
       this.updateBounds();
     }
-    this.syncToYMap(updates);
+    this.writeFields(updates);
     this.onTransformChanged?.();
   }
 
@@ -135,7 +135,7 @@ export class StrokeElement extends AnchorableElement {
     return true;
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       color: this.style.color,
       size: this.style.size,
@@ -145,7 +145,7 @@ export class StrokeElement extends AnchorableElement {
         : { simulatePressure: this.style.simulatePressure }),
       ...(this.style.dashed ? { dashed: true } : {}),
       hasPressure: this.hasPressure,
-      // Flat [x,y,p, ...] stored as a single Y.Map value rather than a
+      // Flat [x,y,p, ...] stored as a single value rather than a
       // Y.Array<number>: one CRDT item instead of one per coordinate.
       points: [...this.points],
     };
@@ -163,9 +163,9 @@ export class StrokeElement extends AnchorableElement {
     this.cachedPath = new Path2D();
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       // Undo and remote edits land here; setStrokeStyle handles local ones.
       color: (v) => {
         this.style.color = v as string;
@@ -252,10 +252,10 @@ export class StrokeElement extends AnchorableElement {
   }
 
   private flushPoints(): void {
-    if (this.yMap) {
+    if (this.record) {
       // hasPressure rides along: it is serialized as false when the element is
       // created and only settles once a sample proves the device has a sensor.
-      this.syncToYMap({
+      this.writeFields({
         hasPressure: this.hasPressure,
         points: [...this.points],
       });

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from '../i18n/messages/en';
 import { setPlatform } from '../platform';
 import { createFakePlatform } from '../test/fake-platform';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { ElementType } from './element-type';
 import { ImageElement } from './image-element';
@@ -19,7 +20,7 @@ function loadImage(sourceUrl: string): ImageElement {
     sourceUrl,
   });
   const img = new ImageElement('img');
-  img.bindToYMap(yMap);
+  img.bindRecord(new YElementRecord(yMap));
   return img;
 }
 

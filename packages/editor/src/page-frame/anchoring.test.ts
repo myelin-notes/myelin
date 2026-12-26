@@ -18,6 +18,7 @@ import {
 import { PdfElement } from '../elements/pdf';
 import { StrokeElement } from '../elements/stroke-element';
 import type { PdfPageOrderEntry } from '../pdf-renderer';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { PageFrameAnchoring, pageContainsPoint } from './anchoring';
 import {
@@ -429,7 +430,7 @@ describe('PDF anchoring', () => {
       pageOrderCustom: true,
     });
     const element = new PdfElement('pdf');
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     return { element, yMap };
   }
   const insertBlankPage = (element: PdfElement, position: number) =>
@@ -512,7 +513,7 @@ describe('PDF anchoring', () => {
     ydoc.createElementMap(ElementType.STROKE, 'on-first', anchor(0));
     ydoc.createElementMap(ElementType.STROKE, 'on-second', anchor(1));
     const document = new PdfElement('pdf');
-    document.bindToYMap(pdfMap);
+    document.bindRecord(new YElementRecord(pdfMap));
     document.bindSharedYState(ydoc);
     ydoc.undoManager.stopCapturing();
 

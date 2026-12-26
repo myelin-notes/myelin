@@ -9,6 +9,7 @@ import { ElementStore } from './element-store';
 import { AnchorableElement } from './elements/anchorable-element';
 import type { DrawableElement } from './elements/drawable-element';
 import { isBackgroundElement } from './elements/element-type';
+import { yMapOf } from './y-element-record';
 import { LOCAL_ORIGIN, type YDocManager } from './ydoc-manager';
 
 export const ELEMENT_Z_ORDER_KEY = 'zOrder';
@@ -117,7 +118,7 @@ export class CanvasDocumentBinding {
       scaleX: element.scale.x,
       scaleY: element.scale.y,
       [ELEMENT_Z_ORDER_KEY]: this.getZOrderForInsertion(position, background),
-      ...element.getYMapProps(),
+      ...element.initialFields(),
       ...(element instanceof AnchorableElement
         ? {
             pageAnchor: element.pageAnchor,
@@ -174,15 +175,17 @@ export class CanvasDocumentBinding {
     }
     this.ydoc.transact(() => {
       for (const element of elements) {
-        if (element.yMap) {
-          this.ydoc.removeElementMap(element.yMap);
+        const yMap = yMapOf(element.record);
+        if (yMap) {
+          this.ydoc.removeElementMap(yMap);
         }
       }
     });
     const remaining = new Set(this.ydoc.elements.toArray());
-    const removed = this.elements.filter(
-      (element) => element.yMap && !remaining.has(element.yMap),
-    );
+    const removed = this.elements.filter((element) => {
+      const yMap = yMapOf(element.record);
+      return yMap && !remaining.has(yMap);
+    });
     for (const element of removed) {
       element.unselect();
       this.onElementRemoved(element);
@@ -234,7 +237,7 @@ export class CanvasDocumentBinding {
     element: DrawableElement,
     fallback: number,
   ): number {
-    const value = element.yMap?.get(ELEMENT_Z_ORDER_KEY);
+    const value = element.record?.get(ELEMENT_Z_ORDER_KEY);
     return typeof value === 'number' && Number.isFinite(value)
       ? value
       : fallback;
@@ -303,7 +306,7 @@ export class CanvasDocumentBinding {
 
   private persistCurrentElementOrder(): void {
     this.elements.forEach((element, index) => {
-      element.yMap?.set(ELEMENT_Z_ORDER_KEY, index);
+      element.record?.write({ [ELEMENT_Z_ORDER_KEY]: index });
     });
   }
 
@@ -375,7 +378,7 @@ export class CanvasDocumentBinding {
     const keys = Array.from(keysChanged).filter(
       (key): key is string => typeof key === 'string',
     );
-    element.syncFromYMap(keys);
+    element.syncFromRecord(keys);
   }
 
   private syncElementFromNestedEvent(event: YElementsDeepEvent): void {
@@ -384,7 +387,7 @@ export class CanvasDocumentBinding {
       return;
     }
     const yMap = this.ydoc.elements.get(elementPosition);
-    this.store.byYMap(yMap)?.syncFromYMap([fieldKey]);
+    this.store.byYMap(yMap)?.syncFromRecord([fieldKey]);
   }
 
   private handleYArrayChange(event: Y.YArrayEvent<Y.Map<unknown>>): void {
@@ -412,7 +415,8 @@ export class CanvasDocumentBinding {
     }
     const removed = new Set<string>();
     for (const element of this.store.all()) {
-      if (element.yMap && !currentYMaps.has(element.yMap)) {
+      const yMap = yMapOf(element.record);
+      if (yMap && !currentYMaps.has(yMap)) {
         this.onElementRemoved(element);
         removed.add(element.uuid);
       }

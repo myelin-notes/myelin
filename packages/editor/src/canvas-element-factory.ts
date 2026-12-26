@@ -8,6 +8,7 @@ import { getElementDescriptor } from './elements/element-descriptors';
 import type { ResolveMediaSrc } from './page-frame/pm/embed/renderer';
 import type { ResolveNoteLink } from './page-frame/pm/markdown/note-links';
 import type { LivePeersSnapshot } from './sync/live/peers';
+import { YElementRecord } from './y-element-record';
 import type { YDocManager } from './ydoc-manager';
 
 export interface CanvasElementFactoryOptions {
@@ -53,7 +54,7 @@ export class CanvasElementFactory {
 
   public initialize(element: DrawableElement, yMap: Y.Map<unknown>): void {
     this.configure(element);
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     element.bindSharedYState(this.options.ydoc);
   }
 

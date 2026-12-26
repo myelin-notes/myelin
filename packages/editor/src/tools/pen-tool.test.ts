@@ -5,6 +5,7 @@ import { ShapeElement } from '../elements/shape-element';
 import { StrokeElement } from '../elements/stroke-element';
 import { catalogs } from '../i18n/messages';
 import { Ruler } from '../ruler';
+import { YElementRecord, yMapOf } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { PenTool } from './pen-tool';
 
@@ -101,10 +102,10 @@ function squiggleStroke(): Pt[] {
 
 /**
  * Binds every added element to a REAL Y.Map via a real YDocManager. Essential: PenTool.tryRecognize
- * bails when currentStroke.yMap === null, and StrokeElement.addPoint only mirrors into the Y.Array
+ * bails when currentStroke.record === null, and StrokeElement.addPoint only mirrors into the Y.Array
  * when bound — a mock that skips binding would silently never snap.
  *
- * `bind: false` reproduces the unbound-stroke case for the yMap-null guard test.
+ * `bind: false` reproduces the unbound-stroke case for the unbound guard test.
  */
 function makeCanvas(
   opts: { bind?: boolean; realTransact?: boolean; zoom?: number } = {},
@@ -116,8 +117,9 @@ function makeCanvas(
   let n = 0;
 
   const removeElement = vi.fn((el: DrawableElement) => {
-    if (el.yMap) {
-      ydoc.removeElementMap(el.yMap);
+    const yMap = yMapOf(el.record);
+    if (yMap) {
+      ydoc.removeElementMap(yMap);
     }
   });
   const transact = vi.fn((fn: () => void) => {
@@ -137,10 +139,10 @@ function makeCanvas(
           offsetY: el.offset.y,
           scaleX: el.scale.x,
           scaleY: el.scale.y,
-          ...el.getYMapProps(),
+          ...el.initialFields(),
         };
         const yMap = ydoc.createElementMap(el.type, el.uuid, props);
-        el.bindToYMap(yMap);
+        el.bindRecord(new YElementRecord(yMap));
       }
       created.push(el);
       return el;
@@ -184,7 +186,7 @@ function feed(
 }
 
 function worldVertices(shape: ShapeElement): Pt[] {
-  const geom = shape.yMap?.get('geom') as number[];
+  const geom = shape.record?.get('geom') as number[];
   const out: Pt[] = [];
   for (let i = 0; i + 1 < geom.length; i += 2) {
     out.push([geom[i] + shape.offset.x, geom[i + 1] + shape.offset.y]);
@@ -274,7 +276,7 @@ describe('PenTool draw-and-hold recognition', () => {
     tool.start(canvas, {} as PointerEvent);
     const stroke = created[0] as StrokeElement;
     expect(stroke.strokeStyle.stabilization).toBe(0);
-    expect(stroke.getYMapProps().stabilization).toBe(0);
+    expect(stroke.initialFields().stabilization).toBe(0);
   });
 
   it('snaps a clean rectangle to a rect ShapeElement after dwell', () => {
@@ -405,7 +407,7 @@ describe('PenTool draw-and-hold recognition', () => {
       tool.update(canvas, PRESSURE_EVENT, pos(300, 100));
       tool.finish(canvas, {} as PointerEvent);
       expect(shape.boundingBox.width).toBeCloseTo(280, 0);
-      expect(shape.yMap?.get('geom')).toEqual([0, 0, 280, 70]);
+      expect(shape.record?.get('geom')).toEqual([0, 0, 280, 70]);
     });
   });
 
@@ -620,7 +622,7 @@ describe('PenTool draw-and-hold recognition', () => {
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     const stroke = created[0] as StrokeElement;
-    expect(stroke.yMap).toBeNull();
+    expect(stroke.record).toBeNull();
 
     // Feed enough geometry to be recognizable, then dwell.
     feed(tool, canvas, rectStroke(10, 20, 200, 120));

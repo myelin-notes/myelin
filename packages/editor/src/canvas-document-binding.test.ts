@@ -5,6 +5,7 @@ import { CanvasDocumentBinding } from './canvas-document-binding';
 import { ElementType } from './elements/element-type';
 import { PageFrameElement } from './elements/page-frame-element';
 import { StrokeElement } from './elements/stroke-element';
+import { YElementRecord, yMapOf } from './y-element-record';
 import { YDocManager } from './ydoc-manager';
 
 function createStroke(uuid: string): StrokeElement {
@@ -23,13 +24,14 @@ function createBinding(ydoc: YDocManager) {
       yMap.get('type') === ElementType.PAGE_FRAME
         ? new PageFrameElement(uuid)
         : createStroke(uuid);
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     return element;
   };
   const binding = new CanvasDocumentBinding({
     ydoc,
     createElementFromYMap,
-    initializeElement: (element, yMap) => element.bindToYMap(yMap),
+    initializeElement: (element, yMap) =>
+      element.bindRecord(new YElementRecord(yMap)),
     onChange: changed,
     onRemoteChange: changed,
     onElementRemoved: removed,
@@ -43,7 +45,7 @@ describe('CanvasDocumentBinding', () => {
     const ydoc = new YDocManager();
     const { binding, changed, removed } = createBinding(ydoc);
     const element = binding.addElement(createStroke, undefined);
-    const yMap = element.yMap;
+    const yMap = yMapOf(element.record);
 
     expect(binding.elements).toEqual([element]);
     expect(ydoc.elements.length).toBe(1);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { ElementType } from './elements/element-type';
-import { writeYMap } from './y-fields';
+import { YElementRecord } from './y-element-record';
 import { ASYNC_RESULT_ORIGIN, YDocManager } from './ydoc-manager';
 
 function withParagraph(text: string): Y.XmlElement {
@@ -84,7 +84,10 @@ describe('async-result origin writes', () => {
     });
     ydoc.undoManager.stopCapturing();
 
-    writeYMap(yMap, { transcriptSegments: SEGMENTS }, ASYNC_RESULT_ORIGIN);
+    new YElementRecord(yMap).write(
+      { transcriptSegments: SEGMENTS },
+      ASYNC_RESULT_ORIGIN,
+    );
 
     // The next undo skips straight past the transcript write and reverts the
     // element creation itself.
@@ -97,7 +100,10 @@ describe('async-result origin writes', () => {
     const yMap = ydoc.createElementMap(ElementType.AUDIO, 'audio-1', {
       transcriptSegments: [],
     });
-    writeYMap(yMap, { transcriptSegments: SEGMENTS }, ASYNC_RESULT_ORIGIN);
+    new YElementRecord(yMap).write(
+      { transcriptSegments: SEGMENTS },
+      ASYNC_RESULT_ORIGIN,
+    );
     ydoc.undoManager.stopCapturing();
 
     ydoc.removeElementMap(yMap);

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DrawableCanvas } from '../drawable-canvas';
 import type { PageItem } from '../pdf-export/contract';
 import type { PdfHarvestContext } from '../pdf-export/harvest';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { ElementType } from './element-type';
 import { ShapeElement } from './shape-element';
@@ -9,7 +10,7 @@ import type { StrokeStyle } from './stroke-element';
 
 const STYLE: StrokeStyle = { color: '#191c1e', size: 8 };
 
-// Simulates the canvas addElement → bind path: write getYMapProps (with the points Y.Array) into a
+// Simulates the canvas addElement → bind path: write initialFields (with the points Y.Array) into a
 // real Y.Map, then bind a fresh element to it.
 function persistAndReload(source: ShapeElement): ShapeElement {
   const ydoc = new YDocManager();
@@ -18,17 +19,17 @@ function persistAndReload(source: ShapeElement): ShapeElement {
     offsetY: source.offset.y,
     scaleX: source.scale.x,
     scaleY: source.scale.y,
-    ...source.getYMapProps(),
+    ...source.initialFields(),
   };
   const yMap = ydoc.createElementMap(ElementType.SHAPE, source.uuid, props);
   // First bind the source (seeds the empty points Y.Array from initialGeom).
-  source.bindToYMap(yMap);
+  source.bindRecord(new YElementRecord(yMap));
   // Reload: a brand-new placeholder element binds to the same Y.Map.
   const reloaded = new ShapeElement(source.uuid, 'rect', [0, 0, 0, 0], {
     color: 'x',
     size: 1,
   });
-  reloaded.bindToYMap(yMap);
+  reloaded.bindRecord(new YElementRecord(yMap));
   return reloaded;
 }
 
@@ -81,15 +82,15 @@ describe('ShapeElement persistence', () => {
       offsetY: 0,
       scaleX: 1,
       scaleY: 1,
-      ...src.getYMapProps(),
+      ...src.initialFields(),
     });
     // Geometry is a single flat array value, written at creation (no seeding).
     expect(yMap.get('geom')).toEqual([0, 0, 120, 0, 120, 90, 0, 90]);
 
-    src.bindToYMap(yMap);
+    src.bindRecord(new YElementRecord(yMap));
 
     const reloaded = new ShapeElement('s5', 'rect', [0, 0, 0, 0], STYLE);
-    reloaded.bindToYMap(yMap);
+    reloaded.bindRecord(new YElementRecord(yMap));
     expect(reloaded.localBoundingBox.width).toBe(120);
     expect(reloaded.localBoundingBox.height).toBe(90);
   });
@@ -104,9 +105,9 @@ describe('ShapeElement resize', () => {
       offsetY: shape.offset.y,
       scaleX: shape.scale.x,
       scaleY: shape.scale.y,
-      ...shape.getYMapProps(),
+      ...shape.initialFields(),
     });
-    shape.bindToYMap(yMap);
+    shape.bindRecord(new YElementRecord(yMap));
     return yMap;
   }
 
@@ -172,7 +173,7 @@ describe('ShapeElement resize', () => {
       color: 'x',
       size: 1,
     });
-    reloaded.bindToYMap(yMap);
+    reloaded.bindRecord(new YElementRecord(yMap));
     expect(reloaded.scale).toEqual({ x: 1, y: 1 });
     expect(reloaded.localBoundingBox.width).toBeCloseTo(200);
     expect(reloaded.localBoundingBox.height).toBeCloseTo(120);
@@ -272,10 +273,10 @@ describe('ShapeElement fill', () => {
       offsetY: 0,
       scaleX: 1,
       scaleY: 1,
-      ...shape.getYMapProps(),
+      ...shape.initialFields(),
     });
-    shape.bindToYMap(yMap);
-    yMap.observe((event) => shape.syncFromYMap(event.keysChanged));
+    shape.bindRecord(new YElementRecord(yMap));
+    yMap.observe((event) => shape.syncFromRecord(event.keysChanged));
     const ctx = {} as CanvasRenderingContext2D;
 
     expect(shape.isOver(50, 30, 1, ctx)).toBe(false);
@@ -284,7 +285,7 @@ describe('ShapeElement fill', () => {
     expect(shape.isOver(50, 30, 1, ctx)).toBe(true);
 
     const reloaded = new ShapeElement('f', 'rect', [0, 0, 0, 0], STYLE);
-    reloaded.bindToYMap(yMap);
+    reloaded.bindRecord(new YElementRecord(yMap));
     expect(reloaded.isFilled).toBe(true);
 
     ydoc.undoManager.undo();

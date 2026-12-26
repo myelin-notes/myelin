@@ -1,6 +1,6 @@
-import type * as Y from 'yjs';
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { DrawableCanvas } from '../../drawable-canvas';
+import type { ElementRecord } from '../../element-record';
 import { mountLatexProbe } from '../../page-frame/pm/math/latex-probe';
 import { renderKatex } from '../../page-frame/pm/math/render';
 import type { PdfHarvestContext } from '../../pdf-export/harvest';
@@ -91,13 +91,13 @@ export class LatexElement extends AnchorableElement {
     this.remeasure();
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return { latex: this._latex };
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       latex: (v) => {
         this._latex = typeof v === 'string' ? v : '';
         // Remote/undo edits land here (setLatex handles local typing). The repaint nudge keeps a
@@ -173,7 +173,7 @@ export class LatexElement extends AnchorableElement {
     this.remeasure();
     this._renderedLatex = null;
     this._raster = null;
-    this.syncToYMap({ latex });
+    this.writeFields({ latex });
     this.updateBounds();
     // Recompute content bounds + repaint the selection at the new size (the
     // element is selected while editing, which is the only time setLatex runs).

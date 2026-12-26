@@ -77,7 +77,7 @@ export class PdfDocumentModel {
     };
   }
 
-  public getYMapProps(): Record<string, unknown> {
+  public initialFields(): Record<string, unknown> {
     const props: Record<string, unknown> = {
       fileName: this._fileName,
       pageSizes: clonePageSizes(this._pageSizes),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { ElementType } from './element-type';
 import {
@@ -15,7 +16,7 @@ describe('PageFrameElement display name', () => {
     const frame = new PageFrameElement('frame-uuid-1');
 
     expect(frame.displayName).toBe(DEFAULT_PAGE_FRAME_DISPLAY_NAME);
-    expect(frame.getYMapProps()).toMatchObject({
+    expect(frame.initialFields()).toMatchObject({
       displayName: DEFAULT_PAGE_FRAME_DISPLAY_NAME,
       pageWidth: PAGE_WIDTH,
       pageHeight: PAGE_HEIGHT,
@@ -27,7 +28,7 @@ describe('PageFrameElement display name', () => {
     const frame = new PageFrameElement('frame-uuid-5', undefined, 'continuous');
 
     expect(frame.pageLayout).toBe('continuous');
-    expect(frame.getYMapProps()).toMatchObject({
+    expect(frame.initialFields()).toMatchObject({
       pageLayout: 'continuous',
     });
   });
@@ -46,7 +47,7 @@ describe('PageFrameElement display name', () => {
     });
     const frame = new PageFrameElement('frame-uuid-2');
 
-    frame.bindToYMap(yMap);
+    frame.bindRecord(new YElementRecord(yMap));
     expect(frame.displayName).toBe('Research Notes');
     expect(frame.pageLayout).toBe('continuous');
 
@@ -71,7 +72,7 @@ describe('PageFrameElement display name', () => {
     });
     const frame = new PageFrameElement('frame-uuid-3');
 
-    frame.bindToYMap(yMap);
+    frame.bindRecord(new YElementRecord(yMap));
     expect(frame.displayName).toBe(DEFAULT_PAGE_FRAME_DISPLAY_NAME);
 
     frame.setDisplayName('');
@@ -79,7 +80,7 @@ describe('PageFrameElement display name', () => {
     expect(yMap.get('displayName')).toBeUndefined();
 
     yMap.set('displayName', '  ');
-    frame.syncFromYMap(['displayName']);
+    frame.syncFromRecord(['displayName']);
     expect(frame.displayName).toBe(DEFAULT_PAGE_FRAME_DISPLAY_NAME);
   });
 
@@ -88,7 +89,7 @@ describe('PageFrameElement display name', () => {
     const yMap = new Y.Doc().getMap<unknown>('frame');
     yMap.set('pageLayout', 'horizontal');
 
-    frame.bindToYMap(yMap);
+    frame.bindRecord(new YElementRecord(yMap));
     frame.numPages = 3;
 
     expect(frame.pageLayout).toBe('vertical');

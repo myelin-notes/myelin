@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import { HANDLE_TOUCH_HIT_RADIUS } from './drawable-element';
 import { ElementType } from './element-type';
@@ -18,7 +19,7 @@ describe('element locking', () => {
       false,
       STYLE,
     );
-    stroke.bindToYMap(yMap);
+    stroke.bindRecord(new YElementRecord(yMap));
 
     stroke.setLocked(true);
     expect(yMap.get('locked')).toBe(true);
@@ -29,11 +30,11 @@ describe('element locking', () => {
       false,
       STYLE,
     );
-    reloaded.bindToYMap(yMap);
+    reloaded.bindRecord(new YElementRecord(yMap));
     expect(reloaded.locked).toBe(true);
 
     yMap.delete('locked');
-    reloaded.syncFromYMap(['locked']);
+    reloaded.syncFromRecord(['locked']);
     expect(reloaded.locked).toBe(false);
   });
 });

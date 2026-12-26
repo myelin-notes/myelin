@@ -1,8 +1,8 @@
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import type * as Y from 'yjs';
 import { getCanvasPalette } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
+import type { ElementRecord } from '../../element-record';
 import { I18nProvider } from '../../i18n';
 import type { TranscriptSegment } from '../../platform/types';
 import type { LivePeer, LivePeersSnapshot } from '../../sync/live/peers';
@@ -104,7 +104,7 @@ export class AudioElement
     super.disposeCanvas();
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     const props: Record<string, unknown> = {
       fileName: this._fileName,
       duration: this._duration,
@@ -119,9 +119,9 @@ export class AudioElement
     return props;
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       fileName: (v) => {
         this._fileName = typeof v === 'string' ? v : '';
       },
@@ -225,7 +225,7 @@ export class AudioElement
     this._transcribingPeerId = this._localPeerId;
     // Like the transcript itself, claim writes arrive outside any user edit
     // and must not enter the undo stack.
-    this.syncToYMap(
+    this.writeFields(
       { transcribingPeerId: this._localPeerId },
       ASYNC_RESULT_ORIGIN,
     );
@@ -243,7 +243,7 @@ export class AudioElement
       return;
     }
     this._transcribingPeerId = '';
-    this.syncToYMap({ transcribingPeerId: '' }, ASYNC_RESULT_ORIGIN);
+    this.writeFields({ transcribingPeerId: '' }, ASYNC_RESULT_ORIGIN);
     this.render();
   }
 
@@ -268,7 +268,7 @@ export class AudioElement
     this._duration = duration;
     this._mimeType = mimeType;
     this._segments = [];
-    this.syncToYMap({
+    this.writeFields({
       audioData: this._audioData,
       fileName,
       duration,
@@ -289,7 +289,7 @@ export class AudioElement
     this._segments = segments;
     // Lands seconds or minutes after the click that triggered it, so it must not be undoable or merge
     // into the undo capture window of whatever the user is editing when it arrives.
-    this.syncToYMap({ transcriptSegments: segments }, ASYNC_RESULT_ORIGIN);
+    this.writeFields({ transcriptSegments: segments }, ASYNC_RESULT_ORIGIN);
     this.render();
   }
 

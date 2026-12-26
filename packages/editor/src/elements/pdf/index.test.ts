@@ -19,6 +19,7 @@ import {
   type PdfPageSize,
   renderPdfPageToCanvas,
 } from '../../pdf-renderer';
+import { YElementRecord } from '../../y-element-record';
 import { LOCAL_ORIGIN, YDocManager } from '../../ydoc-manager';
 import type { DrawableElement } from '../drawable-element';
 import { ElementType } from '../element-type';
@@ -280,7 +281,7 @@ describe('PdfElement', () => {
       }
     });
 
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     expect(localUpdates).toBe(0);
@@ -297,7 +298,7 @@ describe('PdfElement', () => {
     ]);
     const element = new PdfElement('pdf-uuid');
 
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     expect(yMap.get('pageSizes')).toEqual([
@@ -323,7 +324,7 @@ describe('PdfElement', () => {
     mockOpenedPdf(2);
     const element = new PdfElement('pdf-uuid');
 
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     expect(element.pageLayout).toBe('horizontal');
@@ -354,7 +355,7 @@ describe('PdfElement', () => {
     );
     mockOpenedPdf(2);
     const element = new PdfElement('pdf-uuid');
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     element.setOffset(100, 200);
     element.setScale(2, 0.5);
     await flushPromises();
@@ -389,7 +390,7 @@ describe('PdfElement', () => {
       }
     });
     const element = new PdfElement('pdf-uuid');
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     expect(yMap.get('pdfText')).toEqual(['deleted', 'kept']);
@@ -400,7 +401,7 @@ describe('PdfElement', () => {
     });
 
     mockOpenedPdf(2);
-    new PdfElement('pdf-uuid').bindToYMap(yMap);
+    new PdfElement('pdf-uuid').bindRecord(new YElementRecord(yMap));
     await flushPromises();
     expect(getPdfPageTexts).toHaveBeenCalledOnce();
   });
@@ -408,7 +409,7 @@ describe('PdfElement', () => {
   it('keeps its persisted shape when initialized before binding', () => {
     const element = new PdfElement('pdf-uuid', 'horizontal');
 
-    expect(element.getYMapProps()).toMatchObject({
+    expect(element.initialFields()).toMatchObject({
       pageLayout: 'horizontal',
       pageSizes: [{ w: 680, h: 880 }],
     });
@@ -419,7 +420,7 @@ describe('PdfElement', () => {
     const yMap = createPdfYMap(ydoc, [{ w: 680, h: 880 }]);
     mockLoadedPdf([{ w: 612, h: 792 }]);
 
-    new PdfElement('pdf-uuid').bindToYMap(yMap);
+    new PdfElement('pdf-uuid').bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     expect(yMap.get('pageSizes')).toEqual([{ w: 612, h: 792 }]);
@@ -431,12 +432,12 @@ describe('PdfElement', () => {
     const yMap = createPdfYMap(ydoc, [{ w: 612, h: 792 }]);
     mockOpenedPdf(1);
     const element = new PdfElement('pdf-uuid');
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     mockLoadedPdf([{ w: 360, h: 720 }]);
     yMap.set('pdfData', new Uint8Array([4, 5, 6]));
-    element.syncFromYMap(['pdfData']);
+    element.syncFromRecord(['pdfData']);
     await flushPromises();
 
     expect(yMap.get('pageSizes')).toEqual([{ w: 360, h: 720 }]);
@@ -447,12 +448,12 @@ describe('PdfElement', () => {
     const yMap = createPdfYMap(ydoc, [{ w: 612, h: 792 }]);
     const initialDocument = mockOpenedPdf(1);
     const element = new PdfElement('pdf-uuid');
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     vi.mocked(openPdfDocument).mockRejectedValueOnce(new Error('bad pdf'));
     yMap.set('pdfData', new Uint8Array([4, 5, 6]));
-    element.syncFromYMap(['pdfData']);
+    element.syncFromRecord(['pdfData']);
     await flushPromises();
 
     expect(initialDocument.loadingTask.destroy).toHaveBeenCalledOnce();
@@ -463,7 +464,7 @@ describe('PdfElement', () => {
     const yMap = createPdfYMap(ydoc, [{ w: 612, h: 792 }]);
     mockOpenedPdf(1);
     const element = new PdfElement('pdf-uuid');
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     vi.mocked(openPdfDocument).mockClear();
@@ -496,7 +497,7 @@ describe('PdfElement', () => {
       }
     });
 
-    new PdfElement('pdf-uuid').bindToYMap(yMap);
+    new PdfElement('pdf-uuid').bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     expect(localUpdates).toBe(0);
@@ -517,7 +518,7 @@ describe('PdfElement', () => {
       insertBlankPage(position: number): void;
       deletePage(position: number): void;
     };
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
 
     editable.insertBlankPage(1);
@@ -548,7 +549,7 @@ describe('PdfElement thumbnail rendering', () => {
     const yMap = createPdfYMap(ydoc, pageSizes);
     mockOpenedPdf(2);
     const element = new PdfElement('pdf-uuid');
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     await flushPromises();
     return element;
   }
@@ -755,7 +756,7 @@ describe('PdfElement thumbnail rendering', () => {
     stubCanvasDocument();
     mockImmediatePageRender();
     const element = new PdfElement('pdf-uuid');
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
 
     const prepared = element.prepareThumbnail(0.5, new DOMRect(0, 0, 612, 792));
     expect(renderPdfPageToCanvas).not.toHaveBeenCalled();

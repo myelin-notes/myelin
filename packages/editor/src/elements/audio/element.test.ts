@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { Vector2 } from '../../geometry';
+import { YElementRecord } from '../../y-element-record';
 import { YDocManager } from '../../ydoc-manager';
 import { ElementType } from '../element-type';
 import { AudioElement } from './element';
@@ -61,7 +62,7 @@ describe('AudioElement ownership', () => {
   it('includes the local peer as creator when created locally', () => {
     const element = new AudioElement('audio-1', 'peer-a');
 
-    expect(element.getYMapProps().creatorPeerId).toBe('peer-a');
+    expect(element.initialFields().creatorPeerId).toBe('peer-a');
   });
 
   it('loads the creator peer from synced state', () => {
@@ -71,7 +72,7 @@ describe('AudioElement ownership', () => {
     });
     const element = new AudioElement('audio-1', 'peer-b');
 
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
 
     expect(element.creatorPeerId).toBe('peer-a');
   });
@@ -82,7 +83,7 @@ describe('AudioElement transcription claims', () => {
     const ydoc = new YDocManager();
     const yMap = ydoc.createElementMap(ElementType.AUDIO, 'audio-1', props);
     const element = new AudioElement('audio-1', localPeerId);
-    element.bindToYMap(yMap);
+    element.bindRecord(new YElementRecord(yMap));
     return { element, yMap };
   }
 

@@ -122,7 +122,7 @@ export function insertCanvasText(
     ydoc,
     ElementType.TEXT,
     { x: input.x, y: input.y },
-    element.getYMapProps(),
+    element.initialFields(),
   );
 }
 
@@ -191,7 +191,7 @@ export function insertPdf(
     ydoc,
     ElementType.PDF,
     { x: input.x, y: input.y },
-    model.getYMapProps(),
+    model.initialFields(),
   );
 }
 
@@ -343,7 +343,7 @@ export function insertStrokes(
           ydoc,
           ElementType.STROKE,
           { x: 0, y: 0 },
-          element.getYMapProps(),
+          element.initialFields(),
         ),
       );
     }

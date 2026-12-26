@@ -1,6 +1,6 @@
-import type * as Y from 'yjs';
 import { getCanvasPalette, onCanvasThemeChange } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
+import type { ElementRecord } from '../../element-record';
 import { getMessages } from '../../i18n';
 import { getPlatform } from '../../platform';
 import { ASYNC_RESULT_ORIGIN } from '../../ydoc-manager';
@@ -45,8 +45,8 @@ export class WidgetElement extends SizedCardElement {
   private readonly _state = new WidgetStateSync(
     (state) => {
       // Disposed because the widget was deleted: there is nothing left to save into.
-      if (!this.yMap?._item?.deleted) {
-        this.syncToYMap({ state }, ASYNC_RESULT_ORIGIN);
+      if (!this.record?.deleted) {
+        this.writeFields({ state }, ASYNC_RESULT_ORIGIN);
       }
     },
     (state) => this.postToFrame({ type: 'state', state }),
@@ -61,17 +61,17 @@ export class WidgetElement extends SizedCardElement {
     });
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       html: this._html,
       state: this._state.value,
-      ...this.sizeYMapProps(),
+      ...this.sizeFields(),
     };
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       html: (v) => {
         const html = typeof v === 'string' ? v : '';
         if (html !== this._html) {
@@ -82,7 +82,7 @@ export class WidgetElement extends SizedCardElement {
       // Our own writes echo back here too: their origin isn't LOCAL_ORIGIN.
       state: (v) => this._state.setFromStore(typeof v === 'string' ? v : null),
     });
-    this.bindSizeYFields(yMap);
+    this.bindSizeFields(record);
   }
 
   public override get resizeHandles(): ResizeHandles {

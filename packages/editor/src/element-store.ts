@@ -1,5 +1,6 @@
 import type * as Y from 'yjs';
 import type { DrawableElement } from './elements/drawable-element';
+import { yMapOf } from './y-element-record';
 
 /**
  * Owns the canvas element collections and guarantees they mutate as a unit. Every mutation that
@@ -54,8 +55,9 @@ export class ElementStore {
     }
     this._elements.delete(uuid);
     this._elementOrder = this._elementOrder.filter((id) => id !== uuid);
-    if (element.yMap) {
-      this._yMapToElement.delete(element.yMap);
+    const yMap = yMapOf(element.record);
+    if (yMap) {
+      this._yMapToElement.delete(yMap);
     }
     this.invalidateSnapshot();
   }
@@ -66,8 +68,9 @@ export class ElementStore {
     }
     for (const uuid of uuids) {
       const element = this._elements.get(uuid);
-      if (element?.yMap) {
-        this._yMapToElement.delete(element.yMap);
+      const yMap = yMapOf(element?.record ?? null);
+      if (yMap) {
+        this._yMapToElement.delete(yMap);
       }
       this._elements.delete(uuid);
     }

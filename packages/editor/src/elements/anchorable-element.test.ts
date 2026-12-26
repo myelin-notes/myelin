@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { YElementRecord } from '../y-element-record';
 import { YDocManager } from '../ydoc-manager';
 import type { PageFrameAnchor } from './anchorable-element';
 import { ElementType } from './element-type';
@@ -55,24 +56,24 @@ describe('anchorable elements', () => {
     const map = ydoc.createElementMap(
       ElementType.STROKE,
       element.uuid,
-      element.getYMapProps(),
+      element.initialFields(),
     );
-    element.bindToYMap(map);
+    element.bindRecord(new YElementRecord(map));
     ydoc.undoManager.stopCapturing();
     ydoc.transact(() => {
       element.setPageAnchor(anchor);
       element.setMakesSpace(true);
     });
     const loaded = new StrokeElement('stroke', [], false, style);
-    loaded.bindToYMap(map);
+    loaded.bindRecord(new YElementRecord(map));
     expect(loaded.pageAnchor).toEqual(anchor);
     expect(loaded.makesSpace).toBe(true);
     ydoc.undoManager.undo();
-    loaded.syncFromYMap(['pageAnchor', 'makesSpace']);
+    loaded.syncFromRecord(['pageAnchor', 'makesSpace']);
     expect(loaded.pageAnchor).toBeNull();
     expect(loaded.makesSpace).toBe(false);
     ydoc.undoManager.redo();
-    loaded.syncFromYMap(['pageAnchor', 'makesSpace']);
+    loaded.syncFromRecord(['pageAnchor', 'makesSpace']);
     expect(loaded.pageAnchor).toEqual(anchor);
     expect(loaded.makesSpace).toBe(true);
   });

@@ -7,10 +7,10 @@ import {
   type Transaction,
 } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
-import type * as Y from 'yjs';
 import { resolveInkColor } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { DrawableCanvas } from '../../drawable-canvas';
+import type { ElementRecord } from '../../element-record';
 import { ensureDisplayFont, fetchFontTtfBase64 } from '../../google-fonts';
 import { comboMatches, comboToPMKey, registry } from '../../keybinds';
 import { parseCssColor } from '../../pdf-export/color';
@@ -100,7 +100,7 @@ export class TextElement
     this._boxHeight = boxHeight;
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       text: this._text,
       color: this._style.color,
@@ -119,12 +119,12 @@ export class TextElement
     return text ? { kind: 'text', text } : null;
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       text: (v) => {
         this._text = v as string;
-        if (!yMap.has('richText')) {
+        if (!record.has('richText')) {
           this._richText = docFromText(this._text);
           this.updateViewDocument();
         }
@@ -160,9 +160,9 @@ export class TextElement
     this.recomputeBox();
   }
 
-  public override syncFromYMap(keys: Iterable<string>): void {
+  public override syncFromRecord(keys: Iterable<string>): void {
     const changedKeys = Array.from(keys);
-    super.syncFromYMap(changedKeys);
+    super.syncFromRecord(changedKeys);
     if (changedKeys.includes('text') && !changedKeys.includes('richText')) {
       this._richText = docFromText(this._text);
       this.updateViewDocument();
@@ -338,7 +338,7 @@ export class TextElement
         owner._richText = next.doc;
         owner._text = getDocText(next.doc);
         if (transaction.docChanged) {
-          owner.syncToYMap({
+          owner.writeFields({
             text: owner._text,
             richText: owner._richText.toJSON(),
           });
@@ -422,14 +422,14 @@ export class TextElement
     this._richText = docFromText(text);
     this.updateViewDocument();
     this.recomputeBox();
-    this.syncToYMap({ text, richText: this._richText.toJSON() });
+    this.writeFields({ text, richText: this._richText.toJSON() });
   }
 
   public setBoxSize(width: number, height: number) {
     this._boxWidth = width;
     this._boxHeight = height;
     this.recomputeBox();
-    this.syncToYMap({ boxWidth: width, boxHeight: height });
+    this.writeFields({ boxWidth: width, boxHeight: height });
   }
 
   public setStyle(updates: Partial<TextStyle>) {
@@ -466,7 +466,7 @@ export class TextElement
       this._richText = state.apply(applyDocumentStyle(state, updates)).doc;
     }
     this.recomputeBox();
-    this.syncToYMap({
+    this.writeFields({
       color: this._style.color,
       fontSize: this._style.fontSize,
       fontFamily: this._style.fontFamily,

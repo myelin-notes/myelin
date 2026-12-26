@@ -1,4 +1,4 @@
-import type * as Y from 'yjs';
+import type { ElementRecord } from '../element-record';
 import type { Vector2 } from '../geometry';
 import { DrawableElement } from './drawable-element';
 import { ElementType } from './element-type';
@@ -115,7 +115,7 @@ export abstract class AnchorableElement extends DrawableElement {
     const scale = this.scale;
     const pdfAnchored = this._pageAnchor?.kind === 'pdf';
     this._pageAnchor = anchor;
-    this.syncToYMap({ pageAnchor: anchor });
+    this.writeFields({ pageAnchor: anchor });
     if (!anchor) {
       super.setOffset(offset.x, offset.y);
       if (pdfAnchored) {
@@ -127,13 +127,13 @@ export abstract class AnchorableElement extends DrawableElement {
 
   public setMakesSpace(value: boolean): void {
     this._makesSpace = value;
-    this.syncToYMap({ makesSpace: value });
+    this.writeFields({ makesSpace: value });
     this.onTransformChanged?.();
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       pageAnchor: (value) => {
         this._pageAnchor = value as PageAnchor | null;
       },
@@ -143,13 +143,13 @@ export abstract class AnchorableElement extends DrawableElement {
     });
   }
 
-  public override syncFromYMap(keys: Iterable<string>): void {
+  public override syncFromRecord(keys: Iterable<string>): void {
     const changed = [...keys];
-    super.syncFromYMap(changed);
-    if (changed.includes('pageAnchor') && !this.yMap?.has('pageAnchor')) {
+    super.syncFromRecord(changed);
+    if (changed.includes('pageAnchor') && !this.record?.has('pageAnchor')) {
       this._pageAnchor = null;
     }
-    if (changed.includes('makesSpace') && !this.yMap?.has('makesSpace')) {
+    if (changed.includes('makesSpace') && !this.record?.has('makesSpace')) {
       this._makesSpace = undefined;
     }
   }

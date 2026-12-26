@@ -1,6 +1,6 @@
 import type { TranscriptSegment } from '../../platform/types';
 
-/** Parse the element's `transcriptSegments` Y.Map value, dropping anything malformed. */
+/** Parse the element's `transcriptSegments` field, dropping anything malformed. */
 export function toSegments(value: unknown): TranscriptSegment[] {
   if (!Array.isArray(value)) {
     return [];

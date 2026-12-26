@@ -137,7 +137,7 @@ export class PenTool implements ITool {
       this.snapped ||
       this.recognitionAttemptedForAnchor ||
       this.currentStroke === null ||
-      this.currentStroke.yMap === null
+      this.currentStroke.record === null
     ) {
       return;
     }
