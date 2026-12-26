@@ -143,7 +143,7 @@ const en: SiteCopy = {
         key: 'mac',
         name: 'macOS',
         label: 'Download for macOS',
-        sub: 'macOS 10.15+',
+        sub: 'macOS 13.3+',
       },
       {
         key: 'windows',

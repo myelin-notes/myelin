@@ -31,7 +31,7 @@
         "apple-compliance",
         "play-billing"
       ],
-      "csp": "default-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' asset: blob: data: https: http://asset.localhost; media-src 'self' asset: blob: https: http://asset.localhost; frame-src 'self' https: myelin-output: http://myelin-output.localhost; connect-src 'self' ipc: http://ipc.localhost ws: wss: stun: turn: turns: https://us.i.posthog.com https://us-assets.i.posthog.com",
+      "csp": "default-src 'self' ipc: http://ipc.localhost; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: blob: data: https: http://asset.localhost; media-src 'self' asset: blob: https: http://asset.localhost; frame-src 'self' https: myelin-output: http://myelin-output.localhost; connect-src 'self' ipc: http://ipc.localhost ws: wss: stun: turn: turns: https://us.i.posthog.com https://us-assets.i.posthog.com",
       "assetProtocol": {
         "enable": true,
         "scope": ["$CACHE/**"]
@@ -64,11 +64,11 @@
     ],
     "macOS": {
       "entitlements": "entitlements.plist",
-      "minimumSystemVersion": "10.15"
+      "minimumSystemVersion": "13.3"
     },
     "iOS": {
       "developmentTeam": "P4Z946QP26",
-      "minimumSystemVersion": "15.0"
+      "minimumSystemVersion": "16.4"
     }
   }
 }

@@ -137,7 +137,7 @@ const tr: SiteCopy = {
         key: 'mac',
         name: 'macOS',
         label: 'macOS için indir',
-        sub: 'macOS 10.15+',
+        sub: 'macOS 13.3+',
       },
       {
         key: 'windows',
