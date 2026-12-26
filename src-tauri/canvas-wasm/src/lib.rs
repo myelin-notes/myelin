@@ -1,3 +1,4 @@
+mod anchors;
 mod blocks;
 mod changes;
 mod edits;

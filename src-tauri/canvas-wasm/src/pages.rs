@@ -543,13 +543,13 @@ enum PageEdit {
 }
 
 /// A node, or a block of a table cell given as row and column.
-#[derive(Clone, Copy, Deserialize)]
-struct Place {
-    node: usize,
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct Place {
+    pub node: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<[usize; 2]>,
     #[serde(default)]
-    cell: Option<[usize; 2]>,
-    #[serde(default)]
-    block: usize,
+    pub block: usize,
 }
 
 #[derive(Deserialize)]
@@ -582,12 +582,12 @@ impl MarkChange {
     }
 }
 
-struct CellBlock {
+pub(crate) struct CellBlock {
     column: String,
     kind: Kind,
     /// Byte offset of the block in the cell's text.
-    start: usize,
-    text: String,
+    pub start: usize,
+    pub text: String,
     count: usize,
 }
 
@@ -595,7 +595,7 @@ fn is_source(kind: &Kind) -> bool {
     matches!(kind, Kind::Code { .. } | Kind::Math | Kind::Mermaid)
 }
 
-fn byte_at(text: &str, utf16: usize) -> Option<usize> {
+pub(crate) fn byte_at(text: &str, utf16: usize) -> Option<usize> {
     let mut left = utf16;
     for (at, c) in text.char_indices() {
         if left == 0 {
@@ -606,7 +606,11 @@ fn byte_at(text: &str, utf16: usize) -> Option<usize> {
     (left == 0).then_some(text.len())
 }
 
-fn node(doc: &Document, page: Id, index: usize) -> Option<&Node> {
+pub(crate) fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+pub(crate) fn node(doc: &Document, page: Id, index: usize) -> Option<&Node> {
     doc.nodes(page).get(index)
 }
 
@@ -628,7 +632,7 @@ fn column(doc: &Document, page: Id, index: usize, column: usize) -> Option<Strin
     table(doc, page, index)?.columns.get(column).cloned()
 }
 
-fn cell_block(doc: &Document, page: Id, at: Place) -> Option<CellBlock> {
+pub(crate) fn cell_block(doc: &Document, page: Id, at: Place) -> Option<CellBlock> {
     let table = table(doc, page, at.node)?;
     let [row, column] = at.cell?;
     let blocks = table.blocks(row, column);

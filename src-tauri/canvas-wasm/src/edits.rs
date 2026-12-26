@@ -278,12 +278,12 @@ fn alike(a: Affine, b: Affine) -> bool {
         && (0..2).all(|i| near(p[i], q[i], p[i].abs()))
 }
 
-fn refused(mut ids: Vec<String>, mut done: impl FnMut(&str) -> bool) -> Vec<String> {
+pub(crate) fn refused(mut ids: Vec<String>, mut done: impl FnMut(&str) -> bool) -> Vec<String> {
     ids.retain(|id| !done(id));
     ids
 }
 
-fn element(doc: &Document, id: &str) -> Option<ElementHandle> {
+pub(crate) fn element(doc: &Document, id: &str) -> Option<ElementHandle> {
     let id = parse_id(id)?;
     if doc.find_block(id).is_some() {
         return Some(ElementHandle::Block(id));

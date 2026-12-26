@@ -20,7 +20,7 @@ pub struct Seen {
     layers: Vec<SeenLayer>,
     blocks: HashMap<Id, Value>,
     /// Attached ink, with a mark that changes with its look, and where it is.
-    ink: HashMap<Id, (u64, [f32; 6])>,
+    ink: HashMap<Id, (u64, [f32; 6], bool)>,
     /// Core's revision does not cover where layout put attached elements.
     origins: HashMap<Id, [f32; 2]>,
     blocks_rev: Option<u64>,
@@ -46,6 +46,7 @@ struct AttachedInk {
     line: Geometry,
     /// From there to where it shows, column-major.
     matrix: [f32; 6],
+    makes_space: bool,
 }
 
 impl Seen {
@@ -176,9 +177,9 @@ impl Seen {
 
     fn diff_ink(&mut self, doc: &Document, fallback: &[std::sync::Arc<FallbackInk>]) -> Vec<Value> {
         let mut changed = Vec::new();
-        let ink: HashMap<Id, (u64, [f32; 6])> = attached_ink(doc, fallback)
+        let ink: HashMap<Id, (u64, [f32; 6], bool)> = attached_ink(doc, fallback)
             .map(|(id, ink)| {
-                let state = (ink.mark(), ink.matrix);
+                let state = (ink.mark(), ink.matrix, ink.makes_space);
                 let before = self.ink.get(&id);
                 if before != Some(&state) {
                     changed.push(json!({
@@ -186,6 +187,7 @@ impl Seen {
                         "bounds": ink.line.bounds(),
                         "frame": ink.frame.to_string(),
                         "matrix": ink.matrix,
+                        "makesSpace": ink.makes_space,
                         "moved": before.is_some_and(|b| b.0 == state.0),
                     }));
                 }
@@ -314,6 +316,7 @@ fn attached_ink<'a>(
                     frame: b.id,
                     line: ink.geometry(),
                     matrix: matrix(shift, b.affine()),
+                    makes_space: ink.place.makes_space,
                 };
                 (ink.id, at)
             })
@@ -328,6 +331,7 @@ fn attached_ink<'a>(
             frame: ink.page,
             line,
             matrix: matrix([0.; 2], doc.ink_affine(ink.page, ink.id)),
+            makes_space: false,
         };
         (ink.id, at)
     };
