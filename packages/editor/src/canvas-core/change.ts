@@ -38,6 +38,10 @@ export interface CanvasStroke {
   bounds: [number, number, number, number];
   /** The page or PDF the ink is attached to. */
   frame?: Id;
+  /** Attached ink only: from its coordinates to where it shows, as `DOMMatrix` takes it. */
+  matrix?: [number, number, number, number, number, number];
+  /** Only the matrix changed. */
+  moved?: boolean;
 }
 
 export interface CanvasBlock {

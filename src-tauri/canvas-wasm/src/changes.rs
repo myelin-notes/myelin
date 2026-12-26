@@ -10,6 +10,7 @@ use myelin_core::{
     },
     shape::Shape,
     stroke::Geometry,
+    transform::Affine,
 };
 use serde_json::{Map, Value, json};
 
@@ -18,8 +19,10 @@ use serde_json::{Map, Value, json};
 pub struct Seen {
     layers: Vec<SeenLayer>,
     blocks: HashMap<Id, Value>,
-    /// Attached ink, with a mark that changes with its look.
-    ink: HashMap<Id, u64>,
+    /// Attached ink, with a mark that changes with its look, and where it is.
+    ink: HashMap<Id, (u64, [f32; 6])>,
+    /// Core's revision does not cover where layout put attached elements.
+    origins: HashMap<Id, [f32; 2]>,
     blocks_rev: Option<u64>,
     colors: Vec<(u8, [u8; 4])>,
     style: Option<CanvasStyle>,
@@ -41,6 +44,8 @@ struct AttachedInk {
     frame: Id,
     /// Relative to its anchor point on a page, in world units otherwise.
     line: Geometry,
+    /// From there to where it shows, column-major.
+    matrix: [f32; 6],
 }
 
 impl Seen {
@@ -127,7 +132,11 @@ impl Seen {
             out.insert("layers".into(), layers.collect());
         }
 
-        if revised || !orders.is_empty() {
+        let settled = &self.origins == doc.origins();
+        if !settled {
+            self.origins.clone_from(doc.origins());
+        }
+        if revised || !settled || !orders.is_empty() {
             strokes.extend(self.diff_ink(doc, &fallback));
         }
         if revised {
@@ -167,17 +176,20 @@ impl Seen {
 
     fn diff_ink(&mut self, doc: &Document, fallback: &[std::sync::Arc<FallbackInk>]) -> Vec<Value> {
         let mut changed = Vec::new();
-        let ink: HashMap<Id, u64> = attached_ink(doc, fallback)
+        let ink: HashMap<Id, (u64, [f32; 6])> = attached_ink(doc, fallback)
             .map(|(id, ink)| {
-                let mark = ink.mark();
-                if self.ink.get(&id) != Some(&mark) {
+                let state = (ink.mark(), ink.matrix);
+                let before = self.ink.get(&id);
+                if before != Some(&state) {
                     changed.push(json!({
                         "id": id.to_string(),
                         "bounds": ink.line.bounds(),
                         "frame": ink.frame.to_string(),
+                        "matrix": ink.matrix,
+                        "moved": before.is_some_and(|b| b.0 == state.0),
                     }));
                 }
-                (id, mark)
+                (id, state)
             })
             .collect();
         // Ink let go by its page can keep its place in the order, so the orders alone don't show it.
@@ -291,27 +303,46 @@ fn attached_ink<'a>(
         .iter()
         .flat_map(|l| doc.blocks(l.id))
         .filter_map(|b| match &b.kind {
-            BlockKind::Page(page) => Some((b.id, page)),
+            BlockKind::Page(page) => Some((b, page)),
             _ => None,
         })
-        .flat_map(|(frame, page)| {
+        .flat_map(move |(b, page)| {
             page.ink.iter().map(move |ink| {
-                let line = ink.geometry();
-                (ink.id, AttachedInk { frame, line })
+                let origin = doc.origin(ink.id);
+                let shift = [b.rect[0] + origin[0], b.rect[1] + origin[1]];
+                let at = AttachedInk {
+                    frame: b.id,
+                    line: ink.geometry(),
+                    matrix: matrix(shift, b.affine()),
+                };
+                (ink.id, at)
             })
         });
-    let world = |ink: &FallbackInk| {
+    let world = move |ink: &FallbackInk| {
         let line = if ink.wide.is_empty() {
             Geometry::Packed(ink.points.clone())
         } else {
             Geometry::Wide(ink.wide.clone())
         };
-        let frame = ink.page;
-        (ink.id, AttachedInk { frame, line })
+        let at = AttachedInk {
+            frame: ink.page,
+            line,
+            matrix: matrix([0.; 2], doc.ink_affine(ink.page, ink.id)),
+        };
+        (ink.id, at)
     };
     on_pages
         .chain(doc.pdf_ink().into_iter().map(move |ink| world(&ink)))
         .chain(fallback.iter().map(move |ink| world(ink)))
+}
+
+/// `shift`, then `map`.
+fn matrix(shift: [f32; 2], map: Option<Affine>) -> [f32; 6] {
+    let ([a, b, c, d], [x, y]) = match map {
+        Some(map) => (map.linear(), map.apply(shift)),
+        None => ([1., 0., 0., 1.], shift),
+    };
+    [a, b, c, d, x, y]
 }
 
 impl AttachedInk {
@@ -541,9 +572,13 @@ mod tests {
                 let order = self.orders.get_mut(o["layer"].as_str().unwrap()).unwrap();
                 order.splice(at..end, insert);
             }
-            for s in list("strokes") {
-                let line = stroke(doc, text(&s["id"]).parse().unwrap());
-                self.strokes.insert(text(&s["id"]), (s, line));
+            for mut s in list("strokes") {
+                let id = text(&s["id"]);
+                let line = match s.as_object_mut().unwrap().remove("moved") {
+                    Some(Value::Bool(true)) => self.strokes.remove(&id).unwrap().1,
+                    _ => stroke(doc, id.parse().unwrap()),
+                };
+                self.strokes.insert(id, (s, line));
             }
             for b in list("blocks") {
                 self.blocks.insert(text(&b["id"]), b);
@@ -592,7 +627,13 @@ mod tests {
             Some(id) if rng.below(2) == 0 => ElementHandle::Block(id),
             _ => stroke.clone(),
         };
-        match rng.below(25) {
+        match rng.below(26) {
+            25 => {
+                let ids: Vec<_> = attached_ink(doc, &[]).map(|(id, _)| id).collect();
+                let id = ids.get(rng.below(ids.len())).copied();
+                doc.set_origins(&id.map(|id| (id, [x, y])).into_iter().collect::<Vec<_>>());
+                "origin"
+            }
             24 => {
                 doc.set_locked(&any, rng.below(3) == 0);
                 "lock"

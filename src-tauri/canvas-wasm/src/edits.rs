@@ -4,7 +4,8 @@ use myelin_core::{
         CanvasColorMode, CanvasPattern, CanvasStyleEdit, CanvasTile, Document, ElementHandle,
         HistoryResult, LayerId, PaintRun,
     },
-    transform::Transform,
+    eraser::{self, EraserMode},
+    transform::{Affine, Transform},
 };
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
@@ -67,35 +68,75 @@ impl Canvas {
         refused(ids, |id| element(&self.doc, id).is_none())
     }
 
-    /// Scales, then turns strokes and attached ink around `pivot`, then moves them. Skips blocks.
-    #[allow(clippy::too_many_arguments)]
-    #[wasm_bindgen(js_name = transformInk)]
-    pub fn transform_ink(
-        &mut self,
-        ids: Vec<String>,
-        pivot_x: f32,
-        pivot_y: f32,
-        scale_x: f32,
-        scale_y: f32,
-        radians: f32,
-        dx: f32,
-        dy: f32,
-    ) -> Vec<String> {
-        let map = Transform::new([dx, dy], [scale_x, scale_y], radians)
-            .and_then(|t| t.around([pivot_x, pivot_y]));
-        let Some(map) = map else {
+    /// Moves strokes and attached ink. Strokes only move by whole sixteenths; the caller has to round.
+    #[wasm_bindgen(js_name = moveInk)]
+    pub fn move_ink(&mut self, ids: Vec<String>, dx: f32, dy: f32) -> Vec<String> {
+        let by = Transform::new([dx, dy], [1.; 2], 0.).and_then(|t| t.around([0.; 2]));
+        let Some(by) = by else {
             return Vec::new();
         };
-        let moved = (map.linear() == [1., 0., 0., 1.]).then_some([dx, dy]);
         self.edit_ink(ids, |doc, picked| {
             for (layer, indices) in &picked.strokes {
-                match moved {
-                    Some(d) => doc.translate_strokes(*layer, indices, d),
-                    None => doc.transform_strokes(*layer, indices, map),
-                };
+                doc.translate_strokes(*layer, indices, [dx, dy]);
             }
-            doc.transform_ink(&picked.ink, map);
+            doc.transform_ink(&picked.ink, by);
         })
+    }
+
+    /// Takes each stroke or attached ink from one pose to another, given as ten numbers per id: x, y,
+    /// scale x, scale y and radians of the first, then of the second.
+    #[wasm_bindgen(js_name = poseInk)]
+    pub fn pose_ink(&mut self, ids: Vec<String>, poses: &[f32]) -> Vec<String> {
+        // Resizing or turning a selection gives every stroke the same map up to rounding, and one edit
+        // for all of them is much cheaper than one each.
+        let mut groups: Vec<(Affine, Vec<String>)> = Vec::new();
+        let mut refused = Vec::new();
+        for (id, pose) in ids.into_iter().zip(poses.as_chunks::<10>().0) {
+            let Some(map) = between_poses(pose) else {
+                refused.push(id);
+                continue;
+            };
+            match groups.last_mut() {
+                Some((shared, ids)) if alike(*shared, map) => ids.push(id),
+                _ => groups.push((map, vec![id])),
+            }
+        }
+        for (map, ids) in groups {
+            refused.extend(self.edit_ink(ids, |doc, picked| {
+                for (layer, indices) in &picked.strokes {
+                    doc.transform_strokes(*layer, indices, map);
+                }
+                doc.transform_ink(&picked.ink, map);
+            }));
+        }
+        refused
+    }
+
+    /// Gives the ink one rendered width, in world units.
+    #[wasm_bindgen(js_name = setInkThickness)]
+    pub fn set_ink_thickness(&mut self, ids: Vec<String>, thickness: f32) {
+        let ink: Vec<_> = ids.iter().filter_map(|id| element(&self.doc, id)).collect();
+        self.doc.set_ink_thickness(&ink, thickness);
+    }
+
+    /// The rendered width in world units; nothing for ink without a pen's width.
+    #[wasm_bindgen(js_name = inkThickness)]
+    pub fn ink_thickness(&self, id: &str) -> Option<f32> {
+        self.doc.ink_thickness(&element(&self.doc, id)?)
+    }
+
+    /// `circles` is x, y and radius in world units, repeated. `precise` cuts strokes and shapes at the
+    /// circles' edges instead of deleting whatever they touch.
+    pub fn erase(&mut self, circles: &[f32], precise: bool) {
+        let circles: Vec<_> = (circles.as_chunks::<3>().0.iter())
+            .map(|&[x, y, r]| ([x, y], r))
+            .collect();
+        let mode = if precise {
+            EraserMode::Precise
+        } else {
+            EraserMode::Stroke
+        };
+        eraser::erase(&mut self.doc, &circles, mode);
     }
 
     /// `rgba` is 0xRRGGBBAA; without one the ink takes the theme's colour.
@@ -216,6 +257,25 @@ impl Picked {
         }
         picked
     }
+}
+
+fn between_poses(pose: &[f32; 10]) -> Option<Affine> {
+    let map = |[x, y, sx, sy, radians]: [f32; 5]| {
+        // The transform's own placing gives no map for a pose that moves nothing.
+        let place = Transform::new([0.; 2], [sx, sy], radians)?;
+        let shift = Affine::between([0., 0., 1., 1.], [x, y, 1., 1.]);
+        Some(place.around([0.; 2]).map_or(shift, |p| p.then(shift)))
+    };
+    let (from, to) = (pose.first_chunk::<5>()?, pose.last_chunk::<5>()?);
+    Some(map(*from)?.inverse()?.then(map(*to)?))
+}
+
+fn alike(a: Affine, b: Affine) -> bool {
+    let near = |a: f32, b: f32, of: f32| (a - b).abs() <= 1e-5 * of.max(1.);
+    let (p, q) = (a.apply([0.; 2]), b.apply([0.; 2]));
+    let linear = (a.linear().into_iter()).zip(b.linear());
+    linear.into_iter().all(|(a, b)| near(a, b, a.abs()))
+        && (0..2).all(|i| near(p[i], q[i], p[i].abs()))
 }
 
 fn refused(mut ids: Vec<String>, mut done: impl FnMut(&str) -> bool) -> Vec<String> {
@@ -366,10 +426,42 @@ mod tests {
             canvas.doc.bounds(&e).unwrap()
         };
         let before = [2, 3].map(|i| bounds(&canvas, &ids[i]));
-        let refused = canvas.transform_ink(ids.to_vec(), 0., 0., 1., 1., 0., 10., 5.);
+        let refused = canvas.move_ink(ids.to_vec(), 10., 5.);
         assert_eq!(refused, ids[..2]);
         for (i, [x, y, w, h]) in [2, 3].into_iter().zip(before) {
             assert_eq!(bounds(&canvas, &ids[i]), [x + 10., y + 5., w, h]);
         }
+    }
+
+    #[test]
+    fn ink_takes_the_pose_it_is_given() {
+        let (mut canvas, ids) = canvas();
+        // The free line runs from (20, 500) to (220, 500), 4 wide.
+        let turned = [30., -20., 2., 2., std::f32::consts::FRAC_PI_2];
+        let still = [0., 0., 1., 1., 0.];
+        for (poses, expect) in [
+            ([still, turned], [-974., 16., 8., 408.]),
+            ([turned, still], [18., 498., 204., 4.]),
+        ] {
+            let refused = canvas.pose_ink(vec![ids[3].clone()], poses.as_flattened());
+            assert!(refused.is_empty());
+            let e = element(&canvas.doc, &ids[3]).unwrap();
+            let bounds = canvas.doc.bounds(&e).unwrap();
+            for (a, b) in bounds.iter().zip(expect) {
+                assert!((a - b).abs() < 0.2, "{bounds:?} is not {expect:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_eraser_reaches_ink_on_a_page_and_free_ink_but_not_locked_ink() {
+        let (mut canvas, ids) = canvas();
+        canvas.set_locked(vec![ids[3].clone()], true);
+        canvas.erase(&[120., 30., 5., 120., 500., 5.], false);
+        assert_eq!(present(&canvas, &ids), [true, true, false, true]);
+        canvas.set_locked(vec![ids[3].clone()], false);
+        canvas.erase(&[120., 500., 5.], true);
+        let layer = &canvas.doc.layers()[0];
+        assert_eq!(layer.strokes(), 2, "cut in two");
     }
 }

@@ -1,6 +1,6 @@
 use myelin_core::{
     pen::{Pen as Nib, StrokeBuilder},
-    stroke::{Geometry, HIGHLIGHT, from_pen_points},
+    stroke::{Geometry, HIGHLIGHT, Sample, from_pen_points},
 };
 use wasm_bindgen::prelude::*;
 
@@ -146,5 +146,17 @@ impl Canvas {
     pub fn stroke_outline(&self, id: &str, tolerance: f32) -> Option<StrokeOutline> {
         let line = stroke(&self.doc, parse_id(id)?)?;
         Some(StrokeOutline::new(&line, tolerance))
+    }
+
+    /// The centreline in the outline's coordinates: x, y, radius, and 1 where the point continues a run
+    /// or 0 where it starts one.
+    #[wasm_bindgen(js_name = strokeSamples)]
+    pub fn stroke_samples(&self, id: &str) -> Option<Vec<f32>> {
+        let line = stroke(&self.doc, parse_id(id)?)?;
+        let sample = |s: Sample| {
+            let [x, y, r] = s.point;
+            [x, y, r, f32::from(u8::from(s.connected))]
+        };
+        Some(line.samples().flat_map(sample).collect())
     }
 }
