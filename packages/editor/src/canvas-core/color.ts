@@ -1,7 +1,8 @@
 import { ADAPTIVE_INK } from '../canvas-theme';
 import { parseCssColor } from '../pdf-export/color';
 
-const HIGHLIGHT = 0x80;
+/** The bit of a stored color that makes it translucent. */
+export const HIGHLIGHT = 0x80;
 const HIGHLIGHT_ALPHA = 0.3;
 
 const PRESETS: Record<number, number> = {
