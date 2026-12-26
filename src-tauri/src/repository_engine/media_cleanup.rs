@@ -1,5 +1,5 @@
 use super::{
-    media,
+    document, media,
     store::{atomic_write, file_name},
     FileWrite, Store,
 };
@@ -52,6 +52,10 @@ fn referenced(root: &Path) -> Result<HashSet<String>, String> {
     for path in paths {
         reject_symlink(&path)?;
         let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+        // Its media cannot be listed here yet.
+        if document::has_canvas_header(&bytes) {
+            return Err(document::CANVAS_V1_ERROR.into());
+        }
         if !bytes.is_empty() {
             referenced.extend(
                 media::references(&bytes).map_err(|_| "Repository document is unreadable")?,

@@ -9,6 +9,14 @@ use yrs::{
     XmlFragment, XmlOut,
 };
 
+pub(crate) const CANVAS_V1_ERROR: &str =
+    "This note uses canvas version 1, which this version of Myelin cannot open yet";
+
+/// Any `MYELIN` header, whatever the version bytes: such a file is never legacy Yjs.
+pub(crate) fn has_canvas_header(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"MYELIN")
+}
+
 pub(super) fn decode(bytes: &[u8]) -> Result<Doc, String> {
     let doc = Doc::new();
     apply(&doc, bytes)?;
@@ -16,6 +24,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Doc, String> {
 }
 
 pub(super) fn apply(doc: &Doc, bytes: &[u8]) -> Result<bool, String> {
+    if has_canvas_header(bytes) {
+        return Err(CANVAS_V1_ERROR.into());
+    }
     let pending = pending_state(doc);
     let changed = Arc::new(AtomicBool::new(false));
     let observed = changed.clone();

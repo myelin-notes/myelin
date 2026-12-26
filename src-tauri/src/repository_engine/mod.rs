@@ -12,6 +12,8 @@ mod tests;
 mod transfer;
 mod version_history;
 
+pub(crate) use document::{has_canvas_header, CANVAS_V1_ERROR};
+
 use crate::import_files::FileImportSource;
 use crate::repository_bootstrap::{download::RepositorySource, CachePaths};
 use crate::repository_metadata::Node;

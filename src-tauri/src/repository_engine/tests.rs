@@ -4449,3 +4449,201 @@ fn background_errors_report_once_until_the_task_recovers() {
     assert_eq!(reports.len(), 2);
     assert!(reports[1].contains("GitHub token is not configured."));
 }
+
+// A header and an empty update.
+const CANVAS_V1: &[u8] = b"MYELIN\x01\x01\0\0";
+
+fn pending_updates(directory: &TestDirectory, id: &str) -> HashMap<PathBuf, Vec<u8>> {
+    fs::read_dir(directory.0.join("data/.native-updates").join(id))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| (path.clone(), fs::read(path).unwrap()))
+        .collect()
+}
+
+// A legacy note with an unfolded update, whose file is then replaced by another program.
+async fn replace_beside_pending_update(directory: &TestDirectory, bytes: &[u8]) {
+    let engine = directory.engine(false);
+    seed(&engine, "canvas", "mcanvas", fixture_bytes("baseUpdate")).await;
+    update(&engine, "localUpdate", "local").await;
+    fs::write(directory.0.join("data/files/canvas.myelin"), bytes).unwrap();
+}
+
+async fn replace_with_legacy(engine: &RepositoryEngine) -> Result<(Value, Changes), String> {
+    engine
+        .operate(RepositoryOperation::WriteFile {
+            node: file("canvas", "mcanvas"),
+            bytes_base64: STANDARD.encode(fixture_bytes("baseUpdate")),
+            replace: true,
+            overwrite_remote: false,
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_canvas_v1_note_with_pending_updates_does_not_stop_the_repository_opening() {
+    let directory = TestDirectory::new();
+    replace_beside_pending_update(&directory, CANVAS_V1).await;
+    let updates = pending_updates(&directory, "canvas");
+
+    let engine = directory.engine(false);
+    seed(&engine, "picture", "png", b"other note".to_vec()).await;
+    assert_eq!(read(&engine, "picture").await, b"other note");
+    let opened = engine
+        .operate(RepositoryOperation::Document {
+            node_id: "canvas".into(),
+            state_vector_base64: None,
+        })
+        .await;
+    assert_eq!(opened.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert!(replace_with_legacy(&engine).await.is_err());
+
+    assert_eq!(
+        fs::read(directory.0.join("data/files/canvas.myelin")).unwrap(),
+        CANVAS_V1
+    );
+    assert_eq!(pending_updates(&directory, "canvas"), updates);
+}
+
+#[tokio::test]
+async fn unreadable_pending_updates_are_not_deleted_by_a_write_over_the_note() {
+    let directory = TestDirectory::new();
+    replace_beside_pending_update(&directory, &fixture_bytes("baseUpdate")).await;
+    for path in pending_updates(&directory, "canvas").keys() {
+        fs::write(path, [0xff; 8]).unwrap();
+    }
+    let updates = pending_updates(&directory, "canvas");
+
+    let engine = directory.engine(false);
+    assert!(replace_with_legacy(&engine).await.is_err());
+
+    assert_eq!(pending_updates(&directory, "canvas"), updates);
+}
+
+#[tokio::test]
+async fn writing_a_canvas_v1_file_leaves_pending_legacy_updates_in_place() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "canvas", "mcanvas", fixture_bytes("baseUpdate")).await;
+    update(&engine, "localUpdate", "local").await;
+    let updates = pending_updates(&directory, "canvas");
+
+    engine
+        .operate(RepositoryOperation::WriteFile {
+            node: file("canvas", "myelin"),
+            bytes_base64: STANDARD.encode(CANVAS_V1),
+            replace: true,
+            overwrite_remote: false,
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(pending_updates(&directory, "canvas"), updates);
+}
+
+#[tokio::test]
+async fn restoring_a_legacy_version_over_a_canvas_v1_file_is_refused() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "canvas", "mcanvas", fixture_bytes("baseUpdate")).await;
+    let version = capture_version(&engine, "canvas", true).await;
+    let path = directory.0.join("data/files/canvas.myelin");
+    fs::write(&path, CANVAS_V1).unwrap();
+    drop(engine);
+
+    let engine = directory.engine(false);
+    let restored = engine
+        .operate(RepositoryOperation::RestoreFileVersion {
+            node_id: "canvas".into(),
+            version_id: version["id"].as_str().unwrap().into(),
+        })
+        .await;
+
+    assert_eq!(restored.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(fs::read(path).unwrap(), CANVAS_V1);
+}
+
+#[tokio::test]
+async fn a_cached_legacy_document_does_not_update_or_checkpoint_over_a_canvas_v1_file() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "canvas", "mcanvas", fixture_bytes("baseUpdate")).await;
+    update(&engine, "localUpdate", "local").await;
+    let updates = pending_updates(&directory, "canvas");
+    let path = directory.0.join("data/files/canvas.myelin");
+    fs::write(&path, CANVAS_V1).unwrap();
+
+    let checkpoint = engine
+        .operate(RepositoryOperation::CheckpointDocument {
+            node_id: "canvas".into(),
+        })
+        .await;
+
+    assert_eq!(checkpoint.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(fs::read(path).unwrap(), CANVAS_V1);
+    assert_eq!(pending_updates(&directory, "canvas"), updates);
+}
+
+#[tokio::test]
+async fn a_cached_legacy_document_records_no_update_beside_a_canvas_v1_file() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "canvas", "mcanvas", fixture_bytes("baseUpdate")).await;
+    update(&engine, "localUpdate", "local").await;
+    let updates = pending_updates(&directory, "canvas");
+    fs::write(directory.0.join("data/files/canvas.myelin"), CANVAS_V1).unwrap();
+
+    let updated = engine
+        .operate(RepositoryOperation::UpdateDocument {
+            node_id: "canvas".into(),
+            update_base64: fixture()["remoteUpdate"].as_str().unwrap().into(),
+            origin: "local".into(),
+            generation: None,
+            source_session: None,
+        })
+        .await;
+
+    assert_eq!(updated.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(pending_updates(&directory, "canvas"), updates);
+}
+
+#[tokio::test]
+async fn cleanup_removes_nothing_while_a_canvas_v1_file_is_present() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "drawing", "mcanvas", media_fixture("document")).await;
+    empty_media_document(&engine).await;
+    let start = 1_000 * DAY_MS;
+    assert_eq!(clean_media(&engine, start).await, Ok(0));
+
+    fs::write(directory.0.join("data/files/native.myelin"), CANVAS_V1).unwrap();
+
+    assert_eq!(
+        clean_media(&engine, start + 31 * DAY_MS).await,
+        Err(document::CANVAS_V1_ERROR.to_owned())
+    );
+    assert_eq!(local_media(&directory), 1);
+}
+
+#[tokio::test]
+async fn sync_does_not_upload_a_queued_legacy_replacement_over_a_remote_canvas_v1_note() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(true);
+    let state = Arc::new(Mutex::new(GitHubFixture::new(
+        manifest_with("canvas", "mcanvas"),
+        HashMap::from([("canvas".into(), CANVAS_V1.to_vec())]),
+    )));
+    let remote = state.clone();
+    let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
+    seed(&engine, "canvas", "mcanvas", fixture_bytes("baseUpdate")).await;
+    engine
+        .store
+        .lock()
+        .unwrap()
+        .queue("push-note", Some("canvas"), json!({"replaceFile": true}));
+
+    let synced = engine.cycle(github_source(), &server.endpoints).await;
+
+    assert_eq!(synced.err().unwrap(), document::CANVAS_V1_ERROR);
+    assert_eq!(state.lock().unwrap().files["canvas"], CANVAS_V1);
+}

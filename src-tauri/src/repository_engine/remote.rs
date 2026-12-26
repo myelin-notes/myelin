@@ -517,6 +517,12 @@ fn plan(captured: &Captured, mut remote: Snapshot) -> Result<Plan, String> {
             .unwrap_or_default();
         // Named by content, so the local bytes are right whatever the remote holds.
         let replacement = recovered || op["replaceFile"] == true || node.is_media();
+        if file_name(&node)?.ends_with(".myelin")
+            && document::has_canvas_header(&old)
+            && !document::has_canvas_header(&local)
+        {
+            return Err(document::CANVAS_V1_ERROR.into());
+        }
         let mut new_media = Vec::new();
         let bytes = if node.is_canvas() {
             let merged = if replacement {

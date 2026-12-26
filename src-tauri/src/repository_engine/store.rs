@@ -90,6 +90,8 @@ pub(super) struct Store {
     pub transaction_active: bool,
     pub blocked: Option<String>,
     pub delta_counts: HashMap<String, usize>,
+    // Notes whose pending updates `open` could not fold. Writing over one would delete them.
+    unfolded: HashSet<String>,
     persisted_metadata: HashMap<String, Vec<u8>>,
     persisted_sync: Vec<u8>,
     persisted_outbox: Vec<u8>,
@@ -180,6 +182,13 @@ pub(super) fn install_download(path: &Path, source: &Path) -> Result<(), String>
     sync_directory(path.parent().ok_or("Invalid repository storage path")?)
 }
 
+fn holds_canvas_v1(path: &Path) -> bool {
+    use std::io::Read;
+    let mut header = Vec::new();
+    fs::File::open(path).is_ok_and(|file| file.take(8).read_to_end(&mut header).is_ok())
+        && document::has_canvas_header(&header)
+}
+
 fn apply_journal(root: &Path, journal: &Journal) -> Result<(), String> {
     for write in &journal.files {
         if !valid_component(&write.name) {
@@ -203,9 +212,11 @@ fn apply_journal(root: &Path, journal: &Journal) -> Result<(), String> {
                 sync_directory(&root.join("files"))?;
             }
         } else if path.exists() {
-            fs::remove_file(path).map_err(io)?;
+            fs::remove_file(&path).map_err(io)?;
         }
-        if let Some(id) = write.name.strip_suffix(".myelin") {
+        // Legacy updates beside a version 1 file were never folded into it, so they stay.
+        let folded = write.name.strip_suffix(".myelin");
+        if let Some(id) = folded.filter(|_| !holds_canvas_v1(&path)) {
             let updates = root.join(".native-updates").join(id);
             reject_symlink(&root.join(".native-updates"))?;
             reject_symlink(&updates)?;
@@ -387,6 +398,7 @@ impl Store {
             transaction_active: false,
             blocked: None,
             delta_counts: HashMap::new(),
+            unfolded: HashSet::new(),
             persisted_metadata: loaded.records,
             marker_written,
         };
@@ -398,7 +410,11 @@ impl Store {
                 let entry = entry.map_err(io)?;
                 let id = entry.file_name().to_string_lossy().to_string();
                 if let Some(node) = store.manifest.node(&id).filter(|node| node.is_canvas()) {
-                    let bytes = store.read_file(node)?;
+                    // One unreadable note must not keep the repository from opening.
+                    let Ok(bytes) = store.read_file(node) else {
+                        store.unfolded.insert(id);
+                        continue;
+                    };
                     files.push(FileWrite {
                         name: file_name(node)?,
                         bytes: Some(STANDARD.encode(bytes)),
@@ -643,6 +659,37 @@ impl Store {
         Ok(())
     }
 
+    // Checks the disk, since a cached document or the node's file type can both be stale. Deleting a
+    // note is not a write and is always allowed.
+    fn refuse_unsafe_writes(
+        &self,
+        files: &[FileWrite],
+        updates: &[DeltaWrite],
+    ) -> Result<(), String> {
+        let is_v1 = |name: &str| holds_canvas_v1(&self.root.join("files").join(name));
+        for file in files {
+            let (Some(id), Some(bytes)) = (file.name.strip_suffix(".myelin"), &file.bytes) else {
+                continue;
+            };
+            let bytes = STANDARD
+                .decode(bytes)
+                .map_err(|_| "Invalid repository file bytes")?;
+            if !document::has_canvas_header(&bytes) && is_v1(&file.name) {
+                return Err(document::CANVAS_V1_ERROR.into());
+            }
+            if self.unfolded.contains(id) {
+                return Err("This note has unsaved edits that cannot be read".into());
+            }
+        }
+        if updates
+            .iter()
+            .any(|update| is_v1(&format!("{}.myelin", update.node_id)))
+        {
+            return Err(document::CANVAS_V1_ERROR.into());
+        }
+        Ok(())
+    }
+
     pub fn commit(&mut self, files: Vec<FileWrite>) -> Result<(), String> {
         for file in &files {
             if let Some(id) = file.name.strip_suffix(".myelin") {
@@ -687,6 +734,7 @@ impl Store {
         updates: Vec<DeltaWrite>,
     ) -> Result<(), String> {
         self.transaction_active = true;
+        self.refuse_unsafe_writes(&files, &updates)?;
         self.extract_media(&mut files)?;
         let dirty: Vec<_> = self.dirty_nodes.iter().cloned().collect();
         let mut records = HashMap::new();

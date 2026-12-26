@@ -5,6 +5,8 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+
+use crate::repository_engine::{has_canvas_header, CANVAS_V1_ERROR};
 use yrs::updates::decoder::Decode;
 use yrs::{Any, Array, Doc, GetString, Map, Out, ReadTxn, Transact, Update, XmlFragment, XmlOut};
 
@@ -232,6 +234,9 @@ fn extract_text(bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() {
         return Ok(String::new());
     }
+    if has_canvas_header(bytes) {
+        return Err(CANVAS_V1_ERROR.into());
+    }
     let doc = Doc::new();
     let update = Update::decode_v1(bytes).map_err(|error| error.to_string())?;
     doc.transact_mut()
@@ -304,6 +309,9 @@ fn extract_text(bytes: &[u8]) -> Result<String, String> {
 fn extract_flags(bytes: &[u8]) -> Result<Vec<(String, String, String)>, String> {
     if bytes.is_empty() {
         return Ok(Vec::new());
+    }
+    if has_canvas_header(bytes) {
+        return Err(CANVAS_V1_ERROR.into());
     }
     let doc = Doc::new();
     let update = Update::decode_v1(bytes).map_err(|error| error.to_string())?;
@@ -623,6 +631,13 @@ mod tests {
         .unwrap();
         assert_eq!(index_file_at(&cache, &source, false).unwrap(), "Hello Josh");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn canvas_v1_is_an_error_rather_than_an_empty_index() {
+        let bytes = b"MYELIN\x01\x01\0\0";
+        assert_eq!(extract_text(bytes).unwrap_err(), CANVAS_V1_ERROR);
+        assert_eq!(extract_flags(bytes).unwrap_err(), CANVAS_V1_ERROR);
     }
 
     #[test]
