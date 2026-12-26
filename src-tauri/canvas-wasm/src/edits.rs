@@ -1,0 +1,330 @@
+use myelin_core::{
+    block::{BlockKind, Id},
+    doc::{Document, ElementHandle, HistoryResult, LayerId, PaintRun},
+    transform::Transform,
+};
+use wasm_bindgen::prelude::*;
+
+use crate::{Canvas, parse_id};
+
+#[wasm_bindgen]
+pub enum UndoResult {
+    Applied,
+    Empty,
+    /// The step would change something that is locked now, so nothing happened.
+    Locked,
+}
+
+/// Every edit by id returns the ids it left alone, because they are locked or no longer exist.
+/// Each is one undo step together with what follows it, until `undoBoundary`.
+#[wasm_bindgen]
+impl Canvas {
+    pub fn undo(&mut self, redo: bool) -> UndoResult {
+        match self.doc.replay_canvas_history(redo) {
+            HistoryResult::Applied => UndoResult::Applied,
+            HistoryResult::Empty => UndoResult::Empty,
+            HistoryResult::Locked(_) => UndoResult::Locked,
+        }
+    }
+
+    #[wasm_bindgen(js_name = isLocked)]
+    pub fn is_locked(&self, id: &str) -> bool {
+        element(&self.doc, id).is_some_and(|e| self.doc.is_locked(&e))
+    }
+
+    #[wasm_bindgen(js_name = setLocked)]
+    pub fn set_locked(&mut self, ids: Vec<String>, locked: bool) -> Vec<String> {
+        refused(ids, |id| {
+            let element = element(&self.doc, id);
+            element.is_some_and(|e| self.doc.set_locked(&e, locked))
+        })
+    }
+
+    /// Deleting a page or PDF deletes what is attached to it. If any of that is locked, all of it stays.
+    pub fn remove(&mut self, ids: Vec<String>) -> Vec<String> {
+        let picked = Picked::new(&self.doc, &ids);
+        let mut blocks = Vec::new();
+        for &id in &picked.blocks {
+            let attached = attached(&self.doc, id);
+            if attached.iter().any(|e| self.doc.is_locked(e)) {
+                continue;
+            }
+            blocks.push(id);
+            blocks.extend(attached.iter().filter_map(|e| match e {
+                ElementHandle::Block(child) => Some(*child),
+                _ => None,
+            }));
+        }
+        for (layer, indices) in &picked.strokes {
+            self.doc.replace_strokes(*layer, indices, &[]);
+        }
+        self.doc.remove_inks(&picked.ink);
+        self.doc.remove_blocks(&blocks);
+        refused(ids, |id| element(&self.doc, id).is_none())
+    }
+
+    /// Scales, then turns strokes and attached ink around `pivot`, then moves them. Skips blocks.
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = transformInk)]
+    pub fn transform_ink(
+        &mut self,
+        ids: Vec<String>,
+        pivot_x: f32,
+        pivot_y: f32,
+        scale_x: f32,
+        scale_y: f32,
+        radians: f32,
+        dx: f32,
+        dy: f32,
+    ) -> Vec<String> {
+        let map = Transform::new([dx, dy], [scale_x, scale_y], radians)
+            .and_then(|t| t.around([pivot_x, pivot_y]));
+        let Some(map) = map else {
+            return Vec::new();
+        };
+        let moved = (map.linear() == [1., 0., 0., 1.]).then_some([dx, dy]);
+        self.edit_ink(ids, |doc, picked| {
+            for (layer, indices) in &picked.strokes {
+                match moved {
+                    Some(d) => doc.translate_strokes(*layer, indices, d),
+                    None => doc.transform_strokes(*layer, indices, map),
+                };
+            }
+            doc.transform_ink(&picked.ink, map);
+        })
+    }
+
+    /// `rgba` is 0xRRGGBBAA; without one the ink takes the theme's colour.
+    #[wasm_bindgen(js_name = recolorInk)]
+    pub fn recolor_ink(&mut self, ids: Vec<String>, rgba: Option<u32>) -> Vec<String> {
+        self.edit_ink(ids, |doc, picked| {
+            let color = rgba.map_or(0, |c| doc.declare_color(c.to_be_bytes()));
+            for (layer, indices) in &picked.strokes {
+                doc.recolor_strokes(*layer, indices, color);
+            }
+            for &(page, id) in &picked.ink {
+                doc.recolor_ink(page, id, color);
+            }
+        })
+    }
+
+    /// One step up or down within each layer.
+    pub fn reorder(&mut self, ids: Vec<String>, higher: bool) {
+        let mut layers: Vec<(LayerId, Vec<ElementHandle>)> = Vec::new();
+        for e in ids.iter().filter_map(|id| element(&self.doc, id)) {
+            let Some(layer) = layer_of(&self.doc, &e) else {
+                continue;
+            };
+            match layers.iter_mut().find(|l| l.0 == layer) {
+                Some(l) => l.1.push(e),
+                None => layers.push((layer, vec![e])),
+            }
+        }
+        for (layer, elements) in layers {
+            self.doc.reorder(layer, &elements, higher);
+        }
+    }
+}
+
+impl Canvas {
+    fn edit_ink(
+        &mut self,
+        ids: Vec<String>,
+        edit: impl FnOnce(&mut Document, &Picked),
+    ) -> Vec<String> {
+        let refused = refused(ids.clone(), |id| {
+            element(&self.doc, id)
+                .is_some_and(|e| !matches!(e, ElementHandle::Block(_)) && !self.doc.is_locked(&e))
+        });
+        let picked = Picked::new(&self.doc, &ids);
+        edit(&mut self.doc, &picked);
+        refused
+    }
+}
+
+/// Elements grouped the way core edits them. Stroke indices only hold until the next edit.
+#[derive(Default)]
+struct Picked {
+    strokes: Vec<(LayerId, Vec<u32>)>,
+    ink: Vec<(Id, Id)>,
+    blocks: Vec<Id>,
+}
+
+impl Picked {
+    fn new(doc: &Document, ids: &[String]) -> Self {
+        let mut picked = Self::default();
+        for e in ids.iter().filter_map(|id| element(doc, id)) {
+            match e {
+                ElementHandle::Block(id) => picked.blocks.push(id),
+                ElementHandle::Ink { page, id } => picked.ink.push((page, id)),
+                ElementHandle::Stroke { layer, index } => {
+                    match picked.strokes.iter_mut().find(|s| s.0 == layer) {
+                        Some(s) => s.1.push(index),
+                        None => picked.strokes.push((layer, vec![index])),
+                    }
+                }
+            }
+        }
+        for (_, indices) in &mut picked.strokes {
+            indices.sort_unstable();
+            indices.dedup();
+        }
+        picked
+    }
+}
+
+fn refused(mut ids: Vec<String>, mut done: impl FnMut(&str) -> bool) -> Vec<String> {
+    ids.retain(|id| !done(id));
+    ids
+}
+
+fn element(doc: &Document, id: &str) -> Option<ElementHandle> {
+    let id = parse_id(id)?;
+    if doc.find_block(id).is_some() {
+        return Some(ElementHandle::Block(id));
+    }
+    let stroke = doc.layers().iter().find_map(|l| {
+        let index = l.stroke_index(id)?;
+        Some(ElementHandle::Stroke { layer: l.id, index })
+    });
+    stroke
+        .or_else(|| {
+            doc.layers().iter().find_map(|l| {
+                l.paint_order().iter().find_map(|run| match run {
+                    PaintRun::Ink(page, ids) if ids.contains(&id) => {
+                        Some(ElementHandle::Ink { page: *page, id })
+                    }
+                    _ => None,
+                })
+            })
+        })
+        .or_else(|| {
+            let ink = doc.fallback_ink().into_iter().find(|ink| ink.id == id)?;
+            Some(ElementHandle::Ink { page: ink.page, id })
+        })
+}
+
+fn layer_of(doc: &Document, element: &ElementHandle) -> Option<LayerId> {
+    match *element {
+        ElementHandle::Block(id) => Some(doc.find_block(id)?.0),
+        ElementHandle::Stroke { layer, .. } => Some(layer),
+        ElementHandle::Ink { page, id } => doc
+            .layers()
+            .iter()
+            .find(|l| {
+                l.paint_order().iter().any(
+                    |run| matches!(run, PaintRun::Ink(at, ids) if *at == page && ids.contains(&id)),
+                )
+            })
+            .map(|l| l.id),
+    }
+}
+
+fn attached(doc: &Document, frame: Id) -> Vec<ElementHandle> {
+    let Some((_, block)) = doc.find_block(frame) else {
+        return Vec::new();
+    };
+    let ink: Vec<Id> = match &block.kind {
+        BlockKind::Page(page) => page.ink.iter().map(|ink| ink.id).collect(),
+        BlockKind::Pdf { .. } => {
+            let ink = doc.pdf_ink();
+            ink.iter()
+                .filter(|i| i.page == frame)
+                .map(|i| i.id)
+                .collect()
+        }
+        _ => return Vec::new(),
+    };
+    let ink = ink
+        .into_iter()
+        .map(|id| ElementHandle::Ink { page: frame, id });
+    let blocks = doc.layers().iter().flat_map(|l| doc.blocks(l.id));
+    blocks
+        .filter(|b| b.anchor.as_ref().is_some_and(|a| a.frame == frame))
+        .map(|b| ElementHandle::Block(b.id))
+        .chain(ink)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myelin_core::{
+        block::Page,
+        node::{Kind, NodeData},
+        stroke,
+    };
+
+    /// A page with a flag and a stroke attached to it, and one free stroke.
+    fn canvas() -> (Canvas, [String; 4]) {
+        let mut canvas = Canvas::new(None, "a").ok().unwrap();
+        let doc = &mut canvas.doc;
+        let layer = doc.add_layer();
+        let page = BlockKind::Page(Page::custom());
+        let page = doc.add_block(layer, [0., 0., 300., 300.], page).unwrap();
+        doc.insert_node(page, 0, NodeData::plain(Kind::Para, "text"));
+        let flag = BlockKind::Flag {
+            type_id: "todo".into(),
+            label: "later".into(),
+        };
+        let flag = doc.add_block(layer, [20., 20., 1., 1.], flag).unwrap();
+        let line = |y| stroke::pack_stroke(&[[20., y, 2.], [220., y, 2.]], 5);
+        doc.add_stroke(layer, &line(30.));
+        doc.add_stroke(layer, &line(500.));
+        let ink = doc.stroke_id(layer, 0).unwrap();
+        let free = doc.stroke_id(layer, 1).unwrap();
+        let hang = ElementHandle::Stroke { layer, index: 0 };
+        doc.anchor(&ElementHandle::Block(flag), page, 0, [0.; 2], false)
+            .unwrap();
+        doc.anchor(&hang, page, 0, [0.; 2], false).unwrap();
+        doc.canvas_undo_boundary();
+        let ids = [page, flag, ink, free].map(|id| id.to_string());
+        (canvas, ids)
+    }
+
+    fn present(canvas: &Canvas, ids: &[String]) -> Vec<bool> {
+        let there = |id: &String| element(&canvas.doc, id).is_some();
+        ids.iter().map(there).collect()
+    }
+
+    #[test]
+    fn deleting_a_page_takes_what_is_attached_in_one_undo_step() {
+        let (mut canvas, ids) = canvas();
+        assert_eq!(present(&canvas, &ids), [true; 4]);
+        let picked = vec![ids[3].clone(), ids[0].clone()];
+        assert!(canvas.remove(picked).is_empty());
+        assert_eq!(present(&canvas, &ids), [false; 4]);
+        assert!(matches!(canvas.undo(false), UndoResult::Applied));
+        assert_eq!(present(&canvas, &ids), [true; 4]);
+    }
+
+    #[test]
+    fn a_locked_attachment_keeps_the_page_and_everything_on_it() {
+        for locked in [1, 2] {
+            let (mut canvas, ids) = canvas();
+            assert!(
+                canvas
+                    .set_locked(vec![ids[locked].clone()], true)
+                    .is_empty()
+            );
+            let picked = vec![ids[0].clone(), ids[3].clone()];
+            assert_eq!(canvas.remove(picked), [ids[0].clone()]);
+            assert_eq!(present(&canvas, &ids), [true, true, true, false]);
+        }
+    }
+
+    #[test]
+    fn ink_moves_whether_or_not_it_hangs_on_a_page() {
+        let (mut canvas, ids) = canvas();
+        let bounds = |canvas: &Canvas, id: &String| {
+            let e = element(&canvas.doc, id).unwrap();
+            canvas.doc.bounds(&e).unwrap()
+        };
+        let before = [2, 3].map(|i| bounds(&canvas, &ids[i]));
+        let refused = canvas.transform_ink(ids.to_vec(), 0., 0., 1., 1., 0., 10., 5.);
+        assert_eq!(refused, ids[..2]);
+        for (i, [x, y, w, h]) in [2, 3].into_iter().zip(before) {
+            assert_eq!(bounds(&canvas, &ids[i]), [x + 10., y + 5., w, h]);
+        }
+    }
+}

@@ -10,3 +10,6 @@
 /gen/apple/build/
 /gen/apple/Pods/
 /gen/apple/Externals/
+
+# Local override of the pinned myelin-rs commit
+/.cargo/config.toml

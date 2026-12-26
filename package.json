@@ -12,8 +12,9 @@
     "packages/website"
   ],
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build && node scripts/posthog-sourcemaps.mjs",
+    "dev": "yarn build:canvas && vite",
+    "build:canvas": "node scripts/build-canvas-wasm.mjs",
+    "build": "yarn build:canvas && tsc && vite build && node scripts/posthog-sourcemaps.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p packages/editor && tsc --noEmit -p packages/shared",
     "preview": "vite preview",
