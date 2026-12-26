@@ -1,6 +1,7 @@
 import type { ElementRecord } from '../element-record';
 import { ElementType } from '../elements/element-type';
 import type { InkOutline } from '../elements/ink-element';
+import type { ResolvedMedia } from '../page-frame/pm/embed/renderer';
 import {
   type BlockKind,
   blockOf,
@@ -23,6 +24,7 @@ import {
   type LiveStroke,
   UndoResult,
 } from './generated/canvas_wasm.js';
+import { PageText } from './page/page-text';
 import {
   compose,
   IDENTITY,
@@ -101,6 +103,9 @@ export class CanvasDocument {
   private inkTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly awaited = new Map<string, Set<string>>();
   private closed = false;
+  private readonly pages = new Map<string, PageText>();
+  private remoteHolds = 0;
+  private readonly heldUpdates: Uint8Array[] = [];
   public readonly fieldContext: FieldContext;
 
   /** Throws when `bytes` is not a version 1 canvas. Without bytes it starts a new one. */
@@ -198,8 +203,75 @@ export class CanvasDocument {
         : 'empty';
   }
 
+  /** The text of a page. Every caller shares one, which stays current. */
+  public page(id: string): PageText {
+    let text = this.pages.get(id);
+    if (!text) {
+      text = new PageText(this.core, id, () => this.palette);
+      this.pages.set(id, text);
+    }
+    return text;
+  }
+
+  /** Stores a file given as a data URL and returns the reference pages use for it. */
+  public storeDataUrl(url: string): string {
+    const [head, body] = [
+      url.slice(0, url.indexOf(',')),
+      url.slice(url.indexOf(',') + 1),
+    ];
+    const bytes = head.endsWith(';base64')
+      ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0))
+      : new TextEncoder().encode(decodeURIComponent(body));
+    return `blob:${this.host.media.put(bytes)}`;
+  }
+
+  /** The stored file a page refers to as `src`, to be shown until it is revoked. */
+  public async resolveMedia(src: string): Promise<ResolvedMedia | null> {
+    const digest = src.slice('blob:'.length);
+    const { media } = this.host;
+    const bytes = media.get(digest) ?? (await media.load(digest));
+    if (!bytes) {
+      return null;
+    }
+    const head = String.fromCharCode(...bytes.subarray(0, 64));
+    // AVIF and HEIC images come in the same container as MP4.
+    const video =
+      /^....ftyp(?!avi|hei|mif)/s.test(head) ||
+      head.startsWith('\x1aE\xdf\xa3');
+    // Images of any other type are recognized without being told.
+    const type = head.trimStart().startsWith('<') ? 'image/svg+xml' : '';
+    const url = URL.createObjectURL(new Blob([bytes.slice()], { type }));
+    return {
+      url,
+      kind: video ? 'video' : 'image',
+      revoke: () => URL.revokeObjectURL(url),
+    };
+  }
+
+  /** Makes updates from elsewhere wait until the returned function is called. */
+  public holdRemote(): () => void {
+    this.remoteHolds++;
+    let held = true;
+    return () => {
+      if (!held) {
+        return;
+      }
+      held = false;
+      this.remoteHolds--;
+      if (this.remoteHolds === 0 && !this.closed) {
+        for (const update of this.heldUpdates.splice(0)) {
+          this.applyRemote(update);
+        }
+      }
+    };
+  }
+
   /** Throws when the update is damaged; the document is then unchanged. */
   public applyRemote(update: Uint8Array): void {
+    if (this.remoteHolds > 0) {
+      this.heldUpdates.push(update);
+      return;
+    }
     this.flush();
     this.settle();
     this.core.applyRemote(update);
@@ -409,7 +481,15 @@ export class CanvasDocument {
       this.look = change.style;
       out.style = true;
     }
-    out.pages = change.blocksRevision !== undefined;
+    out.pages =
+      change.blocksRevision !== undefined || change.colors !== undefined;
+    for (const text of this.pages.values()) {
+      if (change.colors) {
+        text.repaint();
+      } else if (out.pages) {
+        text.invalidate();
+      }
+    }
     this.readOrders(change);
     out.reordered = change.orders !== undefined || change.layers !== undefined;
 
@@ -440,6 +520,8 @@ export class CanvasDocument {
         record.deleted = true;
         this.records.delete(id);
         this.layerOf.delete(id);
+        this.pages.delete(id);
+        this.core.forgetPage(id);
       }
     }
     if (change.colors) {
