@@ -1,11 +1,9 @@
 import { PenTool as PenIcon } from 'lucide-react';
+import type { PenStroke, PenStyle } from '../canvas-store';
 import { ADAPTIVE_INK } from '../canvas-theme';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
 import { ShapeElement } from '../elements/shape-element';
-import {
-  DEFAULT_STABILIZATION,
-  StrokeElement,
-} from '../elements/stroke-element';
+import { DEFAULT_STABILIZATION } from '../elements/stroke-element';
 import type { MessageGetter } from '../i18n';
 import type { RulerSide } from '../ruler';
 import { recognizeShape } from '../shape-recognizer';
@@ -30,7 +28,7 @@ const DWELL_MOVE_PX = 3;
 export class PenTool implements ITool {
   public constructor(protected readonly getStrings: MessageGetter) {}
 
-  protected currentStroke: StrokeElement | null = null;
+  protected currentStroke: PenStroke | null = null;
   protected currentShape: ShapeElement | null = null;
   protected color: string = ADAPTIVE_INK;
   protected size: number = 8;
@@ -62,16 +60,17 @@ export class PenTool implements ITool {
     this.recognitionAttemptedForAnchor = false;
     this.snapped = false;
     this.currentShape = null;
-    this.currentStroke = canvas.addElement(
-      (uuid) =>
-        new StrokeElement(uuid, [], false, {
-          color: this.color,
-          size: this.size,
-          stabilization: this.stabilization / 10,
-          simulatePressure: this.usePressure ? undefined : false,
-          ...(this.lineStyle === 'dashed' && { dashed: true }),
-        }),
-    );
+    this.currentStroke = canvas.startStroke(this.penStyle());
+  }
+
+  protected penStyle(): PenStyle {
+    return {
+      color: this.color,
+      size: this.size,
+      stabilization: this.stabilization / 10,
+      pressure: this.usePressure,
+      dashed: this.lineStyle === 'dashed',
+    };
   }
 
   public update(
@@ -93,18 +92,10 @@ export class PenTool implements ITool {
         this.rulerSide,
         this.size / 2,
       );
-      this.currentStroke?.addPoint(
-        point.x,
-        point.y,
-        this.usePressure ? event.pressure : undefined,
-      );
+      this.currentStroke?.add(point, event.pressure, canvas.viewport.zoom);
       return;
     }
-    this.currentStroke?.addPoint(
-      position.x,
-      position.y,
-      this.usePressure ? event.pressure : undefined,
-    );
+    this.currentStroke?.add(position, event.pressure, canvas.viewport.zoom);
 
     // Keep one timer while moving; re-arming on every pointer sample stalls fast ink.
     if (
@@ -136,27 +127,26 @@ export class PenTool implements ITool {
       !this.recognizeShapes ||
       this.snapped ||
       this.recognitionAttemptedForAnchor ||
-      this.currentStroke === null ||
-      this.currentStroke.record === null
+      this.currentStroke === null
     ) {
       return;
     }
     this.recognitionAttemptedForAnchor = true;
-    const result = recognizeShape(this.currentStroke.xyPoints);
+    const stroke = this.currentStroke;
+    const result = recognizeShape(stroke.points.map(({ x, y }) => [x, y]));
     if (!result) {
       return;
     }
 
-    const stroke = this.currentStroke;
-    const style = { ...stroke.strokeStyle };
+    const { color, size, dashed } = stroke.style;
+    const style = { color, size, ...(dashed && { dashed }) };
     const world = result.geom;
     const { offsetX, offsetY } = geomOffset(result.shapeType, world);
     const localGeom = shiftGeom(result.shapeType, world, offsetX, offsetY);
-    const points = stroke.xyPoints;
-    const [penX, penY] = points[points.length - 1];
+    const pen = stroke.points[stroke.points.length - 1];
 
     canvas.transact(() => {
-      canvas.removeElement(stroke);
+      stroke.discard();
       const shape = canvas.addElement(
         (uuid) => new ShapeElement(uuid, result.shapeType, localGeom, style),
       );
@@ -165,10 +155,7 @@ export class PenTool implements ITool {
     });
     this.currentStroke = null;
     this.snapped = true;
-    this.snapDrag = snapDragTarget(result.shapeType, world, {
-      x: penX,
-      y: penY,
-    });
+    this.snapDrag = snapDragTarget(result.shapeType, world, pen);
   }
 
   // Line/triangle: the vertex nearest the pen at snap time sits under the pen. Rect/ellipse: the
@@ -208,10 +195,10 @@ export class PenTool implements ITool {
   public interrupt(canvas: DrawableCanvas): void {
     this.clearDwellTimer();
     if (this.currentStroke) {
-      this.currentStroke.updateBounds();
-      // Persist the buffered points once, now that the stroke is finished.
-      this.currentStroke.commit();
-      canvas.anchoring?.autoAnchorStroke(this.currentStroke);
+      const element = this.currentStroke.finish();
+      if (element) {
+        canvas.anchoring?.autoAnchorStroke(element, this.currentStroke.points);
+      }
     } else {
       this.currentShape?.updateBounds();
     }
@@ -220,11 +207,7 @@ export class PenTool implements ITool {
 
   public abort(canvas: DrawableCanvas): void {
     this.clearDwellTimer();
-    // The element was added to the canvas on start(), so discarding the interaction means removing it —
-    // leaving it would drop an ink blob where the pen came to rest.
-    if (this.currentStroke) {
-      canvas.removeElement(this.currentStroke);
-    }
+    this.currentStroke?.discard();
     if (this.currentShape) {
       canvas.removeElement(this.currentShape);
     }

@@ -98,6 +98,9 @@ export class EraserTool implements ITool {
   ): void {
     this.trackScrub(event);
     const radius = this.effectiveRadius;
+    if (canvas.erase(position, radius, this.eraserStyle === 'precise')) {
+      return;
+    }
     for (const element of [...canvas.elements]) {
       if (
         element.type !== ElementType.STROKE &&

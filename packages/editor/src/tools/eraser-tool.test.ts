@@ -41,6 +41,7 @@ function makeCanvas(elements: DrawableElement[]) {
     addElement,
     removeElement,
     transact,
+    erase: () => false,
   } as unknown as DrawableCanvas;
 
   return { canvas, ctx, addElement, removeElement, transact };

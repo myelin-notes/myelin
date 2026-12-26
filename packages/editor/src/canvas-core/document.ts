@@ -1,5 +1,6 @@
 import type { ElementRecord } from '../element-record';
 import { ElementType } from '../elements/element-type';
+import type { InkOutline } from '../elements/ink-element';
 import {
   type BlockKind,
   blockOf,
@@ -16,7 +17,7 @@ import type {
   CanvasLook,
   CanvasStroke,
 } from './change';
-import { cssOf, HIGHLIGHT, rgbaOf } from './color';
+import { cssOf, HIGHLIGHT, type Palette, rgbaOf } from './color';
 import {
   Canvas,
   type LiveStroke,
@@ -53,17 +54,6 @@ const KINDS = new Map(
 const INK_FLUSH_MS = 300;
 /** World units an outline may stray from the true edge. */
 const OUTLINE_TOLERANCE = 0.05;
-
-/** Closed polygons to fill together with the nonzero rule. */
-export interface InkOutline {
-  /** x and y alternating. */
-  points: Float32Array;
-  /** The index of each polygon's first point. */
-  starts: Uint32Array;
-  color: string;
-  /** The width it is drawn with; 0 for ink that never had one. */
-  thickness: number;
-}
 
 /** Bytes of images, PDFs and recordings, by SHA-256. The document only stores the digests. */
 export interface MediaSource {
@@ -238,32 +228,23 @@ export class CanvasDocument {
     return result;
   }
 
-  /** Adds an element on top. Null when it can't be stored, for example because its media is missing. */
-  public add(
-    type: ElementType,
-    id: string,
-    fields: Fields,
-  ): ElementRecord | null {
+  /**
+   * Adds an element on top. It stays a draft, not saved and missing from `order`, until its fields can
+   * be stored: an image or PDF has to wait for its bytes.
+   */
+  public add(type: ElementType, id: string, fields: Fields): ElementRecord {
     const kind = KINDS.get(type);
     if (!kind) {
-      return null;
+      throw new Error('Strokes are added with addStroke');
     }
-    const block = blockOf(kind, fields, null, this.fieldContext);
-    const added = this.edit(
-      (core) => core.addBlock(this.drawingLayer(), id, JSON.stringify(block)),
-      [id],
-    );
-    const record = this.records.get(id);
-    if (!added || !(record instanceof BlockRecord)) {
-      return null;
-    }
-    record.hold(fields);
+    const record = new BlockRecord(this, id, kind);
+    this.records.set(id, record);
+    record.write(fields);
     return record;
   }
 
   /** Returns the new element's id; null when it can't be stored. */
-  public addStroke(stroke: LiveStroke, color: string): string | null {
-    const { rgba } = rgbaOf(color);
+  public addStroke(stroke: LiveStroke, rgba: number | null): string | null {
     return this.edit(
       (core) =>
         core.commitStroke(this.drawingLayer(), stroke, rgba ?? undefined) ??
@@ -273,7 +254,23 @@ export class CanvasDocument {
 
   /** Returns what stayed because it is locked. Attached elements go with their page or PDF. */
   public remove(ids: string[]): string[] {
-    return this.edit((core) => core.remove(ids));
+    return this.edit((core) => {
+      const stored = ids.filter((id) => {
+        const record = this.records.get(id);
+        if (record instanceof BlockRecord && record.isDraft) {
+          record.deleted = true;
+          this.records.delete(id);
+          return false;
+        }
+        return true;
+      });
+      return core.remove(stored);
+    });
+  }
+
+  /** `circles` is x, y and radius in world units, repeated. */
+  public erase(circles: number[], precise: boolean): void {
+    this.edit((core) => core.erase(Float32Array.from(circles), precise));
   }
 
   public reorder(ids: string[], higher: boolean): void {
@@ -423,7 +420,9 @@ export class CanvasDocument {
       if (record instanceof BlockRecord) {
         touched.set(block.id, record.accept(block, own.has(block.id)));
       } else {
-        this.records.set(block.id, new BlockRecord(this, block));
+        const added = new BlockRecord(this, block.id, block.body.kind);
+        added.accept(block, false);
+        this.records.set(block.id, added);
       }
       this.awaitMedia(block);
     }
@@ -446,7 +445,7 @@ export class CanvasDocument {
     if (change.colors) {
       // A palette entry never changes, but its color can arrive after the element that uses it.
       for (const [id, record] of this.records) {
-        if (record instanceof BlockRecord && !touched.has(id)) {
+        if (!touched.has(id)) {
           touched.set(id, record.repaint());
         }
       }
@@ -605,6 +604,8 @@ abstract class StoredRecord implements ElementRecord {
   public abstract store(core: Canvas): boolean;
   /** Goes back to what is stored and names the fields that differ. */
   public abstract reload(): string[];
+  /** Names the fields that show another color now that the palette has changed. */
+  public abstract repaint(): string[];
 }
 
 function differing(old: Fields, now: Fields): string[] {
@@ -614,29 +615,26 @@ function differing(old: Fields, now: Fields): string[] {
 
 class BlockRecord extends StoredRecord {
   public readonly type: ElementType;
-  private readonly kind: BlockKind;
+  /** Null for a draft. */
+  private stored: CanvasBlock | null = null;
   /** The fields as last stored. `fields` can be ahead of them. */
-  private base: Fields;
+  private base: Fields = {};
 
   public constructor(
     document: CanvasDocument,
-    private stored: CanvasBlock,
+    id: string,
+    private readonly kind: BlockKind,
   ) {
-    super(document, stored.id);
-    this.kind = stored.body.kind;
-    this.type = TYPES[this.kind];
-    this.base = fieldsOf(stored, document.fieldContext);
-    this.fields = { ...this.base };
+    super(document, id);
+    this.type = TYPES[kind];
+  }
+
+  public get isDraft(): boolean {
+    return this.stored === null;
   }
 
   protected get anchor(): CanvasBlock['anchor'] {
-    return this.stored.anchor;
-  }
-
-  /** Keeps the fields of a new element as they were given. */
-  public hold(fields: Fields): void {
-    this.fields = { ...this.fields, ...fields };
-    this.base = { ...this.fields };
+    return this.stored?.anchor ?? null;
   }
 
   protected change(fields: Fields): void {
@@ -645,11 +643,19 @@ class BlockRecord extends StoredRecord {
   }
 
   public store(core: Canvas): boolean {
-    this.storeResults(core);
     const cx = this.document.fieldContext;
+    const next = blockOf(this.kind, this.fields, this.stored, cx);
+    if (!this.stored) {
+      const layer = this.document.drawingLayer();
+      if (core.addBlock(layer, this.id, JSON.stringify(next))) {
+        this.base = { ...this.fields };
+      }
+      return true;
+    }
+    this.storeResults(core, this.stored);
     const patch = patchBetween(
       blockOf(this.kind, this.base, this.stored, cx),
-      blockOf(this.kind, this.fields, this.stored, cx),
+      next,
       this.stored,
     );
     if (patch && !core.editBlock(this.id, JSON.stringify(patch))) {
@@ -660,7 +666,7 @@ class BlockRecord extends StoredRecord {
   }
 
   /** Results of background work have their own writers, which work on locked elements and skip undo. */
-  private storeResults(core: Canvas): void {
+  private storeResults(core: Canvas, stored: CanvasBlock): void {
     const changed = (key: string) => !same(this.base[key], this.fields[key]);
     if (this.kind === 'widget' && changed('state')) {
       const { state } = this.fields;
@@ -670,7 +676,7 @@ class BlockRecord extends StoredRecord {
       );
       this.base.state = state;
     }
-    if (this.stored.body.kind !== 'audio') {
+    if (stored.body.kind !== 'audio') {
       return;
     }
     if (changed('transcribingPeerId')) {
@@ -683,7 +689,7 @@ class BlockRecord extends StoredRecord {
     const segments = this.fields.transcriptSegments as
       | { startSeconds: number; endSeconds: number; text: string }[]
       | undefined;
-    const { blob } = this.stored.body;
+    const { blob } = stored.body;
     if (changed('transcriptSegments') && blob && segments?.length) {
       const list = segments.map((s) => ({
         start: s.startSeconds,
@@ -694,23 +700,38 @@ class BlockRecord extends StoredRecord {
     }
   }
 
+  private read(): Fields {
+    return this.stored
+      ? fieldsOf(this.stored, this.document.fieldContext)
+      : this.fields;
+  }
+
+  private take(now: Fields, keys: string[]): string[] {
+    for (const key of keys) {
+      this.fields[key] = now[key];
+      this.base[key] = now[key];
+    }
+    return keys;
+  }
+
   public reload(): string[] {
-    const fields = fieldsOf(this.stored, this.document.fieldContext);
+    const fields = this.read();
     const keys = differing(this.fields, fields);
-    this.base = fields;
+    this.base = { ...fields };
     this.fields = { ...fields };
     return keys;
   }
 
   /** Takes over a stored change. Only the fields it touched are read again, unless they place the element. */
   public accept(block: CanvasBlock, own: boolean): string[] {
-    const cx = this.document.fieldContext;
-    const old = fieldsOf(this.stored, cx);
-    const now = fieldsOf(block, cx);
-    const anchorChanged = !same(this.stored.anchor, block.anchor);
+    const old = this.stored ? this.read() : {};
+    const moved = !same(this.anchor, block.anchor);
     this.stored = block;
-    const anchored = anchorChanged ? ['pageAnchor', 'makesSpace'] : [];
+    const anchored = moved ? ['pageAnchor', 'makesSpace'] : [];
+    const now = this.read();
     if (own) {
+      this.fields = { ...now, ...this.fields };
+      this.base = { ...now, ...this.base };
       return anchored;
     }
     let keys = differing(old, now);
@@ -718,40 +739,30 @@ class BlockRecord extends StoredRecord {
       const geometry = Object.keys(now).filter((key) => GEOMETRY.has(key));
       keys = [...new Set([...keys, ...geometry])];
     }
-    for (const key of keys) {
-      this.fields[key] = now[key];
-      this.base[key] = now[key];
-    }
-    return [...keys, ...anchored];
+    return [...this.take(now, keys), ...anchored];
   }
 
   public repaint(): string[] {
-    const now = fieldsOf(this.stored, this.document.fieldContext);
-    const keys = ['color', 'richText'].filter(
-      (key) => key in now && !same(now[key], this.base[key]),
+    const now = this.read();
+    const keys = ['color', 'richText'];
+    return this.take(
+      now,
+      keys.filter((key) => key in now && !same(now[key], this.base[key])),
     );
-    for (const key of keys) {
-      this.fields[key] = now[key];
-      this.base[key] = now[key];
-    }
-    return keys;
   }
 
   public mediaArrived(): string[] {
-    const now = fieldsOf(this.stored, this.document.fieldContext);
-    const keys = ['imageData', 'pdfData', 'audioData'].filter(
-      (key) => now[key] !== undefined && this.fields[key] === undefined,
+    const now = this.read();
+    const keys = ['imageData', 'pdfData', 'audioData'];
+    return this.take(
+      now,
+      keys.filter((key) => now[key] !== undefined && !this.fields[key]),
     );
-    for (const key of keys) {
-      this.fields[key] = now[key];
-      this.base[key] = now[key];
-    }
-    return keys;
   }
 
   public override get(key: string): unknown {
     if (key === 'makesSpace') {
-      return this.stored.anchor?.makesSpace;
+      return this.anchor?.makesSpace;
     }
     return super.get(key);
   }
@@ -772,20 +783,30 @@ const GEOMETRY = new Set<string>([
   'cropH',
 ]);
 
-/** A stroke, free or attached. Its pose is relative to the outline it was last read with. */
+/**
+ * A stroke, free or attached. Elements draw it in local coordinates: the stored ones as they were when
+ * it was last read, which its own moves and resizes do not change.
+ */
 export class InkRecord extends StoredRecord {
   public readonly type = ElementType.STROKE;
   public frame: string | null;
+  /** From stored coordinates to the world. */
   private matrix: Matrix;
-  /** Where the stored stroke is, in terms of the same outline. */
+  /** From local coordinates to where the stored stroke is. `fields` can be ahead of it. */
   private storedPose: Pose;
-  private outlineCache: InkOutline | null = null;
+  private storedBounds: CanvasStroke['bounds'];
+  /** Left, top, right, bottom in local coordinates. */
+  public bounds: CanvasStroke['bounds'];
+  private outlineCache: ReadOutline | null = null;
+  private colorCache: { palette: Palette; css: string } | null = null;
 
   public constructor(document: CanvasDocument, stroke: CanvasStroke) {
     super(document, stroke.id);
     this.frame = stroke.frame ?? null;
     this.matrix = stroke.matrix ?? IDENTITY;
     this.storedPose = poseOf(this.matrix);
+    this.storedBounds = stroke.bounds;
+    this.bounds = stroke.bounds;
     this.fields = { ...this.storedPose };
   }
 
@@ -797,67 +818,79 @@ export class InkRecord extends StoredRecord {
     return this.fields as unknown as Pose;
   }
 
-  /** In the coordinates the pose applies to. Read again after a sync of `outline`. */
-  public get outline(): InkOutline | null {
-    this.outlineCache ??= this.readOutline();
-    return this.outlineCache;
+  private toLocal(): Matrix {
+    return compose(this.matrix, invert(matrixOf(this.storedPose)));
   }
 
-  private readOutline(): InkOutline | null {
-    const { core, fieldContext } = this.document;
+  /** In local coordinates. Null once the stroke is gone. */
+  public get outline(): InkOutline | null {
+    return this.read();
+  }
+
+  private read(): ReadOutline | null {
+    if (this.outlineCache || this.deleted) {
+      return this.outlineCache;
+    }
+    const { core } = this.document;
     const outline = core.strokeOutline(this.id, OUTLINE_TOLERANCE);
     if (!outline) {
       return null;
     }
-    const color = outline.color | (outline.highlight ? HIGHLIGHT : 0);
-    const read = {
-      points: outline.takePoints(),
+    const points = outline.takePoints();
+    transform(points, 2, this.toLocal());
+    const [a, b, c, d] = matrixOf(this.storedPose);
+    this.outlineCache = {
+      points,
       starts: outline.takeStarts(),
-      color: cssOf(color, fieldContext.palette),
-      thickness: core.inkThickness(this.id) ?? 0,
+      color: outline.color | (outline.highlight ? HIGHLIGHT : 0),
+      thickness:
+        (core.inkThickness(this.id) ?? 0) / Math.sqrt(Math.abs(a * d - b * c)),
     };
     outline.free();
-    return read;
+    return this.outlineCache;
   }
 
-  /** The centreline in the outline's coordinates: x, y, radius, and 0 where a run starts. */
+  /** The centreline in local coordinates: x, y, radius, and 0 where a run starts. */
   public samples(): Float32Array {
-    // Moves stored since the outline was read are in the samples but not in the outline.
-    const at = compose(this.matrix, invert(matrixOf(this.storedPose)));
     const samples =
       this.document.core.strokeSamples(this.id) ?? new Float32Array();
-    for (let i = 0; i < samples.length; i += 4) {
-      const [x, y] = [samples[i], samples[i + 1]];
-      samples[i] = at[0] * x + at[2] * y + at[4];
-      samples[i + 1] = at[1] * x + at[3] * y + at[5];
-    }
+    transform(samples, 4, this.toLocal());
     return samples;
+  }
+
+  private get css(): string {
+    const { palette } = this.document.fieldContext;
+    if (this.colorCache?.palette !== palette) {
+      const css = cssOf(this.read()?.color ?? 0, palette);
+      this.colorCache = { palette, css };
+    }
+    return this.colorCache.css;
   }
 
   public override get(key: string): unknown {
     switch (key) {
       case 'color':
-        return this.outline?.color;
+        return this.css;
       case 'size':
-        return this.outline?.thickness;
+        return this.read()?.thickness ?? 0;
       default:
         return super.get(key);
     }
   }
 
   protected change({ color, size, ...pose }: Fields): void {
-    if (typeof color === 'string') {
-      const { rgba } = rgbaOf(color);
-      this.document.edit((core) =>
-        core.recolorInk([this.id], rgba ?? undefined),
-      );
-    }
-    if (typeof size === 'number') {
+    if (typeof color === 'string' || typeof size === 'number') {
+      // One edit: the first change to reach the document makes this read its pose again.
       const { scaleX, scaleY } = this.pose;
-      const scale = Math.max(Math.abs(scaleX), Math.abs(scaleY));
-      this.document.edit((core) =>
-        core.setInkThickness([this.id], size * scale),
-      );
+      const scale = Math.sqrt(Math.abs(scaleX * scaleY));
+      this.document.edit((core) => {
+        if (typeof color === 'string') {
+          core.recolorInk([this.id], rgbaOf(color).rgba ?? undefined);
+        }
+        if (typeof size === 'number') {
+          core.setInkThickness([this.id], size * scale);
+        }
+      });
     }
     this.fields = { ...this.fields, ...pose };
     if (POSE_KEYS.some((key) => !same(this.pose[key], this.storedPose[key]))) {
@@ -901,9 +934,17 @@ export class InkRecord extends StoredRecord {
 
   public reload(): string[] {
     this.outlineCache = null;
+    this.colorCache = null;
+    this.bounds = this.storedBounds;
     this.storedPose = poseOf(this.matrix);
     this.fields = { ...this.storedPose };
     return [...POSE_KEYS, 'outline', 'color', 'size'];
+  }
+
+  public repaint(): string[] {
+    // Not read yet means not drawn yet.
+    const before = this.colorCache?.css;
+    return before !== undefined && this.css !== before ? ['color'] : [];
   }
 
   public accept(stroke: CanvasStroke, own: boolean): string[] {
@@ -911,6 +952,7 @@ export class InkRecord extends StoredRecord {
     const anchored = frame !== this.frame ? ['pageAnchor'] : [];
     const matrix = stroke.matrix ?? IDENTITY;
     this.frame = frame;
+    this.storedBounds = stroke.bounds;
     if (own) {
       this.matrix = matrix;
       return anchored;
@@ -924,5 +966,24 @@ export class InkRecord extends StoredRecord {
     }
     this.matrix = matrix;
     return [...this.reload(), ...anchored];
+  }
+}
+
+interface ReadOutline extends InkOutline {
+  /** A palette index with the highlight bit. */
+  color: number;
+  thickness: number;
+}
+
+/** Maps the x and y that start every `stride` numbers. */
+function transform(points: Float32Array, stride: number, by: Matrix): void {
+  if (same(by, IDENTITY)) {
+    return;
+  }
+  const [a, b, c, d, dx, dy] = by;
+  for (let i = 0; i < points.length; i += stride) {
+    const [x, y] = [points[i], points[i + 1]];
+    points[i] = a * x + c * y + dx;
+    points[i + 1] = b * x + d * y + dy;
   }
 }

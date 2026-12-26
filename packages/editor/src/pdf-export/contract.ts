@@ -50,6 +50,8 @@ export type PageItem =
       t: 'path';
       /** Flat absolute points [x0, y0, x1, y1, ...] in PDF points. */
       pts: number[];
+      /** Index of each outline's first point when there are several, filled together. */
+      starts?: number[];
       closed: boolean;
       fill?: Rgb;
       /** Stroked with round caps/joins. */

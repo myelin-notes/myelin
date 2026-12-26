@@ -29,6 +29,10 @@ import {
 import type { PageFrameEditorState } from './pm/editor-state';
 import { schema } from './pm/schema';
 
+function penPoints(stroke: StrokeElement) {
+  return stroke.xyPoints.map(([x, y]) => stroke.localToWorld(x, y));
+}
+
 function stroke(points: number[]) {
   const element = new StrokeElement('stroke', points, false, {
     color: 'black',
@@ -160,13 +164,14 @@ describe('page frame anchoring', () => {
     const anchors = controller([first, top, end]);
     const attach = vi.spyOn(anchors, 'attach').mockReturnValue(true);
     const crossing = stroke([10, 20, 0.5, 2010, 20, 0.5]);
-    anchors.autoAnchorStroke(crossing);
+    anchors.autoAnchorStroke(crossing, penPoints(crossing));
     expect(attach).toHaveBeenLastCalledWith(crossing, top, { x: 10, y: 20 });
     const ending = stroke([-100, -100, 0.5, 2010, 20, 0.5]);
-    anchors.autoAnchorStroke(ending);
+    anchors.autoAnchorStroke(ending, penPoints(ending));
     expect(attach).toHaveBeenLastCalledWith(ending, end, { x: 2010, y: 20 });
     attach.mockClear();
-    anchors.autoAnchorStroke(stroke([-100, 20, 0.5, 1000, 20, 0.5]));
+    const across = stroke([-100, 20, 0.5, 1000, 20, 0.5]);
+    anchors.autoAnchorStroke(across, penPoints(across));
     expect(attach).not.toHaveBeenCalled();
   });
 
@@ -401,7 +406,7 @@ describe('page frame anchoring', () => {
     );
     const ink = stroke([100, 200, 0.5, 150, 210, 0.5]);
     const anchors = controller([frame, ink]);
-    anchors.autoAnchorStroke(ink);
+    anchors.autoAnchorStroke(ink, penPoints(ink));
     anchors.refresh();
     expect(ink.pageAnchor?.frameId).toBe(frame.uuid);
     expect(ink.offset).toEqual({ x: 0, y: 0 });
@@ -444,8 +449,8 @@ describe('PDF anchoring', () => {
     const margin = stroke([120, pageTop + 50, 0.5, 130, pageTop + 60, 0.5]);
     const far = stroke([400, pageTop + 50, 0.5, 410, pageTop + 60, 0.5]);
     const anchors = controller([document, margin, far]);
-    anchors.autoAnchorStroke(margin);
-    anchors.autoAnchorStroke(far);
+    anchors.autoAnchorStroke(margin, penPoints(margin));
+    anchors.autoAnchorStroke(far, penPoints(far));
     expect(margin.pageAnchor).toMatchObject({ kind: 'pdf', page: 1 });
     expect(far.pageAnchor).toBeNull();
 
@@ -483,7 +488,7 @@ describe('PDF anchoring', () => {
     ]);
     const pageTop = 200 + PAGE_GAP;
     const note = stroke([10, pageTop + 10, 0.5, 20, pageTop + 20, 0.5]);
-    controller([document, note]).autoAnchorStroke(note);
+    controller([document, note]).autoAnchorStroke(note, penPoints(note));
     const id = (yMap.get('pageOrder') as PdfPageOrderEntry[])[1];
     expect(id).toMatchObject({ kind: 'blank', id: expect.any(String) });
     expect(note.pageAnchor).toMatchObject({

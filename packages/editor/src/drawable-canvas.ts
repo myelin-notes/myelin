@@ -1,5 +1,7 @@
 import type * as Y from 'yjs';
 import { Logger } from '@myelin/shared/logger';
+import { CanvasDocument } from './canvas-core/document';
+import { CoreCanvasStore } from './canvas-core/store';
 import { CanvasDocumentBinding } from './canvas-document-binding';
 import { CanvasElementFactory } from './canvas-element-factory';
 import {
@@ -8,6 +10,7 @@ import {
   isStylusTouch,
 } from './canvas-interaction-controller';
 import { CanvasRenderer } from './canvas-renderer';
+import type { CanvasStore, PenStroke, PenStyle } from './canvas-store';
 import { CanvasViewport } from './canvas-viewport';
 import { EditSessionController } from './edit-session-controller';
 import {
@@ -78,7 +81,8 @@ export class DrawableCanvas {
   public readonly ruler = new Ruler();
 
   private readonly renderer: CanvasRenderer;
-  private readonly documentBinding: CanvasDocumentBinding;
+  private readonly store: CanvasStore;
+  private readonly stopUpdates: () => void;
   private readonly elementFactory: CanvasElementFactory;
   private readonly interaction: CanvasInteractionController;
   private readonly selection: SelectionController;
@@ -87,7 +91,6 @@ export class DrawableCanvas {
   private readonly changeListeners = new Set<() => void>();
   private readonly frameListeners = new Set<() => void>();
   private redrawScheduler: (() => void) | null = null;
-  private readonly handleDocUpdate = () => this.requestRedraw();
   private contentBoundsCache: DOMRect | null = null;
   private contentBoundsValid = false;
   private lastFlagId: string | null = null;
@@ -96,7 +99,7 @@ export class DrawableCanvas {
 
   public constructor(
     canvas: HTMLCanvasElement,
-    ydoc: YDocManager,
+    private readonly source: YDocManager | CanvasDocument,
     tools?: ITool[],
     resolveNoteLink?: ResolveNoteLink,
     resolveMedia?: ResolveMediaSrc,
@@ -116,14 +119,14 @@ export class DrawableCanvas {
       this.ctx,
       canvas,
       () => this.requestRedraw(),
-      ydoc.doc,
+      source instanceof CanvasDocument ? null : source.doc,
     );
     this.viewport = new CanvasViewport(canvas);
     this.viewport.onViewChange(() => this.requestRedraw());
     this.tools = tools ?? DrawableCanvas.makeTools(() => catalogs.en);
     this.toolSelected = this.tools[0];
     this.elementFactory = new CanvasElementFactory({
-      ydoc,
+      ydoc: source instanceof CanvasDocument ? undefined : source,
       getElements: () => this.elements,
       getZoom: () => this.viewport.zoom,
       getFlagColor: (flagTypeId) => this.resolveFlagType(flagTypeId)?.color,
@@ -137,15 +140,30 @@ export class DrawableCanvas {
       onAudioRecordingSaved: this.onAudioRecordingSaved,
       uiServices,
     });
-    this.documentBinding = new CanvasDocumentBinding({
-      ydoc,
-      createElementFromYMap: (yMap) => this.elementFactory.createFromYMap(yMap),
-      initializeElement: (element, yMap) =>
-        this.elementFactory.initialize(element, yMap),
+    const callbacks = {
       onChange: () => this.notifyChange(),
       onRemoteChange: () => this.invalidateContentBounds(),
-      onElementRemoved: (element) => this.elementFactory.dispose(element),
-    });
+      onElementRemoved: (element: DrawableElement) =>
+        this.elementFactory.dispose(element),
+    };
+    this.store =
+      source instanceof CanvasDocument
+        ? new CoreCanvasStore({
+            ...callbacks,
+            document: source,
+            createElement: (record, uuid) =>
+              this.elementFactory.createFromRecord(record, uuid),
+            initializeElement: (element, record) =>
+              this.elementFactory.bind(element, record),
+          })
+        : new CanvasDocumentBinding({
+            ...callbacks,
+            ydoc: source,
+            createElementFromYMap: (yMap) =>
+              this.elementFactory.createFromYMap(yMap),
+            initializeElement: (element, yMap) =>
+              this.elementFactory.initialize(element, yMap),
+          });
     this.selection = new SelectionController(
       () => this.elements,
       () => this.viewport.getWorldRect(),
@@ -171,7 +189,7 @@ export class DrawableCanvas {
       },
       getTools: () => this.tools,
       clearSelection: () => this.clearSelection(),
-      stopUndoCapturing: () => ydoc.undoManager.stopCapturing(),
+      stopUndoCapturing: () => this.store.endStep(),
       isPlacementActive: () => this.placement.isActive,
       placeAt: (position) => this.placement.ghost?.onPlace(position),
       endPlacement: () => this.endPlacement(),
@@ -182,13 +200,17 @@ export class DrawableCanvas {
     this.viewport.setTouchSuppressedProvider(
       () => this.interaction.palmSuppressed,
     );
-    this.documentBinding.hydrate();
+    this.store.hydrate();
     // Local and remote edits alike, including page-frame text, which lives in the same doc.
-    ydoc.doc.on('update', this.handleDocUpdate);
+    this.stopUpdates = this.store.onUpdate(() => this.requestRedraw());
   }
 
+  /** Only for canvases in the old format. */
   public get ydoc(): YDocManager {
-    return this.documentBinding.ydocManager;
+    if (this.source instanceof CanvasDocument) {
+      throw new Error('A version 1 canvas has no Yjs document');
+    }
+    return this.source;
   }
 
   public get localPeerId(): string {
@@ -201,7 +223,7 @@ export class DrawableCanvas {
   }
 
   public transact(fn: () => void): void {
-    this.documentBinding.transact(fn);
+    this.store.transact(fn);
   }
 
   public onChange(listener: () => void): () => void {
@@ -376,7 +398,7 @@ export class DrawableCanvas {
   }
 
   public destroy(): void {
-    this.ydoc.doc.off('update', this.handleDocUpdate);
+    this.stopUpdates();
     this.frameListeners.clear();
     this.editSession.destroy();
     if (this.placement.isActive) {
@@ -384,7 +406,7 @@ export class DrawableCanvas {
     }
     this.interaction.destroy();
     this.renderer.destroy();
-    this.documentBinding.destroy();
+    this.store.destroy();
     this.viewport.destroy();
   }
 
@@ -430,11 +452,11 @@ export class DrawableCanvas {
   }
 
   public get elements(): DrawableElement[] {
-    return this.documentBinding.elements;
+    return this.store.elements;
   }
 
   public getElementByUuid(uuid: string): DrawableElement | null {
-    return this.documentBinding.getElementByUuid(uuid);
+    return this.store.getElementByUuid(uuid);
   }
 
   public getSelectedElements(): DrawableElement[] {
@@ -468,14 +490,14 @@ export class DrawableCanvas {
   }
 
   public canReorderSelection(direction: ElementReorderDirection): boolean {
-    return this.documentBinding.canReorder(
+    return this.store.canReorder(
       this.selection.selectedElements.map((element) => element.uuid),
       direction,
     );
   }
 
   public reorderSelection(direction: ElementReorderDirection): boolean {
-    return this.documentBinding.reorder(
+    return this.store.reorder(
       this.selection.selectedElements.map((element) => element.uuid),
       direction,
     );
@@ -500,25 +522,38 @@ export class DrawableCanvas {
     yMap: Y.Map<unknown>,
     options?: { background?: boolean; position?: number },
   ): DrawableElement | null {
-    return this.documentBinding.insertElementMap(yMap, options);
+    if (!(this.store instanceof CanvasDocumentBinding)) {
+      throw new Error('A version 1 canvas takes no Yjs elements');
+    }
+    return this.store.insertElementMap(yMap, options);
+  }
+
+  public startStroke(style: PenStyle): PenStroke {
+    return this.store.startStroke(style);
+  }
+
+  /** Erases strokes and shapes, in world units. False where the caller has to do it itself. */
+  public erase(center: Vector2, radius: number, precise: boolean): boolean {
+    this.store.erase?.(center, radius, precise);
+    return this.store.erase !== undefined;
   }
 
   public addElement<T extends DrawableElement>(
     factory: (uuid: string) => T,
     positionOverride?: number,
   ): T {
-    return this.documentBinding.addElement(factory, positionOverride);
+    return this.store.addElement(factory, positionOverride);
   }
 
   public removeElement(element: DrawableElement): void {
-    this.documentBinding.removeElement(element);
+    this.store.deleteElements([element]);
   }
 
   public deleteSelected(): void {
     if (this.editSession.element) {
       return;
     }
-    this.documentBinding.deleteElements(this.selection.selectedElements);
+    this.store.deleteElements(this.selection.selectedElements);
   }
 
   public setRulerVisible(visible: boolean): void {
@@ -563,11 +598,11 @@ export class DrawableCanvas {
   }
 
   public undo(): void {
-    this.ydoc.undoManager.undo();
+    this.store.undo();
   }
 
   public redo(): void {
-    this.ydoc.undoManager.redo();
+    this.store.redo();
   }
 
   public static makeTools(getStrings: MessageGetter): ITool[] {

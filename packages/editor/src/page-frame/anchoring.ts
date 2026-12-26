@@ -11,7 +11,6 @@ import type {
 import { FlagElement } from '../elements/flag-element';
 import { PAGE_GAP, PageFrameElement } from '../elements/page-frame-element';
 import { PdfElement } from '../elements/pdf';
-import type { StrokeElement } from '../elements/stroke-element';
 import type { Vector2 } from '../geometry';
 import type { Messages } from '../i18n/messages';
 import {
@@ -396,16 +395,15 @@ export class PageFrameAnchoring {
       : null;
   }
 
-  public autoAnchorStroke(stroke: StrokeElement): void {
-    const points = stroke.xyPoints;
+  /** `points` are the pen's samples in world units. */
+  public autoAnchorStroke(
+    stroke: AnchorableElement,
+    points: readonly Vector2[],
+  ): void {
     if (!points.length) {
       return;
     }
-    for (const point of [points[0], points[points.length - 1]]) {
-      const world = {
-        x: point[0] * stroke.scale.x + stroke.offset.x,
-        y: point[1] * stroke.scale.y + stroke.offset.y,
-      };
+    for (const world of [points[0], points[points.length - 1]]) {
       const frame = this.findFrame(world);
       if (frame) {
         this.attach(stroke, frame, world);

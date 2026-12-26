@@ -100,7 +100,7 @@ export class CanvasRenderer {
     foregroundCtx: CanvasRenderingContext2D,
     foregroundCanvas: HTMLCanvasElement,
     private readonly requestRedraw: () => void,
-    doc: Y.Doc,
+    doc: Y.Doc | null,
   ) {
     this.ctx = foregroundCtx;
     this.canvas = foregroundCanvas;

@@ -2,12 +2,8 @@ import init from './generated/canvas_wasm.js';
 import wasmUrl from './generated/canvas_wasm_bg.wasm?url';
 
 export type * from './change';
-export {
-  Canvas,
-  LiveStroke,
-  PenOptions,
-  UndoResult,
-} from './generated/canvas_wasm.js';
+export { CanvasDocument, type DocumentHost } from './document';
+export { Canvas, mediaDigest } from './generated/canvas_wasm.js';
 
 let loading: Promise<void> | null = null;
 

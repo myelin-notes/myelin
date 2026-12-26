@@ -1,6 +1,5 @@
 import { Highlighter as HighlighterIcon } from 'lucide-react';
-import type { DrawableCanvas } from '../drawable-canvas';
-import { StrokeElement } from '../elements/stroke-element';
+import type { PenStyle } from '../canvas-store';
 import type { MessageGetter } from '../i18n';
 import { PenTool } from './pen-tool';
 import type { SvgIcon, ToolId, ToolOption } from './tool';
@@ -33,16 +32,8 @@ export class HighlighterTool extends PenTool {
     return 'highlighter';
   }
 
-  public start(canvas: DrawableCanvas, _event: PointerEvent): void {
-    this.currentStroke = canvas.addElement(
-      (uuid) =>
-        new StrokeElement(uuid, [], false, {
-          color: hexToRgba(this.color, 0.3),
-          size: this.size,
-          stabilization: this.stabilization / 10,
-          simulatePressure: false,
-        }),
-    );
+  protected override penStyle(): PenStyle {
+    return { ...super.penStyle(), color: hexToRgba(this.color, 0.3) };
   }
 
   get icon(): SvgIcon {

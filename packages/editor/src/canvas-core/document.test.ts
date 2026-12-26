@@ -67,7 +67,7 @@ function line(document: CanvasDocument, y: number): InkRecord {
   for (let x = 0; x <= 200; x += 10) {
     stroke.point(x, y, 0.5, 1, false);
   }
-  const id = document.addStroke(stroke, '#ef4444') ?? '';
+  const id = document.addStroke(stroke, 0xef4444ff) ?? '';
   return document.record(id) as InkRecord;
 }
 

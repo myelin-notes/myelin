@@ -193,6 +193,7 @@ fn draw_item(
         }
         PageItem::Path {
             pts,
+            starts,
             closed,
             fill: fill_c,
             stroke: stroke_c,
@@ -200,7 +201,7 @@ fn draw_item(
             dash,
             opacity,
         } => {
-            if let Some(path) = build_path(pts, *closed) {
+            if let Some(path) = build_path(pts, starts, *closed) {
                 paint_path(
                     surface,
                     &path,
@@ -291,16 +292,20 @@ fn paint_path(
     }
 }
 
-fn build_path(pts: &[f32], closed: bool) -> Option<krilla::geom::Path> {
+fn build_path(pts: &[f32], starts: &[usize], closed: bool) -> Option<krilla::geom::Path> {
     if pts.len() < 4 {
         return None;
     }
     let mut pb = PathBuilder::new();
-    pb.move_to(pts[0], pts[1]);
-    let mut i = 2;
-    while i + 1 < pts.len() {
-        pb.line_to(pts[i], pts[i + 1]);
-        i += 2;
+    for (i, &[x, y]) in pts.as_chunks::<2>().0.iter().enumerate() {
+        if i > 0 && starts.binary_search(&i).is_err() {
+            pb.line_to(x, y);
+            continue;
+        }
+        if i > 0 && closed {
+            pb.close();
+        }
+        pb.move_to(x, y);
     }
     if closed {
         pb.close();

@@ -3,7 +3,7 @@ use std::ops::Range;
 use myelin_core::{
     block::{
         AudioSource, BlockKind, Id, ImageBlock, Layout, LineSpacing, OutputPlacement, OutputSource,
-        Page, Preset, Segment, Sizing,
+        Page, Preset, Segment, Sizing, sha256_hex,
     },
     code::RunOutput,
     doc::{Document, ElementHandle, Import, ImportBlock, ImportBody, ImportPlace, TextFace},
@@ -719,6 +719,12 @@ fn text(fields: &Fields, key: &str, to: &mut String) -> Option<()> {
         *to = value.as_str()?.to_string();
     }
     Some(())
+}
+
+/// The name media is stored under.
+#[wasm_bindgen(js_name = mediaDigest)]
+pub fn media_digest(bytes: &[u8]) -> String {
+    sha256_hex(bytes)
 }
 
 #[cfg(test)]

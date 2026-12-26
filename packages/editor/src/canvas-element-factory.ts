@@ -1,10 +1,13 @@
 import type * as Y from 'yjs';
+import type { ElementRecord } from './element-record';
 import type {
   CanvasElementContext,
   CanvasUiServices,
 } from './elements/canvas-element-context';
 import type { DrawableElement } from './elements/drawable-element';
 import { getElementDescriptor } from './elements/element-descriptors';
+import { ElementType } from './elements/element-type';
+import { InkElement } from './elements/ink-element';
 import type { ResolveMediaSrc } from './page-frame/pm/embed/renderer';
 import type { ResolveNoteLink } from './page-frame/pm/markdown/note-links';
 import type { LivePeersSnapshot } from './sync/live/peers';
@@ -12,7 +15,8 @@ import { YElementRecord } from './y-element-record';
 import type { YDocManager } from './ydoc-manager';
 
 export interface CanvasElementFactoryOptions {
-  ydoc: YDocManager;
+  /** Absent for version 1 canvases. */
+  ydoc?: YDocManager;
   getElements: () => readonly DrawableElement[];
   getZoom?: () => number;
   getFlagColor?: (flagTypeId: string) => string | undefined;
@@ -53,9 +57,29 @@ export class CanvasElementFactory {
   }
 
   public initialize(element: DrawableElement, yMap: Y.Map<unknown>): void {
+    this.bind(element, new YElementRecord(yMap));
+    if (this.options.ydoc) {
+      element.bindSharedYState(this.options.ydoc);
+    }
+  }
+
+  public createFromRecord(
+    record: ElementRecord & { type: ElementType },
+    uuid: string,
+  ): DrawableElement | null {
+    const element =
+      record.type === ElementType.STROKE
+        ? new InkElement(uuid)
+        : (getElementDescriptor(record.type)?.create(uuid) ?? null);
+    if (element) {
+      this.bind(element, record);
+    }
+    return element;
+  }
+
+  public bind(element: DrawableElement, record: ElementRecord): void {
     this.configure(element);
-    element.bindRecord(new YElementRecord(yMap));
-    element.bindSharedYState(this.options.ydoc);
+    element.bindRecord(record);
   }
 
   public setLivePeers(snapshot: LivePeersSnapshot | null): void {

@@ -1,5 +1,6 @@
 import * as Y from 'yjs';
 import { Logger } from '@myelin/shared/logger';
+import type { CanvasStore, PenStroke, PenStyle } from './canvas-store';
 import {
   canMoveElementOrderForSelection,
   type ElementReorderDirection,
@@ -10,6 +11,7 @@ import { AnchorableElement } from './elements/anchorable-element';
 import type { DrawableElement } from './elements/drawable-element';
 import { isBackgroundElement } from './elements/element-type';
 import { yMapOf } from './y-element-record';
+import { startYStroke } from './y-pen-stroke';
 import { LOCAL_ORIGIN, type YDocManager } from './ydoc-manager';
 
 export const ELEMENT_Z_ORDER_KEY = 'zOrder';
@@ -31,7 +33,7 @@ export interface CanvasDocumentBindingOptions {
   onElementRemoved: (element: DrawableElement) => void;
 }
 
-export class CanvasDocumentBinding {
+export class CanvasDocumentBinding implements CanvasStore {
   private readonly ydoc: YDocManager;
   private readonly store: ElementStore;
   private readonly createElementFromYMap: CanvasDocumentBindingOptions['createElementFromYMap'];
@@ -97,9 +99,36 @@ export class CanvasDocumentBinding {
     this.ydoc.transact(fn);
   }
 
+  public undo(): void {
+    this.ydoc.undoManager.undo();
+  }
+
+  public redo(): void {
+    this.ydoc.undoManager.redo();
+  }
+
+  public endStep(): void {
+    this.ydoc.undoManager.stopCapturing();
+  }
+
+  public onUpdate(listener: () => void): () => void {
+    this.ydoc.doc.on('update', listener);
+    return () => this.ydoc.doc.off('update', listener);
+  }
+
+  public startStroke(style: PenStyle): PenStroke {
+    return startYStroke(
+      {
+        addElement: (factory) => this.addElement(factory),
+        removeElement: (element) => this.removeElement(element),
+      },
+      style,
+    );
+  }
+
   public addElement<T extends DrawableElement>(
     factory: (uuid: string) => T,
-    positionOverride: number | undefined,
+    positionOverride?: number,
   ): T {
     const uuid = crypto.randomUUID();
     const element = factory(uuid);

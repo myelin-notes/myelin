@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PenStyle } from '../canvas-store';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
 import type { DrawableElement } from '../elements/drawable-element';
 import { ShapeElement } from '../elements/shape-element';
@@ -6,6 +7,7 @@ import { StrokeElement } from '../elements/stroke-element';
 import { catalogs } from '../i18n/messages';
 import { Ruler } from '../ruler';
 import { YElementRecord, yMapOf } from '../y-element-record';
+import { startYStroke } from '../y-pen-stroke';
 import { YDocManager } from '../ydoc-manager';
 import { PenTool } from './pen-tool';
 
@@ -100,17 +102,8 @@ function squiggleStroke(): Pt[] {
   return out;
 }
 
-/**
- * Binds every added element to a REAL Y.Map via a real YDocManager. Essential: PenTool.tryRecognize
- * bails when currentStroke.record === null, and StrokeElement.addPoint only mirrors into the Y.Array
- * when bound — a mock that skips binding would silently never snap.
- *
- * `bind: false` reproduces the unbound-stroke case for the unbound guard test.
- */
-function makeCanvas(
-  opts: { bind?: boolean; realTransact?: boolean; zoom?: number } = {},
-) {
-  const bind = opts.bind ?? true;
+/** Binds every added element to a real Y.Map, as the canvas does. */
+function makeCanvas(opts: { realTransact?: boolean; zoom?: number } = {}) {
   const ydoc = new YDocManager();
   const created: DrawableElement[] = [];
   const ruler = new Ruler();
@@ -133,25 +126,24 @@ function makeCanvas(
   const addElement = vi.fn(
     <T extends DrawableElement>(factory: (uuid: string) => T): T => {
       const el = factory(`test-uuid-${n++}`);
-      if (bind) {
-        const props = {
-          offsetX: el.offset.x,
-          offsetY: el.offset.y,
-          scaleX: el.scale.x,
-          scaleY: el.scale.y,
-          ...el.initialFields(),
-        };
-        const yMap = ydoc.createElementMap(el.type, el.uuid, props);
-        el.bindRecord(new YElementRecord(yMap));
-      }
+      const props = {
+        offsetX: el.offset.x,
+        offsetY: el.offset.y,
+        scaleX: el.scale.x,
+        scaleY: el.scale.y,
+        ...el.initialFields(),
+      };
+      const yMap = ydoc.createElementMap(el.type, el.uuid, props);
+      el.bindRecord(new YElementRecord(yMap));
       created.push(el);
       return el;
     },
   );
 
-  const canvas = {
+  const canvas: DrawableCanvas = {
     addElement,
     removeElement,
+    startStroke: (style: PenStyle) => startYStroke(canvas, style),
     transact,
     ruler,
     viewport: { zoom: opts.zoom ?? 1 },
@@ -615,21 +607,6 @@ describe('PenTool draw-and-hold recognition', () => {
 
     tool.abort(canvas);
     expect(removeElement).toHaveBeenCalledWith(shape);
-  });
-
-  it('no-ops when the stroke has no bound Y.Map (guard)', () => {
-    const { canvas, created, removeElement } = makeCanvas({ bind: false });
-    const tool = makeTool();
-    tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
-    expect(stroke.record).toBeNull();
-
-    // Feed enough geometry to be recognizable, then dwell.
-    feed(tool, canvas, rectStroke(10, 20, 200, 120));
-    vi.advanceTimersByTime(600);
-
-    expect(removeElement).not.toHaveBeenCalled();
-    expect(created).toHaveLength(1);
   });
 
   it('silently rejects a sub-MIN_POINTS hold without crashing', () => {
