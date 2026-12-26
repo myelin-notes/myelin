@@ -1,6 +1,7 @@
 mod anchors;
 mod blocks;
 mod changes;
+mod clipboard;
 mod edits;
 mod outline;
 mod pages;

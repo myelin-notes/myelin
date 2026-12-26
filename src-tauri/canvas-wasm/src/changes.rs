@@ -14,6 +14,8 @@ use myelin_core::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::edits::pdf_page_of;
+
 /// What the editor has been told so far. A default one makes the next `diff` describe everything.
 #[derive(Default)]
 pub struct Seen {
@@ -47,6 +49,7 @@ struct AttachedInk {
     /// From there to where it shows, column-major.
     matrix: [f32; 6],
     makes_space: bool,
+    pdf_page: Option<Id>,
 }
 
 impl Seen {
@@ -188,6 +191,7 @@ impl Seen {
                         "frame": ink.frame.to_string(),
                         "matrix": ink.matrix,
                         "makesSpace": ink.makes_space,
+                        "pdfPage": ink.pdf_page.map(|id| id.to_string()),
                         "moved": before.is_some_and(|b| b.0 == state.0),
                     }));
                 }
@@ -317,6 +321,7 @@ fn attached_ink<'a>(
                     line: ink.geometry(),
                     matrix: matrix(shift, b.affine()),
                     makes_space: ink.place.makes_space,
+                    pdf_page: None,
                 };
                 (ink.id, at)
             })
@@ -332,6 +337,7 @@ fn attached_ink<'a>(
             line,
             matrix: matrix([0.; 2], doc.ink_affine(ink.page, ink.id)),
             makes_space: false,
+            pdf_page: doc.pdf_ink_target(ink.page, ink.id),
         };
         (ink.id, at)
     };
@@ -352,7 +358,7 @@ fn matrix(shift: [f32; 2], map: Option<Affine>) -> [f32; 6] {
 impl AttachedInk {
     fn mark(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        self.frame.hash(&mut hasher);
+        (self.frame, self.pdf_page).hash(&mut hasher);
         for sample in self.line.samples() {
             sample.gpu_words().hash(&mut hasher);
         }
@@ -361,9 +367,15 @@ impl AttachedInk {
 }
 
 fn describe(doc: &Document, block: &Block) -> Value {
-    let anchor = doc.anchored(&ElementHandle::Block(block.id)).map(
-        |(frame, makes_space)| json!({ "frame": frame.to_string(), "makesSpace": makes_space }),
-    );
+    let anchor = doc
+        .anchored(&ElementHandle::Block(block.id))
+        .map(|(frame, makes_space)| {
+            json!({
+                "frame": frame.to_string(),
+                "makesSpace": makes_space,
+                "pdfPage": block.anchor.as_ref().and_then(pdf_page_of).map(|id| id.to_string()),
+            })
+        });
     json!({
         "id": block.id.to_string(),
         "rect": block.rect,

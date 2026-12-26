@@ -1,4 +1,5 @@
 use myelin_core::{
+    anchor::{BlockAnchor, BlockAnchorTarget},
     block::{BlockKind, Id},
     doc::{
         CanvasColorMode, CanvasPattern, CanvasStyleEdit, CanvasTile, Document, ElementHandle,
@@ -50,7 +51,7 @@ impl Canvas {
         let picked = Picked::new(&self.doc, &ids);
         let mut blocks = Vec::new();
         for &id in &picked.blocks {
-            let attached = attached(&self.doc, id);
+            let attached = attached(&self.doc, id, None);
             if attached.iter().any(|e| self.doc.is_locked(e)) {
                 continue;
             }
@@ -66,6 +67,31 @@ impl Canvas {
         self.doc.remove_inks(&picked.ink);
         self.doc.remove_blocks(&blocks);
         refused(ids, |id| element(&self.doc, id).is_none())
+    }
+
+    /// Takes a page out of a PDF and deletes what is attached to it. False when any of that is locked.
+    #[wasm_bindgen(js_name = removePdfPage)]
+    pub fn remove_pdf_page(&mut self, id: &str, page: &str) -> bool {
+        let (Some(id), Some(page)) = (parse_id(id), parse_id(page)) else {
+            return false;
+        };
+        let last = self.doc.pdf_pages(id).is_none_or(|pages| pages.len() < 2);
+        let attached = attached(&self.doc, id, Some(page));
+        let locked = |e: &ElementHandle| self.doc.is_locked(e);
+        if last || locked(&ElementHandle::Block(id)) || attached.iter().any(locked) {
+            return false;
+        }
+        let (mut blocks, mut ink) = (Vec::new(), Vec::new());
+        for e in attached {
+            match e {
+                ElementHandle::Block(id) => blocks.push(id),
+                ElementHandle::Ink { page, id } => ink.push((page, id)),
+                ElementHandle::Stroke { .. } => {}
+            }
+        }
+        self.doc.remove_inks(&ink);
+        self.doc.remove_blocks(&blocks);
+        self.doc.remove_pdf_page(id, page)
     }
 
     /// Moves strokes and attached ink. Strokes only move by whole sixteenths; the caller has to round.
@@ -278,6 +304,13 @@ fn alike(a: Affine, b: Affine) -> bool {
         && (0..2).all(|i| near(p[i], q[i], p[i].abs()))
 }
 
+pub(crate) fn pdf_page_of(anchor: &BlockAnchor) -> Option<Id> {
+    match &anchor.target {
+        BlockAnchorTarget::Pdf(target) => Some(target.page),
+        _ => None,
+    }
+}
+
 pub(crate) fn refused(mut ids: Vec<String>, mut done: impl FnMut(&str) -> bool) -> Vec<String> {
     ids.retain(|id| !done(id));
     ids
@@ -325,7 +358,8 @@ fn layer_of(doc: &Document, element: &ElementHandle) -> Option<LayerId> {
     }
 }
 
-fn attached(doc: &Document, frame: Id) -> Vec<ElementHandle> {
+/// What is attached to a page or a PDF, or only to one page of a PDF.
+fn attached(doc: &Document, frame: Id, pdf_page: Option<Id>) -> Vec<ElementHandle> {
     let Some((_, block)) = doc.find_block(frame) else {
         return Vec::new();
     };
@@ -333,8 +367,9 @@ fn attached(doc: &Document, frame: Id) -> Vec<ElementHandle> {
         BlockKind::Page(page) => page.ink.iter().map(|ink| ink.id).collect(),
         BlockKind::Pdf { .. } => {
             let ink = doc.pdf_ink();
+            let on_page = |id| pdf_page.is_none() || doc.pdf_ink_target(frame, id) == pdf_page;
             ink.iter()
-                .filter(|i| i.page == frame)
+                .filter(|i| i.page == frame && on_page(i.id))
                 .map(|i| i.id)
                 .collect()
         }
@@ -345,7 +380,11 @@ fn attached(doc: &Document, frame: Id) -> Vec<ElementHandle> {
         .map(|id| ElementHandle::Ink { page: frame, id });
     let blocks = doc.layers().iter().flat_map(|l| doc.blocks(l.id));
     blocks
-        .filter(|b| b.anchor.as_ref().is_some_and(|a| a.frame == frame))
+        .filter(|b| {
+            b.anchor.as_ref().is_some_and(|a| {
+                a.frame == frame && (pdf_page.is_none() || pdf_page_of(a) == pdf_page)
+            })
+        })
         .map(|b| ElementHandle::Block(b.id))
         .chain(ink)
         .collect()

@@ -69,12 +69,6 @@ impl Canvas {
         ids.is_some_and(|(id, page)| self.doc.move_pdf_page(id, page, at))
     }
 
-    #[wasm_bindgen(js_name = removePdfPage)]
-    pub fn remove_pdf_page(&mut self, id: &str, page: &str) -> bool {
-        let ids = parse_id(id).zip(parse_id(page));
-        ids.is_some_and(|(id, page)| self.doc.remove_pdf_page(id, page))
-    }
-
     /// Extracted text by page id; `texts` runs parallel to `pages`. Outside undo.
     #[wasm_bindgen(js_name = setPdfText)]
     pub fn set_pdf_text(&mut self, id: &str, pages: Vec<String>, texts: Vec<String>) -> bool {
