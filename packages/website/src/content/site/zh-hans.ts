@@ -95,7 +95,7 @@ const zhHans: SiteCopy = {
     heading: '一切都留在你自己的电脑上',
     lede: '你的笔记就是自己硬盘上的普通文件，Myelin 可以离线使用。',
     bullets: [
-      '你的笔记是硬盘上的普通文件，采用开放、无冲突的格式（Yjs）。任何内容都不会被锁定。',
+      '你的笔记是硬盘上的普通文件，采用开放、无冲突的格式。任何内容都不会被锁定。',
       '除同步外，所有功能都能离线使用，也无需账号。',
       '使用 Pro，即可自带 AI：模型通过本地 MCP 服务器接入，而不是我们替你选定的某个云服务。',
       '可从 Obsidian 或 GoodNotes 导入，导出为 PDF、图片或 JSON，并在 GitHub 上阅读每一行源码。',
@@ -321,7 +321,7 @@ const zhHans: SiteCopy = {
         heading: '你的文件，你的同步，你的语言',
         lede: '基础能力，一览无余。',
         details: [
-          '笔记是你磁盘上的普通文件，采用开放格式（Yjs）',
+          '笔记是你磁盘上的普通文件，采用开放格式',
           '完全离线可用，无需账号',
           '通过你自己的 GitHub 仓库或 Google Drive 文件夹在设备间同步',
           '从 Goodnotes、OneNote、Obsidian、Notion、Jupyter、Markdown 和 PDF 导入',

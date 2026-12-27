@@ -106,7 +106,7 @@ const es: SiteCopy = {
     heading: 'Todo vive en tu ordenador.',
     lede: 'Tus notas son archivos normales en tu propio disco, y Myelin funciona sin conexión.',
     bullets: [
-      'Tus notas son archivos normales en tu disco, en un formato abierto y sin conflictos (Yjs). Nada queda nunca atrapado.',
+      'Tus notas son archivos normales en tu disco, en un formato abierto y sin conflictos. Nada queda nunca atrapado.',
       'Todo funciona sin conexión salvo la sincronización, y no necesitas cuenta.',
       'Con Pro, usa la IA que quieras: los modelos se conectan a través de un servidor MCP local, nunca de una nube que hayamos elegido por ti.',
       'Importa desde Obsidian o GoodNotes, exporta a PDF, imágenes o JSON, y lee cada línea del código en GitHub.',
@@ -334,7 +334,7 @@ En beta cerrada. Hoy Myelin Notes está disponible para todos en Mac, Windows y 
         heading: 'Tus archivos, tu sincronización, tu idioma.',
         lede: 'Lo esencial, en una lista.',
         details: [
-          'Las notas son archivos normales en tu disco, en un formato abierto (Yjs)',
+          'Las notas son archivos normales en tu disco, en un formato abierto',
           'Funciona sin conexión y sin cuenta',
           'Sincroniza entre dispositivos a través de tu propio repositorio de GitHub o carpeta de Google Drive',
           'Importa desde Goodnotes, OneNote, Obsidian, Notion, Jupyter, Markdown y PDF',

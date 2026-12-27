@@ -96,7 +96,7 @@ const tr: SiteCopy = {
     heading: 'Her şey kendi bilgisayarınızda.',
     lede: 'Notlarınız kendi diskinizdeki sıradan dosyalardır ve Myelin çevrimdışı çalışır.',
     bullets: [
-      'Notlarınız diskinizde, açık ve çakışmasız bir biçimde (Yjs) duran düz dosyalardır. Hiçbir şey kilitli kalmaz.',
+      'Notlarınız diskinizde, açık ve çakışmasız bir biçimde duran düz dosyalardır. Hiçbir şey kilitli kalmaz.',
       'Eşitleme dışında her şey çevrimdışı çalışır ve hesap gerekmez.',
       'Notlarınız kendi bilgisayarınızda kalır.',
       'Pro ile kendi yapay zekânızı getirin: modeller, bizim seçtiğimiz bir buluta değil, yerel bir MCP sunucusuna bağlanır.',
@@ -325,7 +325,7 @@ Kapalı betada. Bugün Myelin Notes, Mac, Windows ve Linux’ta herkese açık o
         heading: 'Dosyalarınız, eşitlemeniz, diliniz.',
         lede: 'Temeller, tek bir listede.',
         details: [
-          'Notlar diskinizde açık bir biçimde (Yjs) duran düz dosyalardır',
+          'Notlar diskinizde açık bir biçimde duran düz dosyalardır',
           'Hesap olmadan, tamamen çevrimdışı çalışır',
           'Kendi GitHub deponuz veya Google Drive klasörünüz üzerinden cihazlar arasında eşitleyin',
           'Goodnotes, OneNote, Obsidian, Notion, Jupyter, Markdown ve PDF’lerden içe aktarın',
