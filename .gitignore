@@ -28,5 +28,3 @@ dist-ssr
 .claude/worktrees/
 .vscode
 **/.gradle
-# Built by scripts/build-canvas-wasm.mjs
-packages/editor/src/canvas-core/generated

@@ -4,9 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:canvas": "node ../../scripts/build-canvas-wasm.mjs",
-    "dev": "yarn build:canvas && astro dev",
-    "build": "yarn build:canvas && astro build",
+    "dev": "astro dev",
+    "build": "astro build",
     "preview": "astro preview",
     "astro": "astro"
   },

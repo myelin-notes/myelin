@@ -54,8 +54,8 @@ jobs:
         with:
           deploy-key: ${{ secrets.MYELIN_RS_DEPLOY_KEY }}
 
-      - name: Build the canvas core
-        run: yarn build:canvas
+      - name: Check that the committed canvas core is current
+        run: yarn build:canvas --check
 
       - name: Typecheck
         run: yarn typecheck
