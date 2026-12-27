@@ -200,6 +200,8 @@ interface AudioPlayerViewProps {
   localPeerId: string;
   localMode: PeerMode;
   remotePeers: readonly LivePeer[];
+  /** The document refuses a transcript for a locked recording. */
+  locked: boolean;
   onRecorded: (
     data: Uint8Array,
     duration: number,
@@ -264,6 +266,7 @@ export function AudioPlayerView({
   localPeerId,
   localMode,
   remotePeers,
+  locked,
   onRecorded,
   onRecordingSaved,
   onTranscribed,
@@ -296,7 +299,7 @@ export function AudioPlayerView({
   const autoPickupAttemptedRef = useRef(false);
   const isRecording = recordingState === 'recording';
   const isRequestingRecording = recordingState === 'requesting';
-  const canTranscribe = getPlatform().transcription !== undefined;
+  const canTranscribe = !locked && getPlatform().transcription !== undefined;
   const hasTranscript = segments.length > 0;
   const activeIndex = activeSegmentIndex(segments, currentTime);
   const claimInput: TranscriptionCoordinationInput = {

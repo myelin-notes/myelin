@@ -388,6 +388,16 @@ export class AudioElement
     return root;
   }
 
+  public override setLocked(locked: boolean): void {
+    super.setLocked(locked);
+    this.render();
+  }
+
+  public override syncFromRecord(keys: Iterable<string>): void {
+    super.syncFromRecord(keys);
+    this.render();
+  }
+
   /** No-op until the React root is mounted lazily in syncDOM. */
   private render(): void {
     if (!this._reactRoot) {
@@ -411,6 +421,7 @@ export class AudioElement
             localPeerId={this._localPeerId}
             localMode={this._livePeers?.localMode ?? 'owner-device'}
             remotePeers={this._livePeers?.peers ?? NO_REMOTE_PEERS}
+            locked={this.locked}
             onRecorded={this._onRecorded}
             onTranscribed={this._onTranscribed}
             onTranscriptionClaimed={this._onTranscriptionClaimed}
