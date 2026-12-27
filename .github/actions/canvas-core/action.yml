@@ -1,0 +1,24 @@
+name: Prepare the canvas core
+description: Lets Cargo fetch the private myelin-rs repository and build it for the web view.
+inputs:
+  deploy-key:
+    description: Read-only deploy key of myelin-notes/myelin-rs
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Allow Cargo to fetch myelin-rs
+      shell: bash
+      env:
+        DEPLOY_KEY: ${{ inputs.deploy-key }}
+      run: |
+        test -n "$DEPLOY_KEY" || { echo "::error::the MYELIN_RS_DEPLOY_KEY secret is not set"; exit 1; }
+        mkdir -p ~/.ssh
+        (umask 077 && printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/myelin_rs)
+        echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
+        git config --global core.sshCommand 'ssh -i ~/.ssh/myelin_rs -o IdentitiesOnly=yes'
+        # Cargo's own SSH client does not read that setting.
+        echo 'CARGO_NET_GIT_FETCH_WITH_CLI=true' >> "$GITHUB_ENV"
+    - name: Add the WebAssembly target
+      shell: bash
+      run: rustup target add wasm32-unknown-unknown

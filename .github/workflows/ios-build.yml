@@ -54,6 +54,11 @@ jobs:
         with:
           targets: aarch64-apple-ios
 
+      - name: Prepare the canvas core
+        uses: ./.github/actions/canvas-core
+        with:
+          deploy-key: ${{ secrets.MYELIN_RS_DEPLOY_KEY }}
+
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
