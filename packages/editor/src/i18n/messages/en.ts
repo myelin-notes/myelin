@@ -1515,17 +1515,37 @@ const en = {
       },
     },
   },
-  mediaMigration: {
-    title: 'Optimizing storage',
+  conversion: {
+    title: 'Update your library',
     description:
-      'Please keep Myelin open until this finishes. Also update Myelin on your other devices, or images, PDFs and audio may appear blank there.',
+      'Your notes are stored in an older format and need to be converted before you can open them. The originals stay on this device. Update Myelin on your other devices too: older versions can’t open converted notes.',
+    convert: 'Convert notes',
+    later: 'Not now',
+    retry: 'Try again',
+    cancel: 'Cancel',
+    converting: 'Converting your notes',
+    keepOpen: 'Please keep Myelin open until this finishes.',
     preparing: 'Preparing…',
     progress: (completed: number, total: number) =>
-      `${completed} of ${total} documents`,
-    finishing: 'Finishing upload…',
-    unreachable:
-      'Your repository can’t be reached right now. This will finish by itself once it’s back.',
-    continueWithoutWaiting: 'Continue without waiting',
+      `${completed} of ${total} notes`,
+    finishing: 'Saving the converted notes…',
+    doneTitle: 'Some notes were not converted',
+    doneDescription:
+      'Everything else is ready. These notes were left exactly as they were:',
+    done: 'Continue',
+    notConverted:
+      'This note is in an older format. Convert your library to open it.',
+    cannotOpen: 'This note can’t be opened',
+    skippedSummary: 'Some notes could not be synced.',
+    skipped:
+      'These notes could not be synced and were left as they are, here and in your repository:',
+    reasons: {
+      missing: 'Its file is missing.',
+      damaged: 'Its file is damaged.',
+      newer: 'It was made with a newer version of Myelin.',
+      'would-lose-content': 'Converting it would lose some of its content.',
+      failed: 'It could not be converted.',
+    },
   },
   shutdown: {
     title: 'Saving changes…',

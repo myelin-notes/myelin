@@ -9,7 +9,7 @@ import {
 import { Logger } from '@myelin/shared/logger';
 import { isTauri } from '@tauri-apps/api/core';
 import { createSyncCompletionTracker } from './analytics';
-import { RepositoryMediaMigrationGate } from './media-migration-gate';
+import { RepositoryConversionGate } from './conversion-gate';
 import type { RepositoryConfig, RepositoryRuntimeStatus } from './repo/config';
 import {
   type CredentialChange,
@@ -61,7 +61,10 @@ function createRepositoryStatus(config: RepositoryConfig): RepositoryStatus {
     lastRemoteSyncAt: null,
     lastError: null,
     syncing: false,
-    mediaMigration: null,
+    legacyNotes: 0,
+    conversion: null,
+    unconvertedNotes: {},
+    skippedNotes: {},
     dataVersion: 0,
   };
 }
@@ -77,7 +80,10 @@ function mergeRuntimeStatus(
     lastRemoteSyncAt: runtimeStatus.lastRemoteSyncAt,
     lastError: runtimeStatus.lastError,
     syncing: runtimeStatus.syncing,
-    mediaMigration: runtimeStatus.mediaMigration,
+    legacyNotes: runtimeStatus.legacyNotes,
+    conversion: runtimeStatus.conversion,
+    unconvertedNotes: runtimeStatus.unconvertedNotes,
+    skippedNotes: runtimeStatus.skippedNotes,
     dataVersion: runtimeStatus.dataVersion,
   };
 }
@@ -237,7 +243,7 @@ export function RepositoryProvider({
   return (
     <RepositoryContext.Provider value={contextValue}>
       <RepositoryShutdownGate />
-      <RepositoryMediaMigrationGate key={configIdentity} />
+      <RepositoryConversionGate key={configIdentity} />
       {children}
     </RepositoryContext.Provider>
   );

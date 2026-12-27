@@ -1511,17 +1511,36 @@ const tr: typeof en = {
       },
     },
   },
-  mediaMigration: {
-    title: 'Depolama iyileştiriliyor',
+  conversion: {
+    title: 'Kitaplığınızı güncelleyin',
     description:
-      'Lütfen bu işlem bitene kadar Myelin’i açık tutun. Diğer cihazlarınızdaki Myelin’i de güncelleyin, aksi halde görseller, PDF’ler ve sesler orada boş görünebilir.',
+      'Notlarınız eski bir biçimde saklanıyor ve açılabilmeleri için dönüştürülmeleri gerekiyor. Özgün notlar bu cihazda kalır. Diğer cihazlarınızdaki Myelin’i de güncelleyin: eski sürümler dönüştürülmüş notları açamaz.',
+    convert: 'Notları dönüştür',
+    later: 'Şimdi değil',
+    retry: 'Yeniden dene',
+    cancel: 'İptal',
+    converting: 'Notlarınız dönüştürülüyor',
+    keepOpen: 'Lütfen bu işlem bitene kadar Myelin’i açık tutun.',
     preparing: 'Hazırlanıyor…',
     progress: (completed: number, total: number) =>
-      `${completed} / ${total} belge`,
-    finishing: 'Yükleme tamamlanıyor…',
-    unreachable:
-      'Deponuza şu anda ulaşılamıyor. Yeniden erişilebilir olduğunda bu işlem kendiliğinden tamamlanacak.',
-    continueWithoutWaiting: 'Beklemeden devam et',
+      `${completed} / ${total} not`,
+    finishing: 'Dönüştürülen notlar kaydediliyor…',
+    doneTitle: 'Bazı notlar dönüştürülmedi',
+    doneDescription: 'Diğer her şey hazır. Bu notlar olduğu gibi bırakıldı:',
+    done: 'Devam et',
+    notConverted:
+      'Bu not eski bir biçimde. Açmak için kitaplığınızı dönüştürün.',
+    cannotOpen: 'Bu not açılamıyor',
+    skippedSummary: 'Bazı notlar eşitlenemedi.',
+    skipped:
+      'Bu notlar eşitlenemedi; burada ve deponuzda olduğu gibi bırakıldı:',
+    reasons: {
+      missing: 'Dosyası eksik.',
+      damaged: 'Dosyası hasarlı.',
+      newer: 'Myelin’in daha yeni bir sürümüyle oluşturulmuş.',
+      'would-lose-content': 'Dönüştürülürse içeriğinin bir kısmı kaybolur.',
+      failed: 'Dönüştürülemedi.',
+    },
   },
   shutdown: {
     title: 'Değişiklikler kaydediliyor…',

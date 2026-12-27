@@ -1541,17 +1541,38 @@ const fr: typeof en = {
       },
     },
   },
-  mediaMigration: {
-    title: 'Optimisation du stockage',
+  conversion: {
+    title: 'Mettez à jour votre bibliothèque',
     description:
-      'Gardez Myelin ouvert jusqu’à la fin. Mettez aussi à jour Myelin sur vos autres appareils, sinon les images, les PDF et l’audio risquent d’y apparaître vides.',
+      'Vos notes sont enregistrées dans un ancien format et doivent être converties avant de pouvoir être ouvertes. Les originaux restent sur cet appareil. Mettez aussi à jour Myelin sur vos autres appareils : les anciennes versions ne peuvent pas ouvrir les notes converties.',
+    convert: 'Convertir les notes',
+    later: 'Pas maintenant',
+    retry: 'Réessayer',
+    cancel: 'Annuler',
+    converting: 'Conversion de vos notes',
+    keepOpen: 'Gardez Myelin ouvert jusqu’à la fin.',
     preparing: 'Préparation…',
     progress: (completed: number, total: number) =>
-      `${completed} documents sur ${total}`,
-    finishing: 'Fin de l’envoi…',
-    unreachable:
-      'Votre dépôt est inaccessible pour le moment. L’opération se terminera d’elle-même dès qu’il sera de nouveau disponible.',
-    continueWithoutWaiting: 'Continuer sans attendre',
+      `${completed} notes sur ${total}`,
+    finishing: 'Enregistrement des notes converties…',
+    doneTitle: 'Certaines notes n’ont pas été converties',
+    doneDescription:
+      'Tout le reste est prêt. Ces notes ont été laissées telles quelles :',
+    done: 'Continuer',
+    notConverted:
+      'Cette note est dans un ancien format. Convertissez votre bibliothèque pour l’ouvrir.',
+    cannotOpen: 'Impossible d’ouvrir cette note',
+    skippedSummary: 'Certaines notes n’ont pas pu être synchronisées.',
+    skipped:
+      'Ces notes n’ont pas pu être synchronisées et ont été laissées telles quelles, ici et dans votre dépôt :',
+    reasons: {
+      missing: 'Son fichier est introuvable.',
+      damaged: 'Son fichier est endommagé.',
+      newer: 'Elle a été créée avec une version plus récente de Myelin.',
+      'would-lose-content':
+        'La convertir ferait perdre une partie de son contenu.',
+      failed: 'Elle n’a pas pu être convertie.',
+    },
   },
   shutdown: {
     title: 'Enregistrement des modifications…',

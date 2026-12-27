@@ -31,8 +31,8 @@ vi.mock('./analytics', () => ({
 vi.mock('./shutdown-gate', () => ({
   RepositoryShutdownGate: () => null,
 }));
-vi.mock('./media-migration-gate', () => ({
-  RepositoryMediaMigrationGate: () => null,
+vi.mock('./conversion-gate', () => ({
+  RepositoryConversionGate: () => null,
 }));
 
 it('loads the saved repository after Strict Mode replay and releases it on switch and unmount', async () => {
@@ -86,7 +86,10 @@ it('loads the saved repository after Strict Mode replay and releases it on switc
           lastRemoteSyncAt: 1,
           lastError: null,
           syncing: false,
-          mediaMigration: null,
+          legacyNotes: 0,
+          conversion: null,
+          unconvertedNotes: {},
+          skippedNotes: {},
           dataVersion: 0,
         },
       };
@@ -211,7 +214,10 @@ it('discards preference loads from a repository replaced while opening and repor
           lastRemoteSyncAt: null,
           lastError: null,
           syncing: false,
-          mediaMigration: null,
+          legacyNotes: 0,
+          conversion: null,
+          unconvertedNotes: {},
+          skippedNotes: {},
           dataVersion: 0,
         },
       };

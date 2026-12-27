@@ -76,6 +76,7 @@ import { ContextInsertAnchor } from './components/context-insert-anchor';
 import { EmbedComposer } from './components/embed-composer';
 import { ExportDialog } from './components/export-dialog';
 import { FlagsChip } from './components/flags-chip';
+import { OpenError } from './components/open-error';
 import { PageSetupDialog } from './components/page-setup-dialog';
 import { PdfQuoteButton } from './components/pdf-quote-button';
 import { PeerSyncPanel } from './components/peer-sync-panel';
@@ -768,6 +769,13 @@ function CanvasViewInner({
       {engine.ready && <PdfQuoteButton drawableCanvasRef={drawableCanvasRef} />}
       {IS_DEV && (
         <PeerSyncPanel session={engine.noteSession} status={engine.status} />
+      )}
+      {id && !engine.ready && engine.error && (
+        <OpenError
+          noteId={id}
+          error={engine.error}
+          onRetry={() => void engine.reopenSession()}
+        />
       )}
       <TitleBar trailing={titleTrailing} />
       {template && <TemplateFieldsBar name={template.name} />}

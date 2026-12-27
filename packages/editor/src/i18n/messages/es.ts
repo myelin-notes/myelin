@@ -1529,17 +1529,37 @@ const es: typeof en = {
       },
     },
   },
-  mediaMigration: {
-    title: 'Optimizando el almacenamiento',
+  conversion: {
+    title: 'Actualiza tu biblioteca',
     description:
-      'Mantén Myelin abierto hasta que termine. Actualiza también Myelin en tus otros dispositivos; de lo contrario, las imágenes, los PDF y el audio podrían aparecer en blanco.',
+      'Tus notas están guardadas en un formato anterior y hay que convertirlas para poder abrirlas. Los originales se conservan en este dispositivo. Actualiza también Myelin en tus otros dispositivos: las versiones anteriores no pueden abrir notas convertidas.',
+    convert: 'Convertir notas',
+    later: 'Ahora no',
+    retry: 'Reintentar',
+    cancel: 'Cancelar',
+    converting: 'Convirtiendo tus notas',
+    keepOpen: 'Mantén Myelin abierto hasta que termine.',
     preparing: 'Preparando…',
     progress: (completed: number, total: number) =>
-      `${completed} de ${total} documentos`,
-    finishing: 'Terminando la subida…',
-    unreachable:
-      'No se puede acceder a tu repositorio en este momento. Esto terminará por sí solo cuando vuelva a estar disponible.',
-    continueWithoutWaiting: 'Continuar sin esperar',
+      `${completed} de ${total} notas`,
+    finishing: 'Guardando las notas convertidas…',
+    doneTitle: 'Algunas notas no se convirtieron',
+    doneDescription:
+      'Todo lo demás está listo. Estas notas se dejaron tal como estaban:',
+    done: 'Continuar',
+    notConverted:
+      'Esta nota está en un formato anterior. Convierte tu biblioteca para abrirla.',
+    cannotOpen: 'No se puede abrir esta nota',
+    skippedSummary: 'Algunas notas no se pudieron sincronizar.',
+    skipped:
+      'Estas notas no se pudieron sincronizar y se dejaron como están, aquí y en tu repositorio:',
+    reasons: {
+      missing: 'Falta su archivo.',
+      damaged: 'Su archivo está dañado.',
+      newer: 'Se creó con una versión más reciente de Myelin.',
+      'would-lose-content': 'Al convertirla se perdería parte de su contenido.',
+      failed: 'No se pudo convertir.',
+    },
   },
   shutdown: {
     title: 'Guardando cambios…',

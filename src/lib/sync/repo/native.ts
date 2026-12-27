@@ -350,7 +350,10 @@ export class NativeRepository implements Repository {
       pendingRemoteWrites: status.pendingRemoteWrites,
       lastRemoteSyncAt: status.lastRemoteSyncAt,
       syncing: status.syncing,
-      mediaMigration: status.mediaMigration,
+      legacyNotes: status.legacyNotes,
+      conversion: status.conversion,
+      unconvertedNotes: status.unconvertedNotes,
+      skippedNotes: status.skippedNotes,
       dataVersion,
       lastError: status.lastError
         ? this.syncError(status.lastError, invalidateAuth)
@@ -687,6 +690,17 @@ export class NativeRepository implements Repository {
       headers: { 'x-repository-handle': this.handle },
     });
   }
+  /**
+   * Turns every canvas from before version 1 into one, on the remote too. Progress and what could
+   * not be converted are in the runtime status. Resolves early when cancelled.
+   */
+  async convertLibrary(): Promise<void> {
+    await this.initialize();
+    await invoke('repository_convert_library', { handle: this.handle });
+  }
+  async cancelConversion(): Promise<void> {
+    await invoke('repository_cancel_conversion', { handle: this.handle });
+  }
   /** Turns a canvas from before version 1 into one, once the media it had inside is on disk. */
   async convertLegacyCanvas(bytes: Uint8Array): Promise<Uint8Array> {
     await this.initialize();
@@ -764,7 +778,10 @@ export class NativeRepository implements Repository {
     lastRemoteSyncAt: null,
     lastError: null,
     syncing: false,
-    mediaMigration: null,
+    legacyNotes: 0,
+    conversion: null,
+    unconvertedNotes: {},
+    skippedNotes: {},
     dataVersion: 0,
   };
 

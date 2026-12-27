@@ -19,7 +19,10 @@ export interface RepositoryStatus {
   lastRemoteSyncAt: number | null;
   lastError: Error | null;
   syncing: boolean;
-  mediaMigration: RepositoryRuntimeStatus['mediaMigration'];
+  legacyNotes: number;
+  conversion: RepositoryRuntimeStatus['conversion'];
+  unconvertedNotes: RepositoryRuntimeStatus['unconvertedNotes'];
+  skippedNotes: RepositoryRuntimeStatus['skippedNotes'];
   /** Bumped on every local repository mutation so views can refresh in sync. */
   dataVersion: number;
 }
