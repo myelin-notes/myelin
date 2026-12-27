@@ -16,6 +16,17 @@ import { renderTemplateFields } from './name-pattern';
 
 export const TEMPLATE_EXTENSION = '.myelin-template';
 
+/** A copy of the canvas, in the current format also when the canvas itself is not converted yet. */
+async function canvasBytes(
+  repository: NativeRepository,
+  id: VFSNodeId,
+): Promise<Uint8Array | null> {
+  const node = await repository.getNode(id);
+  const bytes = await repository.readFileBytes(id);
+  const legacy = node?.type === 'file' && node.fileType !== NOTE_FILE_TYPE;
+  return bytes && legacy ? repository.convertLegacyCanvas(bytes) : bytes;
+}
+
 /** Falls back to a blank canvas when `templateId` is null or no longer exists. */
 export async function createCanvasFromTemplate(
   repository: NativeRepository,
@@ -23,7 +34,7 @@ export async function createCanvasFromTemplate(
   parentId: VFSNodeId | null,
   templateId: VFSNodeId | null,
 ): Promise<VFSNodeId> {
-  const bytes = templateId ? await repository.readFileBytes(templateId) : null;
+  const bytes = templateId ? await canvasBytes(repository, templateId) : null;
   if (!bytes) {
     return createBlankCanvasFile(repository, name, parentId);
   }
@@ -127,7 +138,7 @@ export async function saveAsTemplate(
   repository: NativeRepository,
   canvas: VFSFileNode,
 ): Promise<void> {
-  const bytes = await repository.readFileBytes(canvas.id);
+  const bytes = await canvasBytes(repository, canvas.id);
   if (!bytes) {
     throw new Error(`Canvas has no stored content: ${canvas.id}`);
   }

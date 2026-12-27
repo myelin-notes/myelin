@@ -37,6 +37,34 @@ const styleOf = (repository: TestRepository, id: string) =>
   withSavedCanvas(repository, id, ({ document }) => document.canvasStyle.own);
 
 describe('templates', () => {
+  it('converts a template from before version 1 when a note is made from it', async () => {
+    const repository = new TestRepository('repositories/old-template');
+    const converted = await buildCanvas(repository, (document) => {
+      document.canvasStyle.set({ pattern: 'dots', patternColor: '#112233' });
+    });
+    // The test repository reads every canvas, so only the type says that this one is old.
+    const old = await buildCanvas(repository, () => {});
+    const templateId = await repository.createFile(
+      'Old',
+      'mcanvas',
+      await repository.ensureTemplatesRoot(),
+      old,
+    );
+    const convert = vi
+      .spyOn(repository, 'convertLegacyCanvas')
+      .mockResolvedValue(converted);
+
+    const id = await createCanvasFromTemplate(
+      repository,
+      'New',
+      null,
+      templateId,
+    );
+
+    expect(convert).toHaveBeenCalledWith(old);
+    expect((await styleOf(repository, id))?.patternColor).toBe('#112233');
+  });
+
   it('keeps templates out of listings, recents and search, and copies the canvas style into new canvases', async () => {
     const repository = new TestRepository('repositories/templates');
     const canvasId = await createStyledCanvas(repository, 'Weekly review');
