@@ -655,6 +655,7 @@ const zhHans: typeof en = {
         failed: 'Obsidian 仓库导出失败',
         succeeded: (notes: number, media: number) =>
           `已导出 ${notes} 个笔记和 ${media} 个媒体文件`,
+        unreadable: (names: string) => `以下笔记无法打开，未导出：${names}`,
       },
       exportJson: {
         label: '将工作区导出为 JSON',

@@ -20,3 +20,28 @@ export function mediaDigest(bytes: Uint8Array): string {
   }
   return hash.finish();
 }
+
+const MEDIA_TYPES: [RegExp, string][] = [
+  [/^\x89PNG/, 'image/png'],
+  [/^\xff\xd8\xff/, 'image/jpeg'],
+  [/^GIF8/, 'image/gif'],
+  [/^RIFF....WEBP/s, 'image/webp'],
+  [/^BM/, 'image/bmp'],
+  // AVIF and HEIC images come in the same container as MP4.
+  [/^....ftypavi/s, 'image/avif'],
+  [/^....ftyp(hei|mif)/s, 'image/heic'],
+  [/^....ftyp/s, 'video/mp4'],
+  [/^\s*</, 'image/svg+xml'],
+];
+
+/** Read from the first bytes, since stored media has no type of its own. */
+export function mediaType(bytes: Uint8Array): string {
+  const head = String.fromCharCode(...bytes.subarray(0, 64));
+  if (head.startsWith('\x1aE\xdf\xa3')) {
+    return 'video/webm';
+  }
+  return (
+    MEDIA_TYPES.find(([pattern]) => pattern.test(head))?.[1] ??
+    'application/octet-stream'
+  );
+}

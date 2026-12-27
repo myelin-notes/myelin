@@ -24,6 +24,7 @@ import {
   type LineSpacing,
   normalizeLineSpacing,
 } from '../page-frame/line-spacing';
+import { withEmbeddedMedia } from '../page-frame/markdown/embed-media';
 import { serializeDocToMarkdownChunked } from '../page-frame/markdown/serializer';
 import {
   harvestPageFramePdf,
@@ -629,12 +630,15 @@ export class PageFrameElement
 
   private async runMarkdownExport(): Promise<ExportResult> {
     const view = this.pmEditor?.view;
-    if (!view) {
+    const document = this._document;
+    if (!view || !document) {
       return {};
     }
     // Runs in chunked async batches that yield to the event loop, so the save dialog animation and
     // menu close both paint smoothly.
-    const mdPromise = serializeDocToMarkdownChunked(view.state.doc);
+    const mdPromise = withEmbeddedMedia(view.state.doc, document).then(
+      serializeDocToMarkdownChunked,
+    );
     const result = await getPlatform().saveFile({
       suggestedName: `${this.getSafeExportName()}.md`,
       filter: { name: 'Markdown', extensions: ['md', 'markdown'] },

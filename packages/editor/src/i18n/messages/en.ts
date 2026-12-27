@@ -683,6 +683,8 @@ const en = {
         failed: 'Obsidian vault export failed',
         succeeded: (notes: number, media: number) =>
           `Exported ${notes} note${notes === 1 ? '' : 's'} and ${media} media file${media === 1 ? '' : 's'}.`,
+        unreadable: (names: string) =>
+          `These notes can’t be opened and were left out: ${names}`,
       },
       exportJson: {
         label: 'Export Workspace as JSON',

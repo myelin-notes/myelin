@@ -1,4 +1,5 @@
 import { ElementType } from '@myelin/editor/elements/element-type';
+import { withEmbeddedMedia } from '@myelin/editor/page-frame/markdown/embed-media';
 import { serializeDocToMarkdownChunked } from '@myelin/editor/page-frame/markdown/serializer';
 import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
@@ -21,6 +22,8 @@ export interface ExportObsidianVaultResult {
   vaultPath: string;
   notesExported: number;
   filesCopied: number;
+  /** Names of the notes that cannot be opened and were left out. */
+  unreadable: string[];
 }
 
 export interface ExportObsidianVaultOptions {
@@ -66,7 +69,8 @@ async function noteMarkdownBody(
         continue;
       }
       const { doc } = document.page(element.id);
-      const markdown = (await serializeDocToMarkdownChunked(doc)).trim();
+      const complete = await withEmbeddedMedia(doc, document);
+      const markdown = (await serializeDocToMarkdownChunked(complete)).trim();
       if (markdown.length > 0) {
         pages.push(markdown);
       }
@@ -113,6 +117,7 @@ export async function exportObsidianVault({
   await planFolder(repository, null, [], plan, 'md');
 
   const entries: VaultFileEntry[] = [];
+  const unreadable: string[] = [];
   let notesExported = 0;
   let filesCopied = 0;
   const total = plan.files.length;
@@ -120,7 +125,14 @@ export async function exportObsidianVault({
 
   for (const file of plan.files) {
     onProgress?.({ current: ++current, total, name: file.node.name });
-    const built = await buildFileEntry(repository, file);
+    let built: Awaited<ReturnType<typeof buildFileEntry>>;
+    try {
+      built = await buildFileEntry(repository, file);
+    } catch (error) {
+      logger.error('Could not export a file', error, { nodeId: file.node.id });
+      unreadable.push(file.node.name);
+      continue;
+    }
     if (!built) {
       continue;
     }
@@ -139,5 +151,5 @@ export async function exportObsidianVault({
     files: entries,
   });
 
-  return { vaultPath, notesExported, filesCopied };
+  return { vaultPath, notesExported, filesCopied, unreadable };
 }

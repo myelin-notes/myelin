@@ -3,6 +3,7 @@ import { ElementType } from '../elements/element-type';
 import type { InkOutline } from '../elements/ink-element';
 import type { Vector2 } from '../geometry';
 import type { ResolvedMedia } from '../page-frame/pm/embed/renderer';
+import { bytesToBase64 } from '../pdf-export/contract';
 import type { PdfPageOrderEntry } from '../pdf-renderer';
 import type { StoredNoteLink } from '../sync/repo/types';
 import {
@@ -30,7 +31,7 @@ import {
   mediaReferences,
   UndoResult,
 } from './generated/canvas_wasm.js';
-import type { MediaSource } from './media';
+import { type MediaSource, mediaType } from './media';
 import { PageText } from './page/page-text';
 import type { TextPlace } from './page/positions';
 import {
@@ -336,19 +337,23 @@ export class CanvasDocument {
       }
       return null;
     }
-    const head = String.fromCharCode(...bytes.subarray(0, 64));
-    // AVIF and HEIC images come in the same container as MP4.
-    const video =
-      /^....ftyp(?!avi|hei|mif)/s.test(head) ||
-      head.startsWith('\x1aE\xdf\xa3');
-    // Images of any other type are recognized without being told.
-    const type = head.trimStart().startsWith('<') ? 'image/svg+xml' : '';
+    const type = mediaType(bytes);
     const url = URL.createObjectURL(new Blob([bytes.slice()], { type }));
     return {
       url,
-      kind: video ? 'video' : 'image',
+      kind: type.startsWith('video/') ? 'video' : 'image',
       revoke: () => URL.revokeObjectURL(url),
     };
+  }
+
+  /** The stored file a page refers to as `src`, for documents that leave the app. */
+  public async mediaDataUrl(src: string): Promise<string | null> {
+    const digest = src.slice('blob:'.length);
+    const { media } = this.host;
+    const bytes = media.get(digest) ?? (await media.load(digest));
+    return bytes
+      ? `data:${mediaType(bytes)};base64,${bytesToBase64(bytes)}`
+      : null;
   }
 
   /** Makes updates from elsewhere wait until the returned function is called. */

@@ -694,6 +694,8 @@ const es: typeof en = {
         failed: 'No se pudo exportar la bóveda de Obsidian',
         succeeded: (notes: number, media: number) =>
           `Se exportaron ${notes} nota${notes === 1 ? '' : 's'} y ${media} archivo${media === 1 ? '' : 's'} multimedia.`,
+        unreadable: (names: string) =>
+          `Estas notas no se pueden abrir y se omitieron: ${names}`,
       },
       exportJson: {
         label: 'Exportar espacio de trabajo como JSON',

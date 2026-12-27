@@ -39,6 +39,8 @@ export interface ExportWorkspaceJsonResult {
   vaultPath: string;
   notesExported: number;
   filesCopied: number;
+  /** Names of the notes that cannot be opened and were left out. */
+  unreadable: string[];
 }
 
 export interface ExportWorkspaceJsonOptions {
@@ -188,6 +190,7 @@ export async function exportWorkspaceJson({
 
   const entries: VaultFileEntry[] = [];
   const media: Record<string, NodeMetaJson> = {};
+  const unreadable: string[] = [];
   let notesExported = 0;
   let filesCopied = 0;
   const total = plan.files.length;
@@ -195,7 +198,14 @@ export async function exportWorkspaceJson({
 
   for (const file of plan.files) {
     onProgress?.({ current: ++current, total, name: file.node.name });
-    const built = await buildFileEntry(repository, file);
+    let built: Awaited<ReturnType<typeof buildFileEntry>>;
+    try {
+      built = await buildFileEntry(repository, file);
+    } catch (error) {
+      logger.error('Could not export a file', error, { nodeId: file.node.id });
+      unreadable.push(file.node.name);
+      continue;
+    }
     if (!built) {
       continue;
     }
@@ -221,5 +231,5 @@ export async function exportWorkspaceJson({
     files: entries,
   });
 
-  return { vaultPath, notesExported, filesCopied };
+  return { vaultPath, notesExported, filesCopied, unreadable };
 }

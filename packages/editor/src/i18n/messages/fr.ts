@@ -699,6 +699,8 @@ const fr: typeof en = {
         failed: 'Échec de l’export du coffre Obsidian',
         succeeded: (notes: number, media: number) =>
           `${notes} note${notes > 1 ? 's' : ''} et ${media} fichier${media > 1 ? 's' : ''} multimédia exportés.`,
+        unreadable: (names: string) =>
+          `Ces notes ne peuvent pas être ouvertes et ont été omises : ${names}`,
       },
       exportJson: {
         label: 'Exporter l’espace de travail en JSON',

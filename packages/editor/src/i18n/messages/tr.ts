@@ -680,6 +680,8 @@ const tr: typeof en = {
         failed: 'Obsidian kasası dışa aktarılamadı',
         succeeded: (notes: number, media: number) =>
           `${notes} not ve ${media} medya dosyası dışa aktarıldı.`,
+        unreadable: (names: string) =>
+          `Bu notlar açılamadı ve dışarıda bırakıldı: ${names}`,
       },
       exportJson: {
         label: 'Çalışma Alanını JSON olarak dışa aktar',
