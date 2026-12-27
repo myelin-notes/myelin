@@ -2,6 +2,7 @@ import type { PdfPageKey } from '../elements/anchorable-element';
 import {
   DEFAULT_PAGE_FRAME_DISPLAY_NAME,
   PAGE_GAP,
+  PAGE_PADDING,
 } from '../elements/page-frame-constants';
 import { rotateVector } from '../geometry';
 import type { PdfPageOrderEntry, PdfPageSize } from '../pdf-renderer';
@@ -152,7 +153,7 @@ const TRANSLATIONS: { [K in BlockKind]: Translation<K> } = {
         name: str(fields.displayName),
         pageHeight: num(fields.pageHeight),
         layout: fields.pageLayout === 'continuous' ? 'continuous' : 'vertical',
-        margin: num(fields.pageMargin),
+        margin: num(fields.pageMargin, PAGE_PADDING),
         preset: (fields.pagePreset as 'letter' | 'a4' | undefined) ?? null,
         pageNumbers: fields.showPageNumbers === true,
         lineSpacing:

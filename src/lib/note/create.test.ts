@@ -37,6 +37,7 @@ describe('createBlankCanvasFile', () => {
     expect(elements).toHaveLength(1);
     expect(elements[0].type).toBe(ElementType.PAGE_FRAME);
     expect(elements[0].fields).toMatchObject({
+      pageMargin: 48,
       offsetX: 425,
       offsetY: 110,
       scaleX: 1,
