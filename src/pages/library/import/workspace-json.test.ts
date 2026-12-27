@@ -220,6 +220,33 @@ describe('workspace JSON round-trip', () => {
     expect(style.image).toBeUndefined();
   });
 
+  it('leaves nothing behind for a note the converter refuses', async () => {
+    resetRepositoryTestDoubles();
+    const storage = getRepositoryTestStorage();
+    const old = { version: 1, tags: [], elements: [] };
+    for (const name of ['Good', 'Damaged']) {
+      await storage.writeTextFile(
+        `/old/${name}.json`,
+        JSON.stringify({ ...old, name }),
+      );
+    }
+    const repository = createTestRepository();
+    const good = await buildCanvas(repository, () => {});
+    vi.spyOn(repository, 'convertLegacyCanvas')
+      .mockRejectedValueOnce('would-lose-content')
+      .mockResolvedValue(good);
+
+    const result = await importWorkspaceJson({
+      repository,
+      parentId: null,
+      dirPath: '/old',
+    });
+
+    expect(result).toMatchObject({ notesImported: 1, skippedFiles: 1 });
+    const [, files] = await repository.listDirectory(result.rootFolderId);
+    expect(files).toHaveLength(1);
+  });
+
   it('restores folder, media and workspace settings into an existing workspace', async () => {
     resetRepositoryTestDoubles();
     const storage = getRepositoryTestStorage();

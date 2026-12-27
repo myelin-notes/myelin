@@ -113,7 +113,7 @@ function xmlElement(node: JsonNode): Y.XmlElement {
     text.insert(end, child.text, Object.fromEntries(marks));
     end += child.text.length;
   }
-  element.push(children);
+  element.insert(0, children);
   return element;
 }
 

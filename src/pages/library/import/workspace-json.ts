@@ -443,6 +443,8 @@ export async function importWorkspaceJson({
             nodeId: preparedNote.nodeId,
             error,
           });
+          // Left in place it would be a blank note under the name of the one that failed.
+          await repository.deleteNode(preparedNote.nodeId);
         }
       }
 
