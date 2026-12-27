@@ -1,4 +1,5 @@
 use super::{
+    conversion::{self, Conversion},
     document::{self, Canvas},
     media, media_cleanup,
     store::{file_name, now, FileWrite, Store, SyncState},
@@ -19,7 +20,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
+    sync::{atomic::Ordering, Arc},
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_http::reqwest::Method;
@@ -64,6 +65,15 @@ struct Captured {
     /// Why each note left out of this sync could not take part, by ID.
     skipped: BTreeMap<String, String>,
     retry_skipped: bool,
+    /// Where this device keeps its files.
+    media: std::path::PathBuf,
+    conversion: Option<Arc<Conversion>>,
+    /// Notes that this cycle converts, with whatever was pending for them.
+    converted: HashSet<String>,
+    /// Pending edits to notes that another device has converted. They become notes of their own.
+    late: Vec<Value>,
+    /// Canvases that could not be converted, with the reason, by ID.
+    unconverted: BTreeMap<String, String>,
 }
 struct Plan {
     snapshot: Snapshot,
@@ -130,6 +140,7 @@ impl Snapshot {
                 .is_ok_and(|bytes| metadata::is_marker(&bytes)),
             files,
             sync: SyncState {
+                unconverted: BTreeMap::new(),
                 last_remote_sync_at: None,
                 head_revision: head.or(drive_head),
                 file_revisions: revisions,
@@ -354,7 +365,7 @@ fn restore_media_node(manifest: &mut Manifest, hash: &str, node: Node) {
     manifest.restore(hash, node);
 }
 
-fn capture(store: &mut Store) -> Result<Captured, String> {
+fn capture(store: &mut Store, conversion: Option<Arc<Conversion>>) -> Result<Captured, String> {
     if let Some(error) = &store.recovery_error {
         return Err(error.clone());
     }
@@ -404,6 +415,11 @@ fn capture(store: &mut Store) -> Result<Captured, String> {
         operations,
         skipped,
         retry_skipped,
+        media: store.root.join("files"),
+        conversion,
+        converted: HashSet::new(),
+        late: Vec::new(),
+        unconverted: store.sync.unconverted.clone(),
     })
 }
 
@@ -443,6 +459,13 @@ fn replay(manifest: &mut Manifest, local: &Manifest, operations: &[Value]) -> Re
                         continue;
                     };
                     let mut node = node.clone();
+                    // Another device converted the note: its file no longer has the old format.
+                    if let Some(theirs) = manifest.node(&id) {
+                        if conversion::is_legacy(&node) && theirs.is_canvas() {
+                            node.file_type = theirs.file_type.clone();
+                            node.system = theirs.system.clone();
+                        }
+                    }
                     if let Some(parent) = node.parent_id.clone() {
                         if manifest.node(&parent).is_none() {
                             if local.node(&parent).is_none() || manifest.is_deleted(&parent) {
@@ -526,6 +549,13 @@ fn merge_canvases(
             .map(SnapshotFile::read)
             .transpose()?
             .unwrap_or_default();
+        if captured.conversion.is_some()
+            && document::has_canvas_header(&old)
+            && !document::has_canvas_header(&local)
+        {
+            captured.late.push(op.clone());
+            continue;
+        }
         let replace = op["replaceFile"] == true;
         let result = if !replace {
             document::merge(&old, &local)
@@ -552,7 +582,90 @@ fn merge_canvases(
         }
     }
     leave_out(&mut captured.operations, &captured.skipped);
+    captured.operations.retain(|op| !captured.late.contains(op));
     Ok(merged)
+}
+
+/// Converts every canvas `remote` still has in the old format, which is what gets published next.
+/// Only the first device to publish does: the others then find no such canvas any more.
+fn convert_snapshot(
+    captured: &mut Captured,
+    remote: &mut Snapshot,
+    additions: &mut HashMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let Some(run) = captured.conversion.clone() else {
+        return Ok(());
+    };
+    for op in &captured.late {
+        let source = op["nodeId"].as_str().ok_or("Invalid cached note ID")?;
+        let revision = op["queueRevision"]
+            .as_str()
+            .ok_or("Missing queued revision")?;
+        let mut node = captured.snapshot.manifest.nodes[source].clone();
+        node.id = format!("conflict-{revision}");
+        node.name = format!("{} (Recovered edits)", node.name);
+        let parent = node.parent_id.as_deref();
+        if parent.is_some_and(|parent| remote.manifest.node(parent).is_none()) {
+            node.parent_id = None;
+        }
+        let bytes = captured.snapshot.files[source].read()?.into_owned();
+        remote
+            .files
+            .insert(node.id.clone(), SnapshotFile::Loaded(bytes));
+        remote.manifest.nodes.insert(node.id.clone(), node);
+    }
+    let ids: Vec<String> = (remote.manifest.nodes.iter())
+        .filter(|(_, node)| conversion::is_legacy(node))
+        .map(|(id, _)| id.clone())
+        .collect();
+    captured.unconverted.clear();
+    for (done, id) in ids.iter().enumerate() {
+        run.step(done, ids.len())?;
+        let base = (remote.files.get(id)).map(SnapshotFile::read).transpose()?;
+        let mut node = remote.manifest.nodes[id].clone();
+        // Left by an upload that was interrupted between a file and its record.
+        if (base.as_deref()).is_some_and(|bytes| document::load_v1(bytes).is_ok()) {
+            conversion::mark_converted(&mut node, &base.unwrap());
+            remote.manifest.nodes.insert(id.clone(), node);
+            continue;
+        }
+        let media = conversion::MediaReader(|hash: &str| {
+            match remote.files.get(hash).or(captured.snapshot.files.get(hash)) {
+                Some(file) => file.read().ok().map(Cow::into_owned),
+                None => std::fs::read(captured.media.join(format!("{hash}.media"))).ok(),
+            }
+        });
+        let converted = match conversion::convert(base.as_deref(), &[], &media) {
+            Ok(converted) => converted,
+            Err(reason) => {
+                captured.unconverted.insert(id.clone(), reason.into());
+                continue;
+            }
+        };
+        for (hash, bytes) in converted.media {
+            if remote.manifest.node(&hash).is_none() {
+                let media_node = media::node(&hash, bytes.len());
+                additions.insert(format!("files/{}", file_name(&media_node)?), bytes.clone());
+                restore_media_node(&mut remote.manifest, &hash, media_node);
+                remote.files.insert(hash, SnapshotFile::Loaded(bytes));
+            }
+        }
+        conversion::mark_converted(&mut node, &converted.bytes);
+        if node.system.is_none() {
+            let links = document::links(&document::decode(&converted.bytes)?);
+            remote.manifest.set_links(id, links);
+        }
+        additions.insert(
+            format!("files/{}", file_name(&node)?),
+            converted.bytes.clone(),
+        );
+        remote.manifest.nodes.insert(id.clone(), node);
+        remote
+            .files
+            .insert(id.clone(), SnapshotFile::Loaded(converted.bytes));
+        captured.converted.insert(id.clone());
+    }
+    run.step(ids.len(), ids.len())
 }
 
 fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
@@ -714,6 +827,7 @@ fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
             }
         }
     }
+    convert_snapshot(captured, &mut remote, &mut additions)?;
     let mut deletions = Vec::new();
     for (id, node) in &previous.nodes {
         if node.is_file() && remote.manifest.node(id).is_none() {
@@ -825,7 +939,8 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
     store.transaction_active = true;
     let mut skipped = captured.skipped.clone();
     store.outbox.retain(|op| {
-        !captured.operations.iter().any(|old| {
+        let mut done = captured.operations.iter().chain(&captured.late);
+        !done.any(|old| {
             old["queueRevision"] == op["queueRevision"]
                 && old["kind"] == op["kind"]
                 && old["nodeId"] == op["nodeId"]
@@ -1031,10 +1146,11 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                 .iter()
                 .any(|op| op["nodeId"] == *id && op["replaceFile"] == true);
             let pending = remaining.contains(id)
-                || captured
-                    .operations
-                    .iter()
-                    .any(|op| op["kind"] == "push-note" && op["nodeId"] == *id);
+                || !captured.converted.contains(id)
+                    && captured
+                        .operations
+                        .iter()
+                        .any(|op| op["kind"] == "push-note" && op["nodeId"] == *id);
             match pull_canvas(
                 &current,
                 &downloaded,
@@ -1069,6 +1185,9 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             changes.changed.push(id.clone());
             if node.is_canvas() {
                 if canvas_replaced {
+                    if captured.converted.contains(id) {
+                        store.keep_original(id)?;
+                    }
                     store.converted.insert(id.clone());
                     store.sync.document_generations.remove(id);
                 }
@@ -1136,6 +1255,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
     store.sync.document_generations = generations;
     store.sync.link_index_version = link_index_version;
     store.sync.skipped = skipped;
+    store.sync.unconverted = captured.unconverted;
     store.sync.last_remote_sync_at = Some(now());
     store.commit(writes)?;
     changes.wake_remote |= media_cleanup::settle_removed(store, removed_media)?;
@@ -1176,6 +1296,7 @@ impl RepositoryEngine {
         &self,
         app: &AppHandle,
         refresh_auth: bool,
+        conversion: Option<Arc<Conversion>>,
     ) -> Result<(), String> {
         let trace = telemetry::SyncTrace::new();
         let started = std::time::Instant::now();
@@ -1184,7 +1305,7 @@ impl RepositoryEngine {
         // app cannot finish closing before the event for a shutdown-blocking sync is sent.
         let _network = self.network_lock.lock().await;
         drop(waiting);
-        let sync = trace.scope(self.synchronize_traced(app, refresh_auth));
+        let sync = trace.scope(self.synchronize_traced(app, refresh_auth, conversion));
         tokio::pin!(sync);
         // Delayed so the ~300ms no-op check every 30s doesn't flash a syncing state.
         let result = tokio::select! {
@@ -1246,7 +1367,12 @@ impl RepositoryEngine {
         result
     }
 
-    async fn synchronize_traced(&self, app: &AppHandle, refresh_auth: bool) -> Result<(), String> {
+    async fn synchronize_traced(
+        &self,
+        app: &AppHandle,
+        refresh_auth: bool,
+        conversion: Option<Arc<Conversion>>,
+    ) -> Result<(), String> {
         let trace = telemetry::current();
         let Some(mut source) = self.source.lock().await.clone() else {
             return Ok(());
@@ -1268,7 +1394,11 @@ impl RepositoryEngine {
                 set_token(&mut source, token);
             }
             let mut outcome = self
-                .cycle(source.clone(), &RemoteEndpoints::default())
+                .cycle_converting(
+                    source.clone(),
+                    &RemoteEndpoints::default(),
+                    conversion.clone(),
+                )
                 .await;
             if outcome.as_ref().is_err_and(|error| error.contains("(401)")) {
                 trace.add("auth_retry_count", 1);
@@ -1280,7 +1410,7 @@ impl RepositoryEngine {
                 set_token(&mut source, token);
                 drop(auth);
                 outcome = self
-                    .cycle(source.clone(), &RemoteEndpoints::default())
+                    .cycle_converting(source.clone(), &RemoteEndpoints::default(), conversion)
                     .await;
             }
             *self.source.lock().await = Some(source);
@@ -1325,15 +1455,29 @@ impl RepositoryEngine {
         }
     }
 
+    #[cfg(test)]
     pub(super) async fn cycle(
         &self,
         source: RepositorySource,
         endpoints: &RemoteEndpoints,
     ) -> Result<Changes, String> {
+        self.cycle_converting(source, endpoints, None).await
+    }
+
+    /// With `conversion` it also publishes the library in version 1.
+    pub(super) async fn cycle_converting(
+        &self,
+        source: RepositorySource,
+        endpoints: &RemoteEndpoints,
+        conversion: Option<Arc<Conversion>>,
+    ) -> Result<Changes, String> {
         let trace = telemetry::current();
         trace.add("cycle_count", 1);
         let capture_phase = trace.phase("capture");
-        let captured = self.with_store(capture).await?;
+        let run = conversion.clone();
+        let captured = self
+            .with_store(move |store| capture(store, conversion))
+            .await?;
         drop(capture_phase);
         if !trace.fields().contains_key("pending_writes_start") {
             trace.set("pending_writes_start", captured.operations.len() as u64);
@@ -1385,6 +1529,7 @@ impl RepositoryEngine {
                 && unchanged_head
                 && captured.snapshot.sync.sidecars
                 && !captured.retry_skipped
+                && run.is_none()
             {
                 return Ok(Changes::default());
             }
@@ -1399,6 +1544,7 @@ impl RepositoryEngine {
                 && !pending_drive_deletions
                 && captured.snapshot.sync.sidecars
                 && !captured.retry_skipped
+                && run.is_none()
             {
                 return Ok(Changes::default());
             }
@@ -1482,7 +1628,11 @@ impl RepositoryEngine {
             let planning = trace.phase("plan");
             let (captured, mut plan) = tauri::async_runtime::spawn_blocking(move || {
                 let mut captured = captured;
-                let planned = plan(&mut captured, remote)?;
+                let planned = if captured.conversion.is_some() {
+                    conversion::with_large_stack(|| plan(&mut captured, remote))??
+                } else {
+                    plan(&mut captured, remote)?
+                };
                 Ok::<_, String>((captured, planned))
             })
             .await
@@ -1491,6 +1641,9 @@ impl RepositoryEngine {
             trace.add("upload_file_count", plan.additions.len() as u64);
             trace.add("upload_bytes", plan.additions.values().map(|bytes| bytes.len() as u64).sum());
             trace.add("delete_file_count", plan.deletions.len() as u64);
+            if let Some(run) = &run {
+                run.check()?;
+            }
             if !plan.additions.is_empty() || !plan.deletions.is_empty() || pending_drive_deletions {
                 let _upload = trace.phase("upload");
                 upload(&self.cache_dir, &source, endpoints, &mut plan).await?;

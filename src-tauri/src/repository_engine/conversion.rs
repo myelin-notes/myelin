@@ -1,0 +1,288 @@
+//! Turns canvases from before version 1 into version 1.
+use super::{
+    document,
+    store::{self, file_name, FileWrite},
+    Changes, DocumentNotification, Store,
+};
+use crate::repository_metadata::{Node, CANVAS_FILE_TYPE};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use migrate::{output, Legacy, Media, Refused};
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    io,
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+pub(super) const CANCELLED: &str = "Conversion cancelled";
+
+// Text nested to the limit of the format needs more than a pool thread has.
+const STACK_BYTES: usize = 64 << 20;
+
+// The app words these; see `conversionProblems` in the editor's messages.
+const MISSING: &str = "missing";
+const DAMAGED: &str = "damaged";
+const NEWER: &str = "newer";
+const WOULD_LOSE: &str = "would-lose-content";
+const FAILED: &str = "failed";
+
+/// Runs `work` where `convert` has room, and gives its answer or `None` when it panicked.
+pub(super) fn with_large_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, String> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("canvas-conversion".into())
+            .stack_size(STACK_BYTES)
+            .spawn_scoped(scope, work)
+            .map_err(|error| format!("Could not start the conversion: {error}"))?
+            .join()
+            .map_err(|_| FAILED.into())
+    })
+}
+
+/// Reads media by hash; `None` when it is not there.
+pub(super) struct MediaReader<F>(pub F);
+
+impl<F: Fn(&str) -> Option<Vec<u8>>> Media for MediaReader<F> {
+    fn read(&self, digest: &str) -> io::Result<Option<Vec<u8>>> {
+        Ok((self.0)(digest))
+    }
+}
+
+pub(super) struct Converted {
+    pub bytes: Vec<u8>,
+    /// What the old document held inside, by hash. It must be stored before the document.
+    pub media: Vec<(String, Vec<u8>)>,
+}
+
+/// Call it in `with_large_stack`. The error is one of the codes above.
+pub(super) fn convert(
+    base: Option<&[u8]>,
+    updates: &[Vec<u8>],
+    media: &dyn Media,
+) -> Result<Converted, &'static str> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let legacy = Legacy::open(base, updates).map_err(|refused| match refused {
+            Refused::Missing => MISSING,
+            Refused::UnsupportedVersion => NEWER,
+            _ => DAMAGED,
+        })?;
+        let converted = migrate::convert(&legacy, media).map_err(|_| FAILED)?;
+        let validation = output::validate(&legacy, &converted, media);
+        if !output::publishable(validation, &converted.report) {
+            return Err(WOULD_LOSE);
+        }
+        Ok(Converted {
+            bytes: converted.bytes,
+            media: converted.media,
+        })
+    }))
+    .unwrap_or(Err(FAILED))
+}
+
+/// One run over a library, which its caller can follow and cancel.
+pub(super) struct Conversion {
+    cancelled: AtomicBool,
+    progress: Box<dyn Fn(usize, usize) + Send + Sync>,
+}
+
+impl Conversion {
+    pub fn new(progress: impl Fn(usize, usize) + Send + Sync + 'static) -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            progress: Box::new(progress),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
+        Ok(())
+    }
+
+    /// Before each document. The error means the run was cancelled.
+    pub fn step(&self, done: usize, total: usize) -> Result<(), String> {
+        self.check()?;
+        (self.progress)(done, total);
+        Ok(())
+    }
+}
+
+pub(super) fn is_legacy(node: &Node) -> bool {
+    node.is_file() && node.is_canvas() && node.file_type.as_deref() != Some(CANVAS_FILE_TYPE)
+}
+
+/// Makes `node` the record of the version 1 document `bytes`.
+pub(super) fn mark_converted(node: &mut Node, bytes: &[u8]) {
+    node.file_type = Some(CANVAS_FILE_TYPE.into());
+    if node.system_kind() == Some("file-version") {
+        if let Some(system) = &mut node.system {
+            system["sourceFileType"] = json!(CANVAS_FILE_TYPE);
+            system["sourceRevision"] = json!(store::revision(bytes));
+            system["byteLength"] = json!(bytes.len());
+        }
+    }
+}
+
+struct Pending {
+    id: String,
+    base: Option<Vec<u8>>,
+    updates: Vec<Vec<u8>>,
+}
+
+fn pending(store: &Store, id: &str) -> Result<Option<Pending>, String> {
+    let Some(node) = store.manifest.file(id).filter(|node| is_legacy(node)) else {
+        return Ok(None);
+    };
+    let (base, updates) = store.stored_canvas(node)?;
+    Ok(Some(Pending {
+        id: id.into(),
+        base,
+        updates,
+    }))
+}
+
+fn finish(
+    store: &mut Store,
+    source: &Pending,
+    result: Result<Converted, &'static str>,
+    changes: &mut Changes,
+) -> Result<(), String> {
+    let id = &source.id;
+    // Edited or deleted meanwhile: it is still legacy, and the next run finds it.
+    let unchanged = pending(store, id)?
+        .is_some_and(|now| now.base == source.base && now.updates == source.updates);
+    if !unchanged {
+        return Ok(());
+    }
+    let converted = match result {
+        Ok(converted) => converted,
+        Err(reason) => {
+            store.sync.unconverted.insert(id.clone(), reason.into());
+            return store.commit(Vec::new());
+        }
+    };
+    store.keep_original(id)?;
+    store.transaction_active = true;
+    for (hash, bytes) in &converted.media {
+        store.stage_media(hash, bytes)?;
+    }
+    let links = document::links(&document::decode(&converted.bytes)?);
+    let node = store
+        .manifest
+        .node_mut(id)
+        .ok_or("Unknown repository node")?;
+    mark_converted(node, &converted.bytes);
+    let write = FileWrite {
+        name: file_name(node)?,
+        bytes: Some(STANDARD.encode(&converted.bytes)),
+    };
+    if node.system.is_none() {
+        store.manifest.set_links(id, links);
+    }
+    store.mark_node(id);
+    store.documents.remove(id);
+    store.converted.insert(id.clone());
+    store.sync.unconverted.remove(id);
+    let generation = uuid::Uuid::new_v4().to_string();
+    store
+        .sync
+        .document_generations
+        .insert(id.clone(), generation.clone());
+    store.commit(vec![write])?;
+    changes.changed.push(id.clone());
+    changes.documents.push(DocumentNotification {
+        node_id: id.clone(),
+        bytes: Vec::new(),
+        source_session: None,
+        origin: "repository".into(),
+        generation,
+        replacement: true,
+    });
+    Ok(())
+}
+
+impl super::RepositoryEngine {
+    /// Converts a library that is only on this device, one note at a time, so an interrupted run
+    /// leaves every note whole and the next run goes on from there.
+    pub(super) async fn convert_local(
+        &self,
+        run: std::sync::Arc<Conversion>,
+    ) -> Result<Changes, String> {
+        let _network = self.network_lock.lock().await;
+        let ids: Vec<String> = self
+            .with_store(|store| {
+                let nodes = store.manifest.nodes.iter();
+                Ok(nodes
+                    .filter(|(_, node)| is_legacy(node))
+                    .map(|(id, _)| id.clone())
+                    .collect())
+            })
+            .await?;
+        let mut changes = Changes::default();
+        for (done, id) in ids.iter().enumerate() {
+            run.step(done, ids.len())?;
+            let note = id.clone();
+            let Some(source) = self.with_store(move |store| pending(store, &note)).await? else {
+                continue;
+            };
+            let store = self.store.clone();
+            let (source, result) = tauri::async_runtime::spawn_blocking(move || {
+                let media = MediaReader(|hash: &str| store.lock().ok()?.read_media(hash));
+                let result =
+                    with_large_stack(|| convert(source.base.as_deref(), &source.updates, &media));
+                (source, result)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            let result = result?;
+            let found = self
+                .with_store(move |store| {
+                    let mut changes = Changes::default();
+                    finish(store, &source, result, &mut changes)?;
+                    Ok(changes)
+                })
+                .await?;
+            changes.changed.extend(found.changed);
+            changes.documents.extend(found.documents);
+        }
+        run.step(ids.len(), ids.len())?;
+        Ok(changes)
+    }
+
+    /// Converts a canvas that is not in the library, such as one in an old export.
+    pub(super) async fn convert_canvas(&self, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        let store = self.store.clone();
+        let converted = tauri::async_runtime::spawn_blocking(move || {
+            let media = MediaReader(|hash: &str| store.lock().ok()?.read_media(hash));
+            with_large_stack(|| convert(Some(&bytes), &[], &media))
+        })
+        .await
+        .map_err(|error| error.to_string())??
+        .map_err(str::to_owned)?;
+        self.with_store(move |store| {
+            for (_, bytes) in &converted.media {
+                store.put_media(bytes)?;
+            }
+            Ok(converted.bytes)
+        })
+        .await
+    }
+}
+
+/// Notes the last conversion had to leave as they were, with the reason. Versions count as their note's.
+pub(super) fn unconverted_notes(store: &Store) -> BTreeMap<String, String> {
+    let unconverted = store.sync.unconverted.iter();
+    unconverted
+        .filter(|(id, _)| {
+            let node = store.manifest.file(id);
+            node.is_some_and(|node| is_legacy(node) && node.system.is_none())
+        })
+        .map(|(id, reason)| (id.clone(), reason.clone()))
+        .collect()
+}

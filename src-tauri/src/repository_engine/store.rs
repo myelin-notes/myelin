@@ -37,7 +37,13 @@ pub(super) struct SyncState {
     /// Notes the last sync left alone on both sides, with the reason, by ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skipped: BTreeMap<String, String>,
+    /// Canvases the last conversion had to leave in the old format, with the reason, by ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unconverted: BTreeMap<String, String>,
 }
+
+/// Where conversion puts the canvases it replaced.
+const ORIGINALS: &str = ".before-version-1";
 
 /// Bump when `document::links` changes, so stored links are rebuilt on the next open.
 const LINK_INDEX_VERSION: u32 = 1;
@@ -554,6 +560,54 @@ impl Store {
         Ok(bytes)
     }
 
+    /// A canvas as it is on disk: its file, if there is one, and the edits not yet folded into it.
+    pub fn stored_canvas(&self, node: &Node) -> Result<(Option<Vec<u8>>, Vec<Vec<u8>>), String> {
+        let path = self.root.join("files").join(file_name(node)?);
+        reject_symlink(&path)?;
+        let base = match fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io(error)),
+        };
+        let directory = self.root.join(".native-updates").join(&node.id);
+        reject_symlink(&self.root.join(".native-updates"))?;
+        reject_symlink(&directory)?;
+        let mut updates = BTreeMap::new();
+        if directory.exists() {
+            for entry in fs::read_dir(directory).map_err(io)? {
+                let path = entry.map_err(io)?.path();
+                if path.extension().is_some_and(|kind| kind == "update") {
+                    reject_symlink(&path)?;
+                    updates.insert(path.clone(), fs::read(&path).map_err(io)?);
+                }
+            }
+        }
+        // Edits of a note that has no file yet are the whole note.
+        let base = base.or_else(|| (!updates.is_empty()).then(Vec::new));
+        Ok((base, updates.into_values().collect()))
+    }
+
+    /// Puts a canvas aside before conversion replaces it. A copy from an earlier run stays, since
+    /// it is the older one.
+    pub fn keep_original(&self, id: &str) -> Result<(), String> {
+        let node = self.manifest.file(id).ok_or("Unknown repository node")?;
+        let directory = self.root.join(ORIGINALS);
+        let path = directory.join(file_name(node)?);
+        reject_symlink(&directory)?;
+        if path.exists() {
+            return Ok(());
+        }
+        let (Some(base), updates) = self.stored_canvas(node)? else {
+            return Ok(());
+        };
+        let mut canvas = document::decode(&base)?;
+        for update in &updates {
+            document::apply(&mut canvas, update)?;
+        }
+        fs::create_dir_all(&directory).map_err(io)?;
+        atomic_write(&path, &document::bytes(&canvas))
+    }
+
     /// `None` when this device does not have it.
     pub fn media_path(&self, hash: &str) -> Option<PathBuf> {
         let path = self
@@ -581,7 +635,7 @@ impl Store {
         Ok(hash)
     }
 
-    fn stage_media(&mut self, hash: &str, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn stage_media(&mut self, hash: &str, bytes: &[u8]) -> Result<(), String> {
         let node = media::node(hash, bytes.len());
         let path = self.root.join("files").join(file_name(&node)?);
         if !path.exists() {

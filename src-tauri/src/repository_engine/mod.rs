@@ -1,3 +1,4 @@
+mod conversion;
 mod document;
 mod flags;
 mod live;
@@ -632,7 +633,7 @@ impl RepositoryEngine {
                     _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
                 }
                 if engine.references.load(Ordering::SeqCst) != 0 {
-                    let result = engine.synchronize(&app, true).await;
+                    let result = engine.synchronize(&app, true, None).await;
                     engine.report_background_error(&app, "Background sync failed", &result);
                 }
             }
@@ -1179,7 +1180,7 @@ pub async fn repository_open(
         })
         .await?;
     if !has_local_state {
-        let result = engine.synchronize(&app, false).await;
+        let result = engine.synchronize(&app, false, None).await;
         engine.report_background_error(&app, "Background sync failed", &result);
     }
     RepositoryEngine::schedule(&engine, &app);
@@ -1304,7 +1305,11 @@ pub async fn repository_sync(
     manager: tauri::State<'_, RepositoryManager>,
     handle: String,
 ) -> Result<(), String> {
-    manager.engine(&handle).await?.synchronize(&app, true).await
+    manager
+        .engine(&handle)
+        .await?
+        .synchronize(&app, true, None)
+        .await
 }
 
 #[tauri::command]
@@ -1386,14 +1391,7 @@ pub(crate) async fn live_state_message(
     engine.state_message(node_id).await
 }
 
-/// Stores the raw request body as media of the repository named in `x-repository-handle`, durable
-/// on return, and returns its hash.
-#[tauri::command]
-pub async fn repository_store_media(
-    app: AppHandle,
-    manager: tauri::State<'_, RepositoryManager>,
-    request: tauri::ipc::Request<'_>,
-) -> Result<String, String> {
+fn raw_request<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<(&'a str, Vec<u8>), String> {
     let handle = request
         .headers()
         .get("x-repository-handle")
@@ -1406,15 +1404,41 @@ pub async fn repository_store_media(
             .iter()
             .map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
             .collect::<Option<_>>()
-            .ok_or("Invalid media bytes")?,
-        _ => return Err("Expected raw media bytes".into()),
+            .ok_or("Invalid bytes")?,
+        _ => return Err("Expected raw bytes".into()),
     };
+    Ok((handle, bytes))
+}
+
+/// Stores the raw request body as media of the repository named in `x-repository-handle`, durable
+/// on return, and returns its hash.
+#[tauri::command]
+pub async fn repository_store_media(
+    app: AppHandle,
+    manager: tauri::State<'_, RepositoryManager>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
+    let (handle, bytes) = raw_request(&request)?;
     let engine = manager.engine(handle).await?;
     let hash = engine
         .with_store(move |store| store.put_media(&bytes))
         .await?;
     let _ = app.emit("repository-status", engine.status().await);
     Ok(hash)
+}
+
+/// Turns the raw request body, a canvas from before version 1, into a version 1 canvas. The media it
+/// had inside is durable on return.
+#[tauri::command]
+pub async fn repository_convert_canvas(
+    manager: tauri::State<'_, RepositoryManager>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let (handle, bytes) = raw_request(&request)?;
+    let engine = manager.engine(handle).await?;
+    Ok(tauri::ipc::Response::new(
+        engine.convert_canvas(bytes).await?,
+    ))
 }
 
 /// The media's bytes, empty when this device does not have it.

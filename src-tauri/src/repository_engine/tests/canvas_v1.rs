@@ -569,3 +569,109 @@ async fn a_live_peer_without_version_1_cannot_change_a_converted_note_or_the_rev
     // Presence is for the webview.
     assert!(engine.receive("new", b"\x02{}").await.unwrap().is_none());
 }
+
+fn run() -> Arc<conversion::Conversion> {
+    Arc::new(conversion::Conversion::new(|_, _| {}))
+}
+
+/// One text box, as Tauri stored it before version 1.
+fn legacy_note() -> Vec<u8> {
+    let doc = yrs::Doc::with_client_id(1);
+    let elements = doc.get_or_insert_array("elements");
+    let fields = yrs::Any::from_json(
+        r##"{"type":1,"uuid":"6f0d1f6e-3a5c-4b1e-9a51-0c2f6f1b7d11","offsetX":10,"offsetY":20,
+        "scaleX":1,"scaleY":1,"text":"old words","color":"#000000","fontSize":16,
+        "fontFamily":"sans-serif","boxWidth":200,"boxHeight":0}"##,
+    );
+    let yrs::Any::Map(fields) = fields.unwrap() else {
+        unreachable!()
+    };
+    let mut txn = doc.transact_mut();
+    let element = elements.push_back(&mut txn, yrs::MapPrelim::default());
+    for (key, value) in fields.iter() {
+        element.insert(&mut txn, key.as_str(), value.clone());
+    }
+    txn.encode_state_as_update_v1(&yrs::StateVector::default())
+}
+
+fn legacy_library() -> Value {
+    let mut manifest = manifest_with("canvas", "mcanvas");
+    manifest["nodes"]["broken"] = node("broken", "mcanvas");
+    manifest
+}
+
+#[tokio::test]
+async fn converting_a_local_library_keeps_the_originals_and_names_what_it_refuses() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "canvas", "mcanvas", legacy_note()).await;
+    seed(&engine, "broken", "mcanvas", legacy_note()).await;
+    let broken = directory.0.join("data/files/broken.myelin");
+    fs::write(&broken, b"not a canvas").unwrap();
+
+    engine.convert_local(run()).await.unwrap();
+
+    let converted = stored_file(&directory, "canvas.myelin");
+    let text = |bytes: &[u8]| myelin_core::extract::search_text(&v1(bytes));
+    assert!(text(&converted).contains("old words"));
+    assert!(directory
+        .0
+        .join("data/.before-version-1/canvas.myelin")
+        .exists());
+    assert_eq!(fs::read(&broken).unwrap(), b"not a canvas");
+    let reopened = directory.engine(false);
+    let store = reopened.store.lock().unwrap();
+    let kind = |id: &str| store.manifest.nodes[id].file_type.clone().unwrap();
+    assert_eq!(kind("canvas"), "myelin");
+    assert_eq!(kind("broken"), "mcanvas");
+    let unconverted = conversion::unconverted_notes(&store);
+    assert_eq!(unconverted.keys().collect::<Vec<_>>(), ["broken"]);
+}
+
+#[tokio::test]
+async fn the_first_device_to_publish_converts_a_synced_library_for_all() {
+    let files = ["canvas", "broken"].map(|id| (id.to_owned(), legacy_note()));
+    let (state, server) = github(legacy_library(), HashMap::from(files)).await;
+    let (first, second) = (TestDirectory::new(), TestDirectory::new());
+    let (one, two) = (first.engine(true), second.engine(true));
+    sync(&one, &server).await;
+    sync(&two, &server).await;
+
+    let convert = |engine: Arc<RepositoryEngine>| {
+        let endpoints = server.endpoints.clone();
+        async move {
+            engine
+                .cycle_converting(github_source(), &endpoints, Some(run()))
+                .await
+                .unwrap()
+        }
+    };
+    convert(one).await;
+    let published = state.lock().unwrap().files["canvas"].clone();
+    v1(&published);
+    convert(two.clone()).await;
+
+    assert_eq!(state.lock().unwrap().files["canvas"], published);
+    assert_eq!(stored_file(&second, "canvas.myelin"), published);
+}
+
+#[tokio::test]
+async fn a_cancelled_conversion_publishes_nothing() {
+    let stored = legacy_note();
+    let files = HashMap::from([("canvas".to_owned(), stored.clone())]);
+    let (state, server) = github(manifest_with("canvas", "mcanvas"), files).await;
+    let directory = TestDirectory::new();
+    let engine = directory.engine(true);
+    sync(&engine, &server).await;
+    let before = stored_file(&directory, "canvas.myelin");
+    let cancelled = run();
+    cancelled.cancel();
+
+    let result = engine
+        .cycle_converting(github_source(), &server.endpoints, Some(cancelled))
+        .await;
+
+    assert_eq!(result.err().as_deref(), Some(conversion::CANCELLED));
+    assert_eq!(state.lock().unwrap().files["canvas"], stored);
+    assert_eq!(stored_file(&directory, "canvas.myelin"), before);
+}
