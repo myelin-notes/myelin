@@ -12,8 +12,8 @@ members = ["canvas-wasm"]
 
 # One revision for the app and for the webview's copy of core.
 [workspace.dependencies]
-myelin-core = { git = "ssh://git@github.com/myelin-notes/myelin-rs.git", rev = "e5922659f7ff720fc87561eaf6d8e4bac5ca39c4" }
-migrate = { git = "ssh://git@github.com/myelin-notes/myelin-rs.git", rev = "e5922659f7ff720fc87561eaf6d8e4bac5ca39c4" }
+myelin-core = { git = "https://github.com/myelin-notes/myelin-rs.git", rev = "e5922659f7ff720fc87561eaf6d8e4bac5ca39c4" }
+migrate = { git = "https://github.com/myelin-notes/myelin-rs.git", rev = "e5922659f7ff720fc87561eaf6d8e4bac5ca39c4" }
 
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary

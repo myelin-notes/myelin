@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds myelin-core for web views from the revision that src-tauri/Cargo.lock pins. The result is
-// committed, because the website is built where neither Rust nor myelin-rs is available.
+// committed, because the website is built where Rust is not available.
 // Does nothing when it is up to date. With --check, fails instead of building.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

@@ -49,11 +49,6 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
-      - name: Prepare the canvas core
-        uses: ./.github/actions/canvas-core
-        with:
-          deploy-key: ${{ secrets.MYELIN_RS_DEPLOY_KEY }}
-
       - name: Check that the committed canvas core is current
         run: yarn build:canvas --check
 
@@ -117,11 +112,6 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
-
-      - name: Prepare the canvas core
-        uses: ./.github/actions/canvas-core
-        with:
-          deploy-key: ${{ secrets.MYELIN_RS_DEPLOY_KEY }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -317,11 +307,6 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
 
-      - name: Prepare the canvas core
-        uses: ./.github/actions/canvas-core
-        with:
-          deploy-key: ${{ secrets.MYELIN_RS_DEPLOY_KEY }}
-
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
@@ -498,11 +483,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
-
-      - name: Prepare the canvas core
-        uses: ./.github/actions/canvas-core
-        with:
-          deploy-key: ${{ secrets.MYELIN_RS_DEPLOY_KEY }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
