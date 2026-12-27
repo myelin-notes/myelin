@@ -1,10 +1,9 @@
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasViewport } from '../../canvas-viewport';
+import type { ElementRecord } from '../../element-record';
 import type { Vector2 } from '../../geometry';
-import { YElementRecord } from '../../y-element-record';
-import { YDocManager } from '../../ydoc-manager';
-import { ElementType } from '../element-type';
+import { testStore } from '../../test/canvas-document';
 import { AudioElement } from './element';
 
 const render = vi.hoisted(() => vi.fn());
@@ -58,62 +57,36 @@ it('passes long recordings to React without enumerable byte properties', () => {
   expect(buffer).toBe(element.audioData!.buffer);
 });
 
-describe('AudioElement ownership', () => {
-  it('includes the local peer as creator when created locally', () => {
-    const element = new AudioElement('audio-1', 'peer-a');
-
-    expect(element.initialFields().creatorPeerId).toBe('peer-a');
-  });
-
-  it('loads the creator peer from synced state', () => {
-    const ydoc = new YDocManager();
-    const yMap = ydoc.createElementMap(ElementType.AUDIO, 'audio-1', {
-      creatorPeerId: 'peer-a',
+describe('AudioElement peers', () => {
+  /** A finished recording by peer-a, on the canvas of `peer`. */
+  function openAs(peer: string, claimedBy = '') {
+    const { document, store } = testStore();
+    const recording = store.addElement(
+      (uuid) => new AudioElement(uuid, 'peer-a'),
+    );
+    recording.record?.write({
+      audioData: new Uint8Array([1]),
+      mimeType: 'audio/webm',
+      transcribingPeerId: claimedBy,
     });
-    const element = new AudioElement('audio-1', 'peer-b');
-
-    element.bindRecord(new YElementRecord(yMap));
-
-    expect(element.creatorPeerId).toBe('peer-a');
-  });
-});
-
-describe('AudioElement transcription claims', () => {
-  function bindElement(localPeerId: string, props: Record<string, unknown>) {
-    const ydoc = new YDocManager();
-    const yMap = ydoc.createElementMap(ElementType.AUDIO, 'audio-1', props);
-    const element = new AudioElement('audio-1', localPeerId);
-    element.bindRecord(new YElementRecord(yMap));
-    return { element, yMap };
+    const element = new AudioElement(recording.uuid, peer);
+    element.bindRecord(document.record(recording.uuid) as ElementRecord);
+    return element;
   }
 
-  it('writes the local peer id to the shared claim field', () => {
-    const { element, yMap } = bindElement('peer-a', {});
-
-    element.claimTranscription();
-
-    expect(element.transcribingPeerId).toBe('peer-a');
-    expect(yMap.get('transcribingPeerId')).toBe('peer-a');
+  it('keeps who made the recording', () => {
+    expect(openAs('peer-b').creatorPeerId).toBe('peer-a');
   });
 
-  it('releases only its own claim', () => {
-    const { element, yMap } = bindElement('peer-b', {
-      transcribingPeerId: 'peer-a',
-    });
+  it('claims a transcription, and releases only its own claim', () => {
+    const other = openAs('peer-b', 'peer-a');
+    expect(other.transcribingPeerId).toBe('peer-a');
+    other.releaseTranscriptionClaim();
+    expect(other.record?.get('transcribingPeerId')).toBe('peer-a');
 
-    element.releaseTranscriptionClaim();
-    expect(yMap.get('transcribingPeerId')).toBe('peer-a');
-
-    element.claimTranscription();
-    element.releaseTranscriptionClaim();
-    expect(yMap.get('transcribingPeerId')).toBe('');
-  });
-
-  it('loads a synced claim from the YMap', () => {
-    const { element } = bindElement('peer-b', {
-      transcribingPeerId: 'peer-a',
-    });
-
-    expect(element.transcribingPeerId).toBe('peer-a');
+    other.claimTranscription();
+    expect(other.record?.get('transcribingPeerId')).toBe('peer-b');
+    other.releaseTranscriptionClaim();
+    expect(other.record?.get('transcribingPeerId')).toBe('');
   });
 });

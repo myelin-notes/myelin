@@ -1,14 +1,15 @@
 import type { Node as PMNode } from 'prosemirror-model';
 import { EditorState, type Transaction } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import type { DrawableCanvas } from '../drawable-canvas';
 import type { AnchorableElement } from '../elements/anchorable-element';
 import { getElementDescriptor } from '../elements/element-descriptors';
 import { ElementType } from '../elements/element-type';
 import { InkElement } from '../elements/ink-element';
-import { PageFrameElement } from '../elements/page-frame-element';
+import { PAGE_GAP, PageFrameElement } from '../elements/page-frame-element';
 import { ShapeElement } from '../elements/shape-element';
+import { pageContainsPoint } from '../page-frame/anchoring';
 import { anchorGapsKey, anchorGapsPlugin } from '../page-frame/pm/anchoring';
 import type { PageFrameEditorState } from '../page-frame/pm/editor-state';
 import { schema } from '../page-frame/pm/schema';
@@ -323,7 +324,7 @@ it('puts a deleted element back with its text, though the text moved meanwhile',
   const note = new Note(null);
   note.write(...five());
   const shape = note.shape(100, 90);
-  note.element(shape).setMakesSpace(false);
+  note.element(shape).record?.write({ makesSpace: false });
   note.anchoring.attach(note.element(shape), note.frame);
   note.document.endStep();
   const other = new Note(note.document.encode());
@@ -337,4 +338,104 @@ it('puts a deleted element back with its text, though the text moved meanwhile',
   note.store.undo();
   note.anchoring.refresh();
   expect(note.top(shape)).toBeCloseTo(top + LINE);
+});
+
+it('hangs what is dropped above the text on its first line, not on its end', () => {
+  const note = new Note(null);
+  note.write(...five());
+  const shape = note.shape(100, 150);
+  note.anchoring.attach(note.element(shape), note.frame);
+  note.drag(shape, 0, 10 - note.top(shape));
+  expect(note.gaps).toHaveLength(1);
+  expect(note.gaps[0].block).toBe(0);
+  expect(note.top(shape)).toBeGreaterThanOrEqual(TOP);
+});
+
+it('opens a gap before a line, not between it and what ends it', () => {
+  const note = new Note(null);
+  const figure = schema.nodes.figure.create(
+    { src: 'https://a.b/c.png' },
+    schema.text('caption'),
+  );
+  note.write(p('one'), p('two'), figure, p('four'));
+  const gapAt = (position: number) => {
+    const shape = note.shape(100, 300);
+    note.anchoring.attachAtPosition(
+      note.element(shape),
+      note.frame,
+      position,
+      true,
+    );
+    const { pos } = (anchorGapsKey.getState(note.state) ?? [])[0];
+    note.store.deleteElements([note.element(shape)]);
+    note.anchoring.refresh();
+    return pos;
+  };
+  // The end of "one" gives the start of "two"; anywhere in the figure, the place above its image.
+  expect(gapAt(4)).toBe(6);
+  expect(gapAt(10)).toBe(10);
+  expect(gapAt(14)).toBe(10);
+});
+
+it('attaches a pasted image where the cursor was, though text came above it meanwhile', () => {
+  const note = new Note(null);
+  note.write(...five());
+  const target = note.anchoring.pasteTarget(note.frame, 7);
+  note.insert(0, p('new'));
+  expect(target.position()).toBe(12);
+  const image = note.shape(0, 0);
+  note.anchoring.attachAtPosition(
+    note.element(image),
+    note.frame,
+    target.position(),
+    true,
+  );
+  expect(note.gaps[0].block).toBe(2);
+  expect(note.top(image)).toBeCloseTo(TOP + 2 * LINE, 0);
+});
+
+it('attaches ink at its start or else its end, to the topmost page', () => {
+  const { store, anchoring } = new Note(null);
+  const frame = () => store.addElement((uuid) => new PageFrameElement(uuid));
+  const [top, end] = [frame(), frame()];
+  end.setOffset(2000, 0);
+  const attach = vi.spyOn(anchoring, 'attach').mockReturnValue(true);
+  const line = (...points: [number, number][]) => {
+    const ink = new InkElement('ink');
+    anchoring.autoAnchorStroke(
+      ink,
+      points.map(([x, y]) => ({ x, y })),
+    );
+    return ink;
+  };
+  const crossing = line([10, 20], [2010, 20]);
+  expect(attach).toHaveBeenLastCalledWith(crossing, top, { x: 10, y: 20 });
+  const ending = line([-100, -100], [2010, 20]);
+  expect(attach).toHaveBeenLastCalledWith(ending, end, { x: 2010, y: 20 });
+  attach.mockClear();
+  line([-100, 20], [1000, 20]);
+  expect(attach).not.toHaveBeenCalled();
+});
+
+it('does not attach again what moves along with its page', () => {
+  const note = new Note(null);
+  note.write(...five());
+  const ink = note.element(note.draw(60, 98));
+  const attach = vi.spyOn(note.anchoring, 'attach').mockReturnValue(true);
+  note.anchoring.finishTransform([note.frame, ink]);
+  expect(attach).not.toHaveBeenCalled();
+  note.anchoring.finishTransform([ink]);
+  expect(attach).toHaveBeenCalledOnce();
+});
+
+it('leaves the space between pages out, in every layout', () => {
+  const frame = new PageFrameElement('frame');
+  frame.numPages = 2;
+  const inside = (y: number) => pageContainsPoint(frame, { x: 20, y });
+  expect(inside(-10)).toBe(false);
+  expect(inside(frame.pageHeight + PAGE_GAP / 2)).toBe(false);
+  expect(inside(frame.pageHeight + PAGE_GAP + 20)).toBe(true);
+  frame.setPageLayout('continuous');
+  frame.setMeasuredContentHeight(2000);
+  expect(inside(1500)).toBe(true);
 });

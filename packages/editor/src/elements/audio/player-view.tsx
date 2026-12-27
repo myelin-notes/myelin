@@ -364,7 +364,7 @@ export function AudioPlayerView({
   );
 
   // Drop the player bound to the previous blob when a new one arrives
-  // (re-recording or a remote Yjs update), and on unmount.
+  // (re-recording or a remote edit), and on unmount.
   useEffect(() => {
     if (!audioBuffer) {
       return;

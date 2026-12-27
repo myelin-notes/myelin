@@ -48,7 +48,7 @@ type ControllerDrawableCanvasRef = RefObject<DrawableCanvas | null>;
 
 interface MockNoteSession {
   id: VFSNodeId;
-  ydoc: { kind: string };
+  document: { id: string };
   subscribeStatus: (
     listener: (status: NoteSessionStatus) => void,
   ) => () => void;
@@ -71,7 +71,7 @@ function createDeferred<T>() {
 function createSession(id: VFSNodeId): MockNoteSession {
   return {
     id,
-    ydoc: { kind: `ydoc:${id}` },
+    document: { id },
     subscribeStatus: vi.fn((listener) => {
       listener({
         phase: 'idle',

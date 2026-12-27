@@ -6,8 +6,6 @@ import {
 } from 'lucide-react';
 import type { Node as ProseMirrorNode } from 'prosemirror-model';
 import { Selection } from 'prosemirror-state';
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
-import type * as Y from 'yjs';
 import { trackEvent } from '@myelin/shared/analytics';
 import type { CanvasDocument } from '../canvas-core/document';
 import { PageBinding } from '../canvas-core/page/binding';
@@ -21,10 +19,6 @@ import type {
   ExportTarget,
 } from '../export/export-controller';
 import { getMessages } from '../i18n';
-import {
-  CONTENT_FORMAT_KEY,
-  PAGE_FRAME_CONTENT_FORMAT,
-} from '../page-frame/content-format';
 import {
   DEFAULT_LINE_SPACING,
   type LineSpacing,
@@ -43,7 +37,6 @@ import {
 } from '../page-frame/pm/embed/renderer';
 import type { ResolveNoteLink as NoteLinkResolver } from '../page-frame/pm/markdown/note-links';
 import type { PageGeometry } from '../page-frame/pm/pagination/core';
-import { schema } from '../page-frame/pm/schema';
 import { renderPageFrameThumbnail } from '../page-frame/thumbnail/render';
 import {
   type PdfExportOverlayElement,
@@ -51,7 +44,6 @@ import {
 } from '../pdf-element-export';
 import { getPlatform } from '../platform';
 import { UserPrefs } from '../user-prefs';
-import type { YDocManager } from '../ydoc-manager';
 import type {
   CanvasElementContext,
   CanvasUiServices,
@@ -129,8 +121,6 @@ export class PageFrameElement
     oldName: string,
   ) => void;
 
-  /** Set externally by DrawableCanvas after binding to Y.Doc. */
-  private _yXmlFragment: Y.XmlFragment | null = null;
   private _document: CanvasDocument | null = null;
   public pmEditor: PageFrameEditorState | null = null;
 
@@ -238,19 +228,7 @@ export class PageFrameElement
       pagePreset: this._pagePreset,
       showPageNumbers: this._showPageNumbers,
       lineSpacing: this._lineSpacing,
-      [CONTENT_FORMAT_KEY]: PAGE_FRAME_CONTENT_FORMAT,
     };
-  }
-
-  /** Bind Yjs shared types. Must be called after bindToYMap. */
-  private bindYProseMirror(yXmlFragment: Y.XmlFragment): void {
-    this._yXmlFragment = yXmlFragment;
-    this.pmEditor = new PageFrameEditorState(
-      yXmlFragment,
-      this._noteLinkResolver,
-      this._mediaResolver,
-      this._uiServices?.ensureCodeOutputCard,
-    );
   }
 
   public override bindDocument(document: CanvasDocument): void {
@@ -265,10 +243,6 @@ export class PageFrameElement
           : ((await resolve?.(src)) ?? null),
       this._uiServices?.ensureCodeOutputCard,
     );
-  }
-
-  public get yXmlFragment(): Y.XmlFragment | null {
-    return this._yXmlFragment;
   }
 
   public override bindRecord(record: ElementRecord): void {
@@ -472,10 +446,6 @@ export class PageFrameElement
     return true;
   }
 
-  public override bindSharedYState(ydoc: YDocManager): void {
-    this.bindYProseMirror(ydoc.getXmlFragment(this.uuid));
-  }
-
   public override enterEditMode(
     canvas: DrawableCanvas,
     screenX?: number,
@@ -587,7 +557,6 @@ export class PageFrameElement
     this.pmEditor?.setEditable(false);
     this.pmEditor?.blur();
     this._document?.endStep();
-    // Yjs UndoManager captures PM changes automatically — no snapshot needed
   }
 
   public getMenuItems(): ChromeMenuItem[] {
@@ -778,20 +747,13 @@ export class PageFrameElement
   protected draw2D(_ctx: CanvasRenderingContext2D, _deltaTime: number): void {}
 
   // Prefer the live editor doc: the view is created eagerly for every frame and reflects in-flight
-  // edits. Otherwise convert the Y.XmlFragment with the same helper the editor uses.
+  // edits.
   public getCurrentDoc(): ProseMirrorNode | null {
     const liveDoc = this.pmEditor?.view?.state.doc;
     if (liveDoc) {
       return liveDoc;
     }
-    if (this._document) {
-      return this._document.page(this.uuid).doc;
-    }
-    const fragment = this._yXmlFragment;
-    if (!fragment || fragment.length === 0) {
-      return null;
-    }
-    return yXmlFragmentToProseMirrorRootNode(fragment, schema);
+    return this._document?.page(this.uuid).doc ?? null;
   }
 
   public getCanvasSearchContent(): CanvasSearchContent | null {

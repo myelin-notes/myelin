@@ -493,7 +493,6 @@ describe('MCP element write tools', () => {
     await withMcpNote(repository, noteId, ({ document }) => {
       const element = findElement(document, label.element.id);
       expect(element.get('pageAnchor')).toEqual({
-        kind: 'stored',
         frameId: pdf.element.id,
         page: 1,
       });

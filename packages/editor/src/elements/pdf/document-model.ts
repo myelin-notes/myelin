@@ -164,20 +164,6 @@ export class PdfDocumentModel {
     return true;
   }
 
-  /** Returns the id of the blank page at `position`, or null if it isn't one. */
-  public ensureBlankPageId(position: number): string | null {
-    const nextOrder = this.pageEntries;
-    const entry = nextOrder[position];
-    if (entry?.kind !== 'blank') {
-      return null;
-    }
-    if (!entry.id) {
-      entry.id = crypto.randomUUID();
-      this.setCustomPageOrder(nextOrder);
-    }
-    return entry.id;
-  }
-
   public deletePage(position: number): boolean {
     const layout = this.layout;
     if (layout.pages.length <= 1) {

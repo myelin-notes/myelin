@@ -6,7 +6,6 @@ import type { ElementRecord } from '../../element-record';
 import { I18nProvider } from '../../i18n';
 import type { TranscriptSegment } from '../../platform/types';
 import type { LivePeer, LivePeersSnapshot } from '../../sync/live/peers';
-import { ASYNC_RESULT_ORIGIN } from '../../ydoc-manager';
 import { AnchorableElement } from '../anchorable-element';
 import type { CanvasElementContext } from '../canvas-element-context';
 import type {
@@ -223,12 +222,7 @@ export class AudioElement
       return;
     }
     this._transcribingPeerId = this._localPeerId;
-    // Like the transcript itself, claim writes arrive outside any user edit
-    // and must not enter the undo stack.
-    this.writeFields(
-      { transcribingPeerId: this._localPeerId },
-      ASYNC_RESULT_ORIGIN,
-    );
+    this.writeFields({ transcribingPeerId: this._localPeerId });
     this.render();
   }
 
@@ -243,7 +237,7 @@ export class AudioElement
       return;
     }
     this._transcribingPeerId = '';
-    this.writeFields({ transcribingPeerId: '' }, ASYNC_RESULT_ORIGIN);
+    this.writeFields({ transcribingPeerId: '' });
     this.render();
   }
 
@@ -287,9 +281,7 @@ export class AudioElement
   /** Called by the player view once on-demand transcription completes. */
   public setTranscript(segments: TranscriptSegment[]): void {
     this._segments = segments;
-    // Lands seconds or minutes after the click that triggered it, so it must not be undoable or merge
-    // into the undo capture window of whatever the user is editing when it arrives.
-    this.writeFields({ transcriptSegments: segments }, ASYNC_RESULT_ORIGIN);
+    this.writeFields({ transcriptSegments: segments });
     this.render();
   }
 

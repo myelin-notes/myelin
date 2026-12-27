@@ -10,7 +10,7 @@ import { LatexElement } from './elements/latex/element';
 import { PageFrameElement } from './elements/page-frame-element';
 import { PdfElement } from './elements/pdf';
 import { ShapeElement } from './elements/shape-element';
-import type { StrokeStyle } from './elements/stroke-element';
+import type { StrokeStyle } from './elements/stroke-style';
 
 interface OverlayNode {
   dataset: { elementUuid: string };

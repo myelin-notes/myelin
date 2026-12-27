@@ -283,7 +283,7 @@ export class CoreAnchoring extends PageFrameAnchoring {
         });
       }
     }
-    setAnchorGaps(view, [...gaps.values()], []);
+    setAnchorGaps(view, [...gaps.values()]);
   }
 
   private worldY(frame: PageFrameElement, y: number): number {

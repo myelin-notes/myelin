@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { codeRunStore } from '../../page-frame/pm/code-block/run-store';
-import { YElementRecord } from '../../y-element-record';
-import { YDocManager } from '../../ydoc-manager';
-import { ElementType } from '../element-type';
+import { reopened, testStore } from '../../test/canvas-document';
 import { CodeOutputElement } from './element';
 
+const FRAME = crypto.randomUUID();
+const BLOCK = crypto.randomUUID();
+
 function finishRun(text: string): void {
-  codeRunStore.start('block', 'python', () => {});
-  codeRunStore.appendItem('block', { kind: 'line', stream: 'stdout', text });
-  codeRunStore.finish('block', {
+  codeRunStore.start(BLOCK, 'python', () => {});
+  codeRunStore.appendItem(BLOCK, { kind: 'line', stream: 'stdout', text });
+  codeRunStore.finish(BLOCK, {
     exitCode: 0,
     durationMs: 5,
     error: null,
@@ -16,31 +17,19 @@ function finishRun(text: string): void {
   });
 }
 
-function createCard(ydoc: YDocManager): CodeOutputElement {
-  const card = new CodeOutputElement('card', 'frame', 'block');
-  const { savedOutput: _, ...legacyProps } = card.initialFields();
-  card.bindRecord(
-    new YElementRecord(
-      ydoc.createElementMap(ElementType.CODE_OUTPUT, 'card', legacyProps),
-    ),
-  );
-  return card;
-}
-
 describe('CodeOutputElement detach', () => {
-  afterEach(() => codeRunStore.remove('block'));
+  afterEach(() => codeRunStore.remove(BLOCK));
 
   it('keeps its output across a re-run and a document reload', () => {
-    const ydoc = new YDocManager();
-    const card = createCard(ydoc);
+    const { document, store } = testStore();
+    const card = store.addElement(
+      (uuid) => new CodeOutputElement(uuid, FRAME, BLOCK),
+    );
     finishRun('first');
     card.detachFromBlock();
     finishRun('second');
 
-    const reloadedDoc = new YDocManager();
-    reloadedDoc.applyUpdate(ydoc.encodeState());
-    const reloaded = new CodeOutputElement('card');
-    reloaded.bindRecord(new YElementRecord(reloadedDoc.elements.get(0)));
+    const [reloaded] = reopened(document) as CodeOutputElement[];
 
     for (const element of [card, reloaded]) {
       expect(element.blockId).toBe('');
@@ -53,16 +42,17 @@ describe('CodeOutputElement detach', () => {
   });
 
   it('relinks to the block when undone', () => {
-    const ydoc = new YDocManager();
-    const card = createCard(ydoc);
+    const { store } = testStore();
+    const card = store.addElement(
+      (uuid) => new CodeOutputElement(uuid, FRAME, BLOCK),
+    );
     finishRun('first');
-    ydoc.undoManager.stopCapturing();
-    ydoc.transact(() => card.detachFromBlock());
-    ydoc.undoManager.undo();
-    card.syncFromRecord(['frameUuid', 'blockId', 'detached', 'savedOutput']);
+    store.endStep();
+    store.transact(() => card.detachFromBlock());
+    store.undo();
 
-    expect(card.blockId).toBe('block');
-    expect(card.frameUuid).toBe('frame');
+    expect(card.blockId).toBe(BLOCK);
+    expect(card.frameUuid).toBe(FRAME);
     expect(card.initialFields().savedOutput).toBeNull();
   });
 });

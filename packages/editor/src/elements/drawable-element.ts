@@ -12,7 +12,6 @@ import { rotateVector } from '../geometry';
 import type { Messages } from '../i18n/messages';
 import type { PdfHarvestContext } from '../pdf-export/harvest';
 import { CollisionHelper } from '../utils/collision-helper';
-import type { SyncOrigin, YDocManager } from '../ydoc-manager';
 import type { CanvasElementContext } from './canvas-element-context';
 import { type ElementType, isBackgroundElement } from './element-type';
 
@@ -486,11 +485,8 @@ export abstract class DrawableElement {
   }
 
   /** Stores the fields together; does nothing before the element is in a document. */
-  protected writeFields(
-    updates: Record<string, unknown>,
-    origin?: SyncOrigin,
-  ): void {
-    this._record?.write(updates, origin);
+  protected writeFields(updates: Record<string, unknown>): void {
+    this._record?.write(updates);
   }
 
   public translate(dx: number, dy: number) {
@@ -650,9 +646,6 @@ export abstract class DrawableElement {
   }
 
   // For shared state that does not live in the element's record.
-  public bindSharedYState(_ydoc: YDocManager): void {}
-
-  /** The same for a version 1 canvas. */
   public bindDocument(_document: CanvasDocument): void {}
 
   public configureCanvas(_context: CanvasElementContext): void {}

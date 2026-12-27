@@ -1,11 +1,5 @@
-import { type EditorState, Plugin, PluginKey } from 'prosemirror-state';
+import { Plugin, PluginKey } from 'prosemirror-state';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
-import {
-  absolutePositionToRelativePosition,
-  relativePositionToAbsolutePosition,
-  ySyncPluginKey,
-} from 'y-prosemirror';
-import * as Y from 'yjs';
 
 export interface AnchorGap {
   id: string;
@@ -17,54 +11,12 @@ export const anchorGapsKey = new PluginKey<readonly AnchorGap[]>(
   'page-frame-anchors',
 );
 
-export function encodeAnchorPosition(
-  state: EditorState,
-  pos: number,
-): number[] {
-  const sync = ySyncPluginKey.getState(state);
-  return Array.from(
-    Y.encodeRelativePosition(
-      absolutePositionToRelativePosition(pos, sync.type, sync.binding.mapping),
-    ),
-  );
-}
-
-export function resolveAnchorPosition(
-  state: EditorState,
-  position: number[],
-  blockPosition?: number[],
-): number {
-  const sync = ySyncPluginKey.getState(state);
-  let resolved = relativePositionToAbsolutePosition(
-    sync.doc,
-    sync.type,
-    Y.decodeRelativePosition(Uint8Array.from(position)),
-    sync.binding.mapping,
-  );
-  if (resolved === null && blockPosition) {
-    resolved = relativePositionToAbsolutePosition(
-      sync.doc,
-      sync.type,
-      Y.decodeRelativePosition(Uint8Array.from(blockPosition)),
-      sync.binding.mapping,
-    );
-  }
-  return Math.max(0, Math.min(state.doc.content.size, resolved ?? 0));
-}
-
-/** Returns true when a trailing paragraph was inserted; callers must rebind end anchors before it. */
 export function setAnchorGaps(
   view: EditorView,
   gaps: readonly AnchorGap[],
-  anchorPositions: Iterable<number>,
-): boolean {
-  const end = view.state.doc.content.size;
-  const needsParagraph = Array.from(anchorPositions).some(
-    (pos) => pos >= end - 1,
-  );
+): void {
   const previous = anchorGapsKey.getState(view.state) ?? [];
   if (
-    !needsParagraph &&
     previous.length === gaps.length &&
     previous.every(
       (gap, i) =>
@@ -73,16 +25,11 @@ export function setAnchorGaps(
         gap.height === gaps[i].height,
     )
   ) {
-    return false;
+    return;
   }
-  const tr = view.state.tr
-    .setMeta(anchorGapsKey, gaps)
-    .setMeta('addToHistory', false);
-  if (needsParagraph) {
-    tr.insert(end, view.state.schema.nodes.paragraph.create());
-  }
-  view.dispatch(tr);
-  return needsParagraph;
+  view.dispatch(
+    view.state.tr.setMeta(anchorGapsKey, gaps).setMeta('addToHistory', false),
+  );
 }
 
 export function anchorGapsPlugin(): Plugin {

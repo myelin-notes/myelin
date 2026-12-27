@@ -1,7 +1,5 @@
 import { EditorState, Selection, type Transaction } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
-import { ySyncPlugin, yUndoPlugin } from 'y-prosemirror';
-import * as Y from 'yjs';
 import type { PageBinding } from '../../canvas-core/page/binding';
 import type { EnsureCodeOutputCard } from '../../elements/code-output/bridge';
 import {
@@ -27,7 +25,7 @@ export class PageFrameEditorState {
   private _editable = false;
 
   constructor(
-    private readonly _source: Y.XmlFragment | PageBinding,
+    private readonly _source: PageBinding,
     private readonly _resolveNoteLink?: ResolveNoteLink,
     private readonly _resolveMedia?: ResolveMediaSrc,
     private readonly _ensureCodeOutputCard?: EnsureCodeOutputCard,
@@ -63,11 +61,9 @@ export class PageFrameEditorState {
     const source = this._source;
     const state = EditorState.create({
       schema,
-      doc: source instanceof Y.XmlFragment ? undefined : source.doc,
+      doc: source.doc,
       plugins: buildPlugins(
-        source instanceof Y.XmlFragment
-          ? [ySyncPlugin(source), yUndoPlugin()]
-          : [source.plugin()],
+        [source.plugin()],
         onLayout,
         this._resolveNoteLink,
         getGeometry,

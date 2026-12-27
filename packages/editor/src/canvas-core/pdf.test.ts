@@ -18,6 +18,7 @@ import { PdfElement } from '../elements/pdf';
 import { ShapeElement } from '../elements/shape-element';
 import { openPdfDocument } from '../pdf-renderer';
 import { testDocument, testHost } from '../test/canvas-document';
+import { CoreAnchoring } from './anchoring';
 import { CoreCanvasStore } from './store';
 
 vi.mock('../pdf-renderer', async () => ({
@@ -113,6 +114,51 @@ it('inserts and deletes PDF pages, with what is on them, and undoes each in one 
   store.undo();
   expect(heights(pdf)).toEqual([100, 200, 300]);
   expect(store.getElementByUuid(shape.uuid)?.boundingBox.top).toBeCloseTo(top);
+});
+
+it('keeps ink in the margin of a PDF page with that page', async () => {
+  const { document, store, pdf } = await withPdf();
+  const anchoring = new CoreAnchoring(
+    { elements: store.elements, transact: store.transact.bind(store) } as never,
+    document,
+  );
+  const draw = (x: number, y: number) => {
+    const pen = store.startStroke({
+      color: '#ff0000',
+      size: 2,
+      stabilization: 0,
+      pressure: false,
+      dashed: false,
+    });
+    const points = [0, 10, 20].map((d) => ({ x: x + d, y: y + d }));
+    for (const point of points) {
+      pen.add(point, 0.5, 1);
+    }
+    const ink = pen.finish() as InkElement;
+    anchoring.autoAnchorStroke(ink, points);
+    return ink;
+  };
+  const second = pdf.getPageBounds(1) as DOMRect;
+  const margin = draw(second.right + 20, second.top + 50);
+  expect(margin.pageAnchor).toMatchObject({ frameId: pdf.uuid, page: 1 });
+  expect(draw(second.right + 1000, second.top).pageAnchor).toBeNull();
+
+  const start = margin.boundingBox;
+  pdf.setOffset(50, 10);
+  pdf.setScale(2, 2);
+  document.settle();
+  const box = margin.boundingBox;
+  expect(box.x).toBeCloseTo(50 + start.x * 2, 0);
+  expect(box.y).toBeCloseTo(10 + start.y * 2, 0);
+  expect(box.width).toBeCloseTo(start.width * 2, 0);
+
+  const first = pdf.getPageBounds(0) as DOMRect;
+  margin.translate(0, first.top + 20 - box.top);
+  anchoring.finishTransform([margin]);
+  expect(margin.pageAnchor).toMatchObject({ page: 0 });
+  margin.translate(2000, 0);
+  anchoring.finishTransform([margin]);
+  expect(margin.pageAnchor).toBeNull();
 });
 
 it('keeps a PDF page when something locked is on it', async () => {

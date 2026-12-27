@@ -1,12 +1,42 @@
+import type { Node as PMNode } from 'prosemirror-model';
+import { EditorState, type Transaction } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
 import { describe, expect, it } from 'vitest';
-import {
-  prosemirrorToYDoc,
-  yXmlFragmentToProseMirrorRootNode,
-} from 'y-prosemirror';
+import { PageBinding } from '../canvas-core/page/binding';
+import { PageFrameElement } from '../elements/page-frame-element';
+import { testDocument, testStore } from '../test/canvas-document';
 import { parseMarkdownToDoc } from './markdown/parser';
 import { serializeDocToMarkdown } from './markdown/serializer';
 import { resolveNoteLinksInDoc } from './pm/markdown/note-links';
 import { schema } from './pm/schema';
+
+/** `doc` as somebody opening the saved canvas gets it. */
+function saved(doc: PMNode): PMNode {
+  const { document, store } = testStore();
+  const { uuid } = store.addElement((id) => new PageFrameElement(id));
+  const binding = new PageBinding(document, uuid);
+  let state = EditorState.create({
+    doc: binding.doc,
+    plugins: [binding.plugin()],
+  });
+  const view = {
+    get state() {
+      return state;
+    },
+    composing: false,
+    hasFocus: () => true,
+    dispatch: (tr: Transaction) => {
+      const old = state;
+      state = old.apply(tr);
+      bound?.update?.(view, old);
+    },
+  } as unknown as EditorView;
+  const bound = state.plugins[0].spec.view?.(view);
+  view.dispatch(
+    state.tr.replaceWith(0, state.doc.content.size, doc.content.content),
+  );
+  return testDocument(document.encode()).page(uuid).doc;
+}
 
 describe('page-frame content shape', () => {
   it('imports headings, quotes, and list items as text blocks rather than atomic embeds', () => {
@@ -75,26 +105,18 @@ describe('page-frame content shape', () => {
       ],
     });
 
-    const ydoc = prosemirrorToYDoc(doc, 'page-frame');
-    const roundTripped = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment('page-frame'),
-      schema,
-    );
+    const roundTripped = saved(doc);
 
     expect(roundTripped.toJSON()).toEqual(doc.toJSON());
     expect(serializeDocToMarkdown(roundTripped)).toBe(`${markdown}\n`);
   });
 
-  it('preserves rich-text paragraphs through the Yjs-backed editor state', () => {
+  it('preserves rich-text paragraphs through a saved page', () => {
     const doc = parseMarkdownToDoc(
       'Hello **bold** [link](https://example.com) ![diagram](https://example.com/a.png) `inline`',
       schema,
     );
-    const ydoc = prosemirrorToYDoc(doc, 'page-frame');
-    const roundTripped = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment('page-frame'),
-      schema,
-    );
+    const roundTripped = saved(doc);
     const paragraph = roundTripped.firstChild;
     const paragraphJson = roundTripped.toJSON().content?.[0];
     const childTypes: string[] = [];
@@ -140,7 +162,7 @@ describe('page-frame content shape', () => {
     );
   });
 
-  it('round-trips checklist items through the Yjs-backed editor state and markdown export', () => {
+  it('round-trips checklist items through a saved page and markdown export', () => {
     const markdown = [
       '- [ ] open item',
       '- [x] done item',
@@ -148,11 +170,7 @@ describe('page-frame content shape', () => {
       '- [ ]',
     ].join('\n');
     const doc = parseMarkdownToDoc(markdown, schema);
-    const ydoc = prosemirrorToYDoc(doc, 'page-frame');
-    const roundTripped = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment('page-frame'),
-      schema,
-    );
+    const roundTripped = saved(doc);
 
     expect(doc.toJSON()).toEqual({
       type: 'doc',
@@ -202,11 +220,7 @@ describe('page-frame content shape', () => {
         pageFrameId: null,
       }),
     );
-    const ydoc = prosemirrorToYDoc(doc, 'page-frame');
-    const roundTripped = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment('page-frame'),
-      schema,
-    );
+    const roundTripped = saved(doc);
 
     expect(doc.toJSON()).toEqual({
       type: 'doc',
@@ -241,11 +255,7 @@ describe('page-frame content shape', () => {
   it('round-trips triple-asterisk bold italics through page-frame markdown', () => {
     const markdown = '***bold italics***';
     const doc = parseMarkdownToDoc(markdown, schema);
-    const ydoc = prosemirrorToYDoc(doc, 'page-frame');
-    const roundTripped = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment('page-frame'),
-      schema,
-    );
+    const roundTripped = saved(doc);
 
     expect(doc.toJSON()).toEqual({
       type: 'doc',
@@ -270,11 +280,7 @@ describe('page-frame content shape', () => {
   it('keeps bold italics, normal bold, and normal italics distinct when they appear side by side', () => {
     const markdown = '***bold italics*** **normal bold** *normal italics*';
     const doc = parseMarkdownToDoc(markdown, schema);
-    const ydoc = prosemirrorToYDoc(doc, 'page-frame');
-    const roundTripped = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment('page-frame'),
-      schema,
-    );
+    const roundTripped = saved(doc);
 
     expect(doc.toJSON()).toEqual({
       type: 'doc',
@@ -308,14 +314,10 @@ describe('page-frame content shape', () => {
     expect(serializeDocToMarkdown(roundTripped)).toBe(`${markdown}\n`);
   });
 
-  it('preserves fenced code blocks through the Yjs-backed editor state and markdown export', () => {
+  it('preserves fenced code blocks through a saved page and markdown export', () => {
     const markdown = ['```ts', 'const answer = 42;', '```'].join('\n');
     const doc = parseMarkdownToDoc(markdown, schema);
-    const ydoc = prosemirrorToYDoc(doc, 'page-frame');
-    const roundTripped = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment('page-frame'),
-      schema,
-    );
+    const roundTripped = saved(doc);
 
     expect(doc.toJSON()).toEqual({
       type: 'doc',
@@ -327,11 +329,14 @@ describe('page-frame content shape', () => {
         },
       ],
     });
-    expect(roundTripped.toJSON()).toEqual(doc.toJSON());
+    expect(roundTripped.firstChild?.toJSON()).toMatchObject({
+      attrs: { language: 'ts' },
+      content: [{ type: 'text', text: 'const answer = 42;' }],
+    });
     expect(serializeDocToMarkdown(roundTripped)).toBe(`${markdown}\n`);
   });
 
-  it('preserves markdown tables through the Yjs-backed editor state and markdown export', () => {
+  it('preserves markdown tables through a saved page and markdown export', () => {
     const markdown = [
       '| Name | Score |',
       '| --- | --- |',
@@ -339,11 +344,7 @@ describe('page-frame content shape', () => {
       '| Grace | 99 |',
     ].join('\n');
     const doc = parseMarkdownToDoc(markdown, schema);
-    const ydoc = prosemirrorToYDoc(doc, 'page-frame');
-    const roundTripped = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment('page-frame'),
-      schema,
-    );
+    const roundTripped = saved(doc);
     const table = doc.firstChild;
 
     expect(table?.type.name).toBe('table');

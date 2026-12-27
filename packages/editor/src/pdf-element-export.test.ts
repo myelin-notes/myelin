@@ -192,13 +192,8 @@ describe('buildPdfElementRequest', () => {
         ctx.push({ t: 'path', pts: [p.x, p.y], closed: true });
       }),
       pageAnchor: {
-        kind: 'pdf',
         frameId: 'pdf-target',
         page: 0,
-        x: 0,
-        y: 0,
-        scaleX: 1,
-        scaleY: 1,
       },
     };
 

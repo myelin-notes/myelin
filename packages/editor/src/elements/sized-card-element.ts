@@ -36,7 +36,7 @@ export abstract class SizedCardElement extends AnchorableElement {
     this._height = sizing.defaultHeight;
   }
 
-  /** Runs after width or height changes from Yjs or a resize drag. No-op by default. */
+  /** Runs after width or height changes in the document or in a resize drag. No-op by default. */
   protected onCardSizeChanged(): void {}
 
   protected sizeFields(): Record<string, unknown> {

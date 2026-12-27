@@ -3,7 +3,7 @@ import type { PenStroke, PenStyle } from '../canvas-store';
 import { ADAPTIVE_INK } from '../canvas-theme';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
 import { ShapeElement } from '../elements/shape-element';
-import { DEFAULT_STABILIZATION } from '../elements/stroke-element';
+import { DEFAULT_STABILIZATION } from '../elements/stroke-style';
 import type { MessageGetter } from '../i18n';
 import type { RulerSide } from '../ruler';
 import { recognizeShape } from '../shape-recognizer';
@@ -145,8 +145,13 @@ export class PenTool implements ITool {
     const localGeom = shiftGeom(result.shapeType, world, offsetX, offsetY);
     const pen = stroke.points[stroke.points.length - 1];
 
+    // Stored on its own first, so that undoing the shape brings back what was drawn.
+    const drawn = stroke.finish();
+    canvas.endStep();
     canvas.transact(() => {
-      stroke.discard();
+      if (drawn) {
+        canvas.removeElement(drawn);
+      }
       const shape = canvas.addElement(
         (uuid) => new ShapeElement(uuid, result.shapeType, localGeom, style),
       );

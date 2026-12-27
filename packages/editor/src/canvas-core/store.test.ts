@@ -1,19 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { DrawableCanvas } from '../drawable-canvas';
-import type { DrawableElement } from '../elements/drawable-element';
-import { getElementDescriptor } from '../elements/element-descriptors';
-import { ElementType } from '../elements/element-type';
 import { ImageElement } from '../elements/image-element';
-import { InkElement } from '../elements/ink-element';
+import type { InkElement } from '../elements/ink-element';
 import { applyInkStyle, readInkStyle } from '../elements/ink-style';
 import { ShapeElement } from '../elements/shape-element';
 import { catalogs } from '../i18n/messages';
-import { Ruler } from '../ruler';
-import { testDocument, testHost } from '../test/canvas-document';
+import { testCanvas, testDocument, testHost } from '../test/canvas-document';
 import { EraserTool } from '../tools/eraser-tool';
 import { HighlighterTool } from '../tools/highlighter-tool';
 import { PenTool } from '../tools/pen-tool';
-import { CoreCanvasStore } from './store';
 
 const media = new Map<string, Uint8Array>();
 beforeEach(() => {
@@ -22,43 +16,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function open(bytes: Uint8Array | null = null) {
-  const document = testDocument(bytes, testHost('test', media));
-  const removed: DrawableElement[] = [];
-  const store = new CoreCanvasStore({
-    document,
-    createElement: (record, uuid) => {
-      const element =
-        record.type === ElementType.STROKE
-          ? new InkElement(uuid)
-          : (getElementDescriptor(record.type)?.create(uuid) ?? null);
-      element?.bindRecord(record);
-      return element;
-    },
-    initializeElement: (element, record) => element.bindRecord(record),
-    onChange: () => {},
-    onRemoteChange: () => {},
-    onElementRemoved: (element) => removed.push(element),
-  });
-  store.hydrate();
-  const canvas = {
-    get elements() {
-      return store.elements;
-    },
-    addElement: store.addElement.bind(store),
-    removeElement: (element: DrawableElement) =>
-      store.deleteElements([element]),
-    startStroke: store.startStroke.bind(store),
-    transact: store.transact.bind(store),
-    erase: (at: { x: number; y: number }, radius: number, precise: boolean) => {
-      store.erase(at, radius, precise);
-      return true;
-    },
-    ruler: new Ruler(),
-    viewport: { zoom: 1 },
-  } as unknown as DrawableCanvas;
-  return { document, store, canvas, removed };
-}
+const open = (bytes: Uint8Array | null = null) =>
+  testCanvas(testDocument(bytes, testHost('test', media)));
 
 const event = (x = 0) =>
   ({ pressure: 0.5, clientX: x, clientY: 0, timeStamp: x }) as PointerEvent;

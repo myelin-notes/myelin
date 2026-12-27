@@ -684,7 +684,11 @@ export class CanvasDocument {
     for (const stroke of change.strokes ?? []) {
       const record = this.records.get(stroke.id);
       if (record instanceof InkRecord) {
-        touched.set(stroke.id, record.accept(stroke, own.has(stroke.id)));
+        // A stroke that gets loose is listed twice.
+        touched.set(stroke.id, [
+          ...(touched.get(stroke.id) ?? []),
+          ...record.accept(stroke, own.has(stroke.id)),
+        ]);
       } else {
         this.records.set(stroke.id, new InkRecord(this, stroke));
       }
@@ -854,7 +858,6 @@ abstract class StoredRecord implements ElementRecord {
         const page = pages?.find((p) => p.id === anchor?.pdfPage);
         return (
           anchor && {
-            kind: 'stored',
             frameId: anchor.frame,
             ...(page && { page: pdfPageKey(page) }),
           }

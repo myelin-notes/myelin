@@ -1,10 +1,8 @@
-import type { SyncOrigin } from './ydoc-manager';
-
 /** The stored side of one element: its fields as they are in the open document. */
 export interface ElementRecord {
   get(key: string): unknown;
   has(key: string): boolean;
-  write(fields: Record<string, unknown>, origin?: SyncOrigin): void;
+  write(fields: Record<string, unknown>): void;
   /** True once the element is gone from the document; writes then do nothing. */
   readonly deleted: boolean;
 }

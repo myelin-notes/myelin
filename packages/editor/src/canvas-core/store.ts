@@ -1,4 +1,4 @@
-import type { CanvasStore, PenStroke, PenStyle } from '../canvas-store';
+import type { PenStroke, PenStyle } from '../canvas-store';
 import {
   canMoveElementOrderForSelection,
   type ElementReorderDirection,
@@ -25,7 +25,7 @@ export interface CoreCanvasStoreOptions {
 }
 
 /** The elements of an open version 1 canvas. */
-export class CoreCanvasStore implements CanvasStore {
+export class CoreCanvasStore {
   private readonly document: CanvasDocument;
   private readonly byId = new Map<string, DrawableElement>();
   /** Shown on top, but not in the document's order yet: drafts and the stroke being drawn. */

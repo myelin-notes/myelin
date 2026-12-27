@@ -1,5 +1,5 @@
 /**
- * Pure, stateless handwriting → vector-shape recognizer. No canvas / Yjs / perfect-freehand
+ * Pure, stateless handwriting → vector-shape recognizer. No canvas
  * imports — operates on raw [x, y] points so it can be exhaustively unit-tested. Geometry is
  * returned in WORLD space; the caller normalizes to a local frame at swap time.
  */

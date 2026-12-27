@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { restoreCanvasStyleOverride } from '@myelin/editor/canvas-style';
+import { readCanvasStyle } from '@myelin/editor/canvas-style';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import { Logger } from '@myelin/shared/logger';
 import {
@@ -127,7 +127,12 @@ export function legacyCanvas(
 ): Uint8Array {
   const doc = new Y.Doc();
   const elements = doc.getArray<Y.Map<unknown>>('elements');
-  restoreCanvasStyleOverride(doc, note.canvasStyle);
+  const style = doc.getMap('canvasStyle');
+  for (const [field, value] of Object.entries(
+    readCanvasStyle(note.canvasStyle),
+  )) {
+    style.set(field, value);
+  }
   for (const element of note.elements) {
     const { type, uuid, content, ...rest } = element;
     if (typeof type !== 'number' || typeof uuid !== 'string') {

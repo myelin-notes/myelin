@@ -3,9 +3,8 @@ import { parseCssColor } from '../pdf-export/color';
 import type { DrawableElement } from './drawable-element';
 import { InkElement } from './ink-element';
 import { ShapeElement } from './shape-element';
-import { StrokeElement } from './stroke-element';
 
-type EditableInk = InkElement | StrokeElement | ShapeElement;
+type EditableInk = InkElement | ShapeElement;
 
 export interface InkStyle {
   /** Opaque `#rrggbb`, the form palettes list colors in. */
@@ -21,9 +20,7 @@ export type InkStyleUpdate = Partial<Pick<InkStyle, 'color' | 'thickness'>>;
 function editableInk(elements: readonly DrawableElement[]): EditableInk[] {
   return elements.filter(
     (element): element is EditableInk =>
-      (element instanceof InkElement ||
-        element instanceof StrokeElement ||
-        element instanceof ShapeElement) &&
+      (element instanceof InkElement || element instanceof ShapeElement) &&
       !element.locked,
   );
 }

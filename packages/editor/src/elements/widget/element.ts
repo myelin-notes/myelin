@@ -3,7 +3,6 @@ import type { CanvasViewport } from '../../canvas-viewport';
 import type { ElementRecord } from '../../element-record';
 import { getMessages } from '../../i18n';
 import { getPlatform } from '../../platform';
-import { ASYNC_RESULT_ORIGIN } from '../../ydoc-manager';
 import { ResizeHandles } from '../drawable-element';
 import { ElementType } from '../element-type';
 import {
@@ -29,7 +28,7 @@ const MIN_HEIGHT = WIDGET_CHROME_HEIGHT + OUTPUT_FRAME_MIN_HEIGHT;
 
 /**
  * Agent-authored HTML in the sandboxed output frame, with a small JSON state the frame reads and
- * writes through `window.myelin`. State writes use {@link ASYNC_RESULT_ORIGIN} so they stay out of
+ * writes through `window.myelin`. The document keeps state writes out of
  * undo; a remote state change is pushed into the live frame, and a changed `html` reloads it.
  */
 export class WidgetElement extends SizedCardElement {
@@ -46,7 +45,7 @@ export class WidgetElement extends SizedCardElement {
     (state) => {
       // Disposed because the widget was deleted: there is nothing left to save into.
       if (!this.record?.deleted) {
-        this.writeFields({ state }, ASYNC_RESULT_ORIGIN);
+        this.writeFields({ state });
       }
     },
     (state) => this.postToFrame({ type: 'state', state }),

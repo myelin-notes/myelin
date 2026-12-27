@@ -47,7 +47,7 @@ interface WorldRect {
  * live {@link codeRunStore} session for its block and is empty until the block is run again.
  * {@link detachFromBlock} drops the link and saves the output on the element instead.
  * While `detached` is false the card's offset is re-derived from the block's on-screen rect every
- * frame (in-memory only — Yjs offset is written on drag), so it follows document edits and frame
+ * frame (in-memory only — the offset is stored on drag), so it follows document edits and frame
  * moves; the first user drag detaches its position for good.
  */
 export class CodeOutputElement extends SizedCardElement {
@@ -419,7 +419,7 @@ export class CodeOutputElement extends SizedCardElement {
     return { x: frameBr.x + ATTACH_GAP, y: tl.y };
   }
 
-  // In-memory only: the derived position is recomputed every frame, so writing it to Yjs would
+  // In-memory only: the derived position is recomputed every frame, so storing it would
   // flood peers/saves. It is persisted on detach (via translate).
   private setDerivedOffset(x: number, y: number): void {
     this.offset.x = x;

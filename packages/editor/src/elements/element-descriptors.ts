@@ -4,11 +4,11 @@ import type { DrawableElement } from './drawable-element';
 import { ElementType } from './element-type';
 import { FlagElement } from './flag-element';
 import { ImageElement } from './image-element';
+import { InkElement } from './ink-element';
 import { LatexElement } from './latex/element';
 import { PageFrameElement } from './page-frame-element';
 import { PdfElement } from './pdf';
 import { ShapeElement } from './shape-element';
-import { StrokeElement } from './stroke-element';
 import { TextElement } from './text/element';
 import { WidgetElement } from './widget/element';
 
@@ -30,8 +30,7 @@ export const ELEMENT_DESCRIPTORS = [
   {
     type: ElementType.STROKE,
     name: 'stroke',
-    create: (uuid) =>
-      new StrokeElement(uuid, [], false, { color: 'black', size: 12 }),
+    create: (uuid) => new InkElement(uuid),
     externalSummary: 'grouped',
     summaryUuidSample: 'stroke',
   },

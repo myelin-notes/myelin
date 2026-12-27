@@ -275,7 +275,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'list_notes',
     description:
-      "Browse the user's canvas notes, returning id, title, folder path, tags, and timestamps. Use search_notes instead when you have terms to look for. Only canvas notes (.mcanvas) are listed; list_directory shows other file types. Unless sorted by recent, order is unspecified, so treat a truncated result as an arbitrary subset.",
+      "Browse the user's canvas notes, returning id, title, folder path, tags, and timestamps. Use search_notes instead when you have terms to look for. Only canvas notes are listed; list_directory shows other file types. Unless sorted by recent, order is unspecified, so treat a truncated result as an arbitrary subset.",
     inputSchema: textSchema({
       folderId: {
         type: 'string',

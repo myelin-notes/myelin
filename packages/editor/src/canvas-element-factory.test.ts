@@ -4,14 +4,14 @@ import type { CanvasElementContext } from './elements/canvas-element-context';
 import { DrawableElement } from './elements/drawable-element';
 import { ElementType } from './elements/element-type';
 import { PageFrameElement } from './elements/page-frame-element';
-import { YDocManager } from './ydoc-manager';
+import { testDocument } from './test/canvas-document';
 
 class ConfigurableElement extends DrawableElement {
   public configuredWith: CanvasElementContext | null = null;
   public disposed = false;
 
   public constructor(uuid: string) {
-    super(uuid, ElementType.SHAPE);
+    super(uuid, ElementType.FLAG);
   }
 
   public override initialFields(): Record<string, unknown> {
@@ -41,8 +41,8 @@ class ConfigurableElement extends DrawableElement {
 
 describe('CanvasElementFactory', () => {
   it('configures and disposes elements through their lifecycle hooks', () => {
-    const ydoc = new YDocManager();
-    const element = new ConfigurableElement('custom-element');
+    const document = testDocument();
+    const element = new ConfigurableElement(crypto.randomUUID());
     const elements = [element];
     const onChange = vi.fn();
     const uiServices = {
@@ -51,7 +51,7 @@ describe('CanvasElementFactory', () => {
       openPageSetupDialog: vi.fn(),
     };
     const factory = new CanvasElementFactory({
-      ydoc,
+      document,
       getElements: () => elements,
       onChange,
       invalidateContentBounds: vi.fn(),
@@ -60,9 +60,7 @@ describe('CanvasElementFactory', () => {
       audioRecordingOwnerId: 'owner-1',
       uiServices,
     });
-    const yMap = ydoc.createElementMap(ElementType.SHAPE, element.uuid, {});
-
-    factory.initialize(element, yMap);
+    factory.bind(element, document.add(element.type, element.uuid, {}));
 
     expect(element.configuredWith).toMatchObject({
       localPeerId: 'peer-1',
@@ -77,10 +75,10 @@ describe('CanvasElementFactory', () => {
   });
 
   it('keeps UI services scoped to each factory', () => {
-    const firstYdoc = new YDocManager();
-    const secondYdoc = new YDocManager();
-    const firstElement = new ConfigurableElement('first-element');
-    const secondElement = new ConfigurableElement('second-element');
+    const first = testDocument();
+    const second = testDocument();
+    const firstElement = new ConfigurableElement(crypto.randomUUID());
+    const secondElement = new ConfigurableElement(crypto.randomUUID());
     const firstUiServices = {
       openChromeMenu: vi.fn(),
       openExportDialog: vi.fn(),
@@ -92,7 +90,7 @@ describe('CanvasElementFactory', () => {
       openPageSetupDialog: vi.fn(),
     };
     const firstFactory = new CanvasElementFactory({
-      ydoc: firstYdoc,
+      document: first,
       getElements: () => [firstElement],
       onChange: vi.fn(),
       invalidateContentBounds: vi.fn(),
@@ -102,7 +100,7 @@ describe('CanvasElementFactory', () => {
       uiServices: firstUiServices,
     });
     const secondFactory = new CanvasElementFactory({
-      ydoc: secondYdoc,
+      document: second,
       getElements: () => [secondElement],
       onChange: vi.fn(),
       invalidateContentBounds: vi.fn(),
@@ -112,13 +110,13 @@ describe('CanvasElementFactory', () => {
       uiServices: secondUiServices,
     });
 
-    firstFactory.initialize(
+    firstFactory.bind(
       firstElement,
-      firstYdoc.createElementMap(ElementType.SHAPE, firstElement.uuid, {}),
+      first.add(ElementType.FLAG, firstElement.uuid, {}),
     );
-    secondFactory.initialize(
+    secondFactory.bind(
       secondElement,
-      secondYdoc.createElementMap(ElementType.SHAPE, secondElement.uuid, {}),
+      second.add(ElementType.FLAG, secondElement.uuid, {}),
     );
 
     expect(firstElement.configuredWith?.uiServices).toBe(firstUiServices);
@@ -128,11 +126,11 @@ describe('CanvasElementFactory', () => {
   // The page count is measured from the DOM after load; a stale cache clamps panning above the
   // frame's later pages.
   it('invalidates content bounds when a page frame is re-measured', () => {
-    const ydoc = new YDocManager();
-    const frame = new PageFrameElement('frame');
+    const document = testDocument();
+    const frame = new PageFrameElement(crypto.randomUUID());
     const invalidateContentBounds = vi.fn();
     const factory = new CanvasElementFactory({
-      ydoc,
+      document,
       getElements: () => [frame],
       onChange: vi.fn(),
       invalidateContentBounds,
@@ -145,13 +143,9 @@ describe('CanvasElementFactory', () => {
         openPageSetupDialog: vi.fn(),
       },
     });
-    factory.initialize(
+    factory.bind(
       frame,
-      ydoc.createElementMap(
-        ElementType.PAGE_FRAME,
-        frame.uuid,
-        frame.initialFields(),
-      ),
+      document.add(ElementType.PAGE_FRAME, frame.uuid, frame.initialFields()),
     );
     invalidateContentBounds.mockClear();
 

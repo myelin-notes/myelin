@@ -2,10 +2,7 @@ import { CanvasPool } from './canvas-pool';
 import type { DrawableElement } from './elements/drawable-element';
 import { ElementType } from './elements/element-type';
 import type { InkElement } from './elements/ink-element';
-import type { StrokeElement } from './elements/stroke-element';
 import type { Vector2 } from './geometry';
-
-type Ink = InkElement | StrokeElement;
 
 // Device pixels; about 1 MB a tile.
 const TILE_SIZE = 512;
@@ -27,7 +24,7 @@ interface Tile {
 // Everything that decides what a stroke paints. Compared rather than subscribed to: an anchored
 // stroke's offset is computed on read, and moves with its frame without any signal.
 interface StrokePaint {
-  stroke: Ink;
+  stroke: InkElement;
   order: number;
   path: Path2D;
   color: string;
@@ -99,7 +96,7 @@ export class InkTileCache {
     }
     // Live ink changes every sample, so it stays out of the tiles until the pen lifts.
     let end = this.runEnd;
-    while (end > this.runStart && (elements[end - 1] as Ink).isLive) {
+    while (end > this.runStart && (elements[end - 1] as InkElement).isLive) {
       end--;
     }
     if (end - this.runStart < MIN_TILED_STROKES) {
@@ -208,7 +205,7 @@ export class InkTileCache {
     const paints = new Array<StrokePaint>(end - start);
     let lastOrder = -1;
     for (let i = start; i < end; i++) {
-      const stroke = elements[i] as Ink;
+      const stroke = elements[i] as InkElement;
       const paint = previous.get(stroke);
       previous.delete(stroke);
       if (paint && paint.order > lastOrder) {
@@ -355,7 +352,7 @@ function longestStrokeRun(
   return [bestStart, bestEnd];
 }
 
-function capturePaint(stroke: Ink, order: number): StrokePaint {
+function capturePaint(stroke: InkElement, order: number): StrokePaint {
   const { offset, scale } = stroke;
   return {
     stroke,

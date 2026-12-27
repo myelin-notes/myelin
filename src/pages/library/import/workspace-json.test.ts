@@ -5,7 +5,6 @@ import {
   LiveStroke,
   PenOptions,
 } from '@myelin/editor/canvas-core';
-import { getCanvasStyleOverride } from '@myelin/editor/canvas-style';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
 import { invoke } from '@tauri-apps/api/core';
@@ -216,7 +215,7 @@ describe('workspace JSON round-trip', () => {
         attributes: { noteLink: link('Target', 'target-id').attrs },
       },
     ]);
-    const style = getCanvasStyleOverride(doc);
+    const style = doc.getMap('canvasStyle').toJSON();
     expect(style.pattern).toBe('dots');
     expect(style.image).toBeUndefined();
   });

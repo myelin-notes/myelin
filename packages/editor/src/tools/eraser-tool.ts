@@ -4,13 +4,6 @@ import {
 } from 'lucide-react';
 import { getCanvasPalette, withCanvasAlpha } from '../canvas-theme';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
-import type {
-  AnchorableElement,
-  PageAnchor,
-} from '../elements/anchorable-element';
-import { ElementType } from '../elements/element-type';
-import { ShapeElement } from '../elements/shape-element';
-import { StrokeElement } from '../elements/stroke-element';
 import type { MessageGetter } from '../i18n';
 import type { ITool, SvgIcon, ToolId, ToolOption } from './tool';
 
@@ -97,147 +90,11 @@ export class EraserTool implements ITool {
     position: Vector2,
   ): void {
     this.trackScrub(event);
-    const radius = this.effectiveRadius;
-    if (canvas.erase(position, radius, this.eraserStyle === 'precise')) {
-      return;
-    }
-    for (const element of [...canvas.elements]) {
-      if (
-        element.type !== ElementType.STROKE &&
-        element.type !== ElementType.SHAPE
-      ) {
-        continue;
-      }
-      if (this.eraserStyle === 'precise') {
-        if (element instanceof StrokeElement) {
-          this.eraseStrokePoints(canvas, element, position, radius);
-          continue;
-        }
-        if (element instanceof ShapeElement) {
-          if (element.isOver(position.x, position.y, radius, canvas.ctx)) {
-            this.eraseShape(canvas, element, position, radius);
-          }
-          continue;
-        }
-      }
-      if (element.isOver(position.x, position.y, radius, canvas.ctx)) {
-        canvas.removeElement(element);
-      }
-    }
-  }
-
-  private eraseShape(
-    canvas: DrawableCanvas,
-    shape: ShapeElement,
-    position: Vector2,
-    radius: number,
-  ): void {
-    const originalIndex = canvas.elements.indexOf(shape);
-    const style = {
-      ...shape.strokeStyle,
-      stabilization: 0,
-      simulatePressure: false,
-    };
-    const offset = { ...shape.offset };
-    const scale = { ...shape.scale };
-    const strokes: StrokeElement[] = [];
-    const anchor = this.fragmentAnchor(canvas, shape);
-
-    canvas.transact(() => {
-      canvas.removeElement(shape);
-      for (const points of shape.toStrokePointRuns()) {
-        const stroke = canvas.addElement((uuid) => {
-          const next = new StrokeElement(uuid, points, false, { ...style });
-          next.updateBounds();
-          return next;
-        }, originalIndex + strokes.length);
-        stroke.setOffset(offset.x, offset.y);
-        stroke.setScale(scale.x, scale.y);
-        stroke.setRotation(shape.rotation);
-        stroke.setMakesSpace(shape.makesSpace);
-        stroke.setPageAnchor(anchor);
-        stroke.anchorOrigin = shape.anchorOrigin;
-        strokes.push(stroke);
-      }
-      for (const stroke of strokes) {
-        this.eraseStrokePoints(canvas, stroke, position, radius);
-      }
-    });
-  }
-
-  private eraseStrokePoints(
-    canvas: DrawableCanvas,
-    stroke: StrokeElement,
-    position: Vector2,
-    radius: number,
-  ): void {
-    const runs = stroke.getPointRunsOutsideCircle(
-      position.x,
-      position.y,
-      radius,
+    canvas.erase(
+      position,
+      this.effectiveRadius,
+      this.eraserStyle === 'precise',
     );
-    if (!runs) {
-      return;
-    }
-    if (runs.length === 0) {
-      canvas.removeElement(stroke);
-      return;
-    }
-
-    const originalIndex = canvas.elements.indexOf(stroke);
-    const style = { ...stroke.strokeStyle };
-    const hasPressure = stroke.pressureEnabled;
-    const offset = { ...stroke.offset };
-    const scale = { ...stroke.scale };
-
-    const anchor =
-      runs.length > 1 ? this.fragmentAnchor(canvas, stroke) : stroke.pageAnchor;
-    canvas.transact(() => {
-      if (anchor !== stroke.pageAnchor) {
-        stroke.setPageAnchor(anchor);
-      }
-      stroke.replacePoints(runs[0]);
-      for (let i = 1; i < runs.length; i++) {
-        const fragment = canvas.addElement((uuid) => {
-          const next = new StrokeElement(uuid, runs[i], hasPressure, {
-            ...style,
-          });
-          next.updateBounds();
-          return next;
-        }, originalIndex + i);
-        fragment.setOffset(offset.x, offset.y);
-        fragment.setScale(scale.x, scale.y);
-        fragment.setRotation(stroke.rotation);
-        fragment.setMakesSpace(stroke.makesSpace);
-        fragment.setPageAnchor(anchor);
-        fragment.anchorOrigin = stroke.anchorOrigin;
-      }
-    });
-  }
-
-  private fragmentAnchor(
-    canvas: DrawableCanvas,
-    element: AnchorableElement,
-  ): PageAnchor | null {
-    const anchor = element.pageAnchor;
-    if (
-      !anchor ||
-      anchor.kind !== undefined ||
-      !element.makesSpace ||
-      anchor.sharedGap
-    ) {
-      return anchor;
-    }
-    const frame = canvas.elements.find((item) => item.uuid === anchor.frameId);
-    return {
-      ...anchor,
-      sharedGap: {
-        id: crypto.randomUUID(),
-        height:
-          element.boundingBox.height / (frame?.scale.y ?? 1) +
-          anchor.spaceBefore,
-      },
-    };
   }
 
   public drawCursor(ctx: CanvasRenderingContext2D, position: Vector2): void {

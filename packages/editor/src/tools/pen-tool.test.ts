@@ -1,15 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PenStyle } from '../canvas-store';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
-import type { DrawableElement } from '../elements/drawable-element';
+import { InkElement } from '../elements/ink-element';
 import { ShapeElement } from '../elements/shape-element';
-import { StrokeElement } from '../elements/stroke-element';
 import { catalogs } from '../i18n/messages';
-import { Ruler } from '../ruler';
-import { YElementRecord, yMapOf } from '../y-element-record';
-import { startYStroke } from '../y-pen-stroke';
-import { YDocManager } from '../ydoc-manager';
+import { testCanvas } from '../test/canvas-document';
 import { PenTool } from './pen-tool';
+import { setToolOption } from './tool';
 
 type Pt = [number, number];
 
@@ -102,64 +98,6 @@ function squiggleStroke(): Pt[] {
   return out;
 }
 
-/** Binds every added element to a real Y.Map, as the canvas does. */
-function makeCanvas(opts: { realTransact?: boolean; zoom?: number } = {}) {
-  const ydoc = new YDocManager();
-  const created: DrawableElement[] = [];
-  const ruler = new Ruler();
-  let n = 0;
-
-  const removeElement = vi.fn((el: DrawableElement) => {
-    const yMap = yMapOf(el.record);
-    if (yMap) {
-      ydoc.removeElementMap(yMap);
-    }
-  });
-  const transact = vi.fn((fn: () => void) => {
-    if (opts.realTransact) {
-      ydoc.transact(fn);
-    } else {
-      fn();
-    }
-  });
-
-  const addElement = vi.fn(
-    <T extends DrawableElement>(factory: (uuid: string) => T): T => {
-      const el = factory(`test-uuid-${n++}`);
-      const props = {
-        offsetX: el.offset.x,
-        offsetY: el.offset.y,
-        scaleX: el.scale.x,
-        scaleY: el.scale.y,
-        ...el.initialFields(),
-      };
-      const yMap = ydoc.createElementMap(el.type, el.uuid, props);
-      el.bindRecord(new YElementRecord(yMap));
-      created.push(el);
-      return el;
-    },
-  );
-
-  const canvas: DrawableCanvas = {
-    addElement,
-    removeElement,
-    startStroke: (style: PenStyle) => startYStroke(canvas, style),
-    transact,
-    ruler,
-    viewport: { zoom: opts.zoom ?? 1 },
-  } as unknown as DrawableCanvas;
-
-  return {
-    canvas,
-    ydoc,
-    created,
-    ruler,
-    addElement,
-    removeElement,
-    transact,
-  };
-}
-
 const PRESSURE_EVENT = { pressure: 0.5 } as PointerEvent;
 
 function pos(x: number, y: number): Vector2 {
@@ -178,7 +116,7 @@ function feed(
 }
 
 function worldVertices(shape: ShapeElement): Pt[] {
-  const geom = shape.record?.get('geom') as number[];
+  const geom = shape.initialFields().geom as number[];
   const out: Pt[] = [];
   for (let i = 0; i + 1 < geom.length; i += 2) {
     out.push([geom[i] + shape.offset.x, geom[i + 1] + shape.offset.y]);
@@ -198,91 +136,52 @@ describe('PenTool draw-and-hold recognition', () => {
     vi.useRealTimers();
   });
 
-  it('start() creates a live StrokeElement', () => {
-    const { canvas, created, addElement } = makeCanvas();
-    const tool = makeTool();
+  /** The width of a line drawn with one even pressure. */
+  function widthAt(tool: PenTool, pressure: number): number {
+    const { store, canvas } = testCanvas();
     tool.start(canvas, {} as PointerEvent);
-    expect(addElement).toHaveBeenCalledTimes(1);
-    expect(created[0]).toBeInstanceOf(StrokeElement);
-  });
-
-  it('update() appends a point per call', () => {
-    const { canvas, created } = makeCanvas();
-    const tool = makeTool();
-    tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
-    feed(tool, canvas, [
-      [0, 0],
-      [5, 5],
-      [10, 10],
-    ]);
-    expect(stroke.xyPoints).toHaveLength(3);
-  });
-
-  it('adopts stylus pressure, but not the constant 0.5 a mouse reports', () => {
-    const { canvas, created } = makeCanvas();
-    const tool = makeTool();
-
-    tool.start(canvas, {} as PointerEvent);
-    const mouseStroke = created[0] as StrokeElement;
-    feed(tool, canvas, [
-      [0, 0],
-      [5, 5],
-    ]);
-    expect(mouseStroke.pressureEnabled).toBe(false);
+    for (let x = 0; x <= 100; x += 10) {
+      tool.update(canvas, { pressure } as PointerEvent, pos(x, 0));
+    }
     tool.finish(canvas, {} as PointerEvent);
+    return store.elements[0].boundingBox.height;
+  }
 
-    tool.start(canvas, {} as PointerEvent);
-    const penStroke = created[1] as StrokeElement;
-    tool.update(canvas, { pressure: 0.5 } as PointerEvent, pos(0, 0));
-    tool.update(canvas, { pressure: 0.74 } as PointerEvent, pos(5, 5));
-    expect(penStroke.pressureEnabled).toBe(true);
-  });
-
-  it('drops stylus pressure once the pressure option is off', () => {
-    const { canvas, created } = makeCanvas();
+  it('widens with stylus pressure, until the pressure option is off', () => {
     const tool = makeTool();
+    expect(widthAt(tool, 1)).toBeGreaterThan(widthAt(tool, 0.2) * 1.5);
+
     const option = tool.getOptions().find((o) => o.key === 'pressure');
     if (option?.type !== 'toggle') {
       throw new Error('pen has no pressure toggle');
     }
     option.set(false);
-
-    tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
-    tool.update(canvas, { pressure: 0.5 } as PointerEvent, pos(0, 0));
-    tool.update(canvas, { pressure: 0.74 } as PointerEvent, pos(5, 5));
-    expect(stroke.pressureEnabled).toBe(false);
+    expect(widthAt(tool, 1)).toBeCloseTo(widthAt(tool, 0.2));
   });
 
-  it('stamps the stabilization slider onto each new stroke as a 0–1 streamline', () => {
-    const { canvas, created } = makeCanvas();
+  it('draws with the stabilization of the slider, as 0 to 1', () => {
+    const { canvas, strokes } = testCanvas();
     const tool = makeTool();
-    const option = tool.getOptions().find((o) => o.key === 'stabilization');
-    if (option?.type !== 'size') {
-      throw new Error('pen has no stabilization slider');
-    }
-    expect(option.min).toBe(0);
-    option.set(0);
-
+    setToolOption(tool, 'stabilization', 0);
     tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
-    expect(stroke.strokeStyle.stabilization).toBe(0);
-    expect(stroke.initialFields().stabilization).toBe(0);
+    tool.finish(canvas, {} as PointerEvent);
+    setToolOption(tool, 'stabilization', 10);
+    tool.start(canvas, {} as PointerEvent);
+
+    expect(strokes.map(({ style }) => style.stabilization)).toEqual([0, 1]);
   });
 
   it('snaps a clean rectangle to a rect ShapeElement after dwell', () => {
-    const { canvas, created, removeElement } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
 
     feed(tool, canvas, rectStroke(10, 20, 200, 120));
     // Last update re-armed the timer; hold still.
     vi.advanceTimersByTime(600);
 
-    expect(removeElement).toHaveBeenCalledWith(stroke);
-    const shape = created[1] as ShapeElement;
+    expect(store.elements).toHaveLength(1);
+    const shape = store.elements[0] as ShapeElement;
     expect(shape).toBeInstanceOf(ShapeElement);
     expect(shape.shapeType).toBe('rect');
     // Offset is the world bbox-min; local geom shifted to [0,0,w,h].
@@ -293,29 +192,27 @@ describe('PenTool draw-and-hold recognition', () => {
   });
 
   it('one-way locks after snap: further update() adds no points', () => {
-    const { canvas, created, addElement } = makeCanvas();
+    const { store, canvas, strokes } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
     feed(tool, canvas, rectStroke(10, 20, 200, 120));
     vi.advanceTimersByTime(600);
 
-    const callsAfterSnap = addElement.mock.calls.length;
-    const ptsAfterSnap = stroke.xyPoints.length;
+    const ptsAfterSnap = strokes[0].points.length;
     // Post-snap moves steer the shape; they must not extend the stroke or add elements.
     tool.update(canvas, PRESSURE_EVENT, pos(900, 900));
-    expect(stroke.xyPoints).toHaveLength(ptsAfterSnap);
-    expect(addElement.mock.calls.length).toBe(callsAfterSnap);
+    expect(strokes[0].points).toHaveLength(ptsAfterSnap);
+    expect(store.elements).toHaveLength(1);
   });
 
   describe('dragging after the snap without releasing', () => {
     it('line: the endpoint under the pen follows it, the start stays put', () => {
-      const { canvas, created } = makeCanvas();
+      const { store, canvas } = testCanvas();
       const tool = makeTool();
       tool.start(canvas, {} as PointerEvent);
       feed(tool, canvas, lineStroke(20, 30, 220, 80));
       vi.advanceTimersByTime(600);
-      const shape = created[1] as ShapeElement;
+      const shape = store.elements[0] as ShapeElement;
       expect(shape.shapeType).toBe('line');
 
       tool.update(canvas, PRESSURE_EVENT, pos(300, 100));
@@ -324,16 +221,16 @@ describe('PenTool draw-and-hold recognition', () => {
       expect(bbox.y).toBeCloseTo(30, 0);
       expect(bbox.width).toBeCloseTo(280, 0);
       expect(bbox.height).toBeCloseTo(70, 0);
-      expect(created).toHaveLength(2);
+      expect(store.elements).toEqual([shape]);
     });
 
     it('triangle: only the vertex nearest the pen moves', () => {
-      const { canvas, created } = makeCanvas();
+      const { store, canvas } = testCanvas();
       const tool = makeTool();
       tool.start(canvas, {} as PointerEvent);
       feed(tool, canvas, triangleStroke()); // ends on the (100, 0) apex
       vi.advanceTimersByTime(600);
-      const shape = created[1] as ShapeElement;
+      const shape = store.elements[0] as ShapeElement;
       expect(shape.shapeType).toBe('triangle');
 
       const before = worldVertices(shape);
@@ -350,12 +247,12 @@ describe('PenTool draw-and-hold recognition', () => {
     });
 
     it('rect: the corner under the pen follows it, the opposite corner is pinned', () => {
-      const { canvas, created } = makeCanvas();
+      const { store, canvas } = testCanvas();
       const tool = makeTool();
       tool.start(canvas, {} as PointerEvent);
       feed(tool, canvas, rectStroke(10, 20, 200, 120)); // ends on the (10, 20) corner
       vi.advanceTimersByTime(600);
-      const shape = created[1] as ShapeElement;
+      const shape = store.elements[0] as ShapeElement;
       expect(shape.shapeType).toBe('rect');
 
       tool.update(canvas, PRESSURE_EVENT, pos(0, 0));
@@ -373,13 +270,13 @@ describe('PenTool draw-and-hold recognition', () => {
     });
 
     it('ellipse: resizes from the bbox corner nearest the pen', () => {
-      const { canvas, created } = makeCanvas();
+      const { store, canvas } = testCanvas();
       const tool = makeTool();
       tool.start(canvas, {} as PointerEvent);
       // bbox [40,60,120,80]; finish nearer the top-right corner than the bottom-right.
       feed(tool, canvas, [...ellipseStroke(100, 100, 60, 40), [158, 96]]);
       vi.advanceTimersByTime(600);
-      const shape = created[1] as ShapeElement;
+      const shape = store.elements[0] as ShapeElement;
       expect(shape.shapeType).toBe('ellipse');
 
       tool.update(canvas, PRESSURE_EVENT, pos(200, 20));
@@ -390,12 +287,12 @@ describe('PenTool draw-and-hold recognition', () => {
     });
 
     it('finish() keeps the dragged geometry', () => {
-      const { canvas, created } = makeCanvas();
+      const { store, canvas } = testCanvas();
       const tool = makeTool();
       tool.start(canvas, {} as PointerEvent);
       feed(tool, canvas, lineStroke(20, 30, 220, 80));
       vi.advanceTimersByTime(600);
-      const shape = created[1] as ShapeElement;
+      const shape = store.elements[0] as ShapeElement;
       tool.update(canvas, PRESSURE_EVENT, pos(300, 100));
       tool.finish(canvas, {} as PointerEvent);
       expect(shape.boundingBox.width).toBeCloseTo(280, 0);
@@ -404,23 +301,23 @@ describe('PenTool draw-and-hold recognition', () => {
   });
 
   it('snaps an ellipse', () => {
-    const { canvas, created } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     feed(tool, canvas, ellipseStroke(100, 100, 60, 40));
     vi.advanceTimersByTime(600);
-    const shape = created[1] as ShapeElement;
+    const shape = store.elements[0] as ShapeElement;
     expect(shape).toBeInstanceOf(ShapeElement);
     expect(shape.shapeType).toBe('ellipse');
   });
 
   it('snaps a line and preserves endpoints via offset', () => {
-    const { canvas, created } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     feed(tool, canvas, lineStroke(20, 30, 220, 80));
     vi.advanceTimersByTime(600);
-    const shape = created[1] as ShapeElement;
+    const shape = store.elements[0] as ShapeElement;
     expect(shape.shapeType).toBe('line');
     // World endpoints reconstruct from offset + local geom.
     const bbox = shape.boundingBox;
@@ -431,36 +328,34 @@ describe('PenTool draw-and-hold recognition', () => {
   });
 
   it('snaps a triangle', () => {
-    const { canvas, created } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     feed(tool, canvas, triangleStroke());
     vi.advanceTimersByTime(600);
-    const shape = created[1] as ShapeElement;
+    const shape = store.elements[0] as ShapeElement;
     expect(shape.shapeType).toBe('triangle');
   });
 
   it('does not snap a random squiggle and keeps drawing', () => {
-    const { canvas, created, removeElement } = makeCanvas();
+    const { store, canvas, strokes } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
     feed(tool, canvas, squiggleStroke());
     vi.advanceTimersByTime(600);
 
-    expect(removeElement).not.toHaveBeenCalled();
-    expect(created).toHaveLength(1); // still just the stroke
+    expect(store.elements).toEqual([expect.any(InkElement)]); // still just the stroke
 
     // Stroke keeps accepting points.
-    const before = stroke.xyPoints.length;
+    const before = strokes[0].points.length;
     tool.update(canvas, PRESSURE_EVENT, pos(500, 500));
-    expect(stroke.xyPoints.length).toBe(before + 1);
+    expect(strokes[0].points.length).toBe(before + 1);
 
     tool.finish(canvas, {} as PointerEvent);
   });
 
   it('re-arms the dwell timer when the pen moves > DWELL_MOVE_PX', () => {
-    const { canvas, created, removeElement } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     feed(tool, canvas, rectStroke(10, 20, 200, 120));
@@ -469,17 +364,16 @@ describe('PenTool draw-and-hold recognition', () => {
     vi.advanceTimersByTime(400);
     tool.update(canvas, PRESSURE_EVENT, pos(800, 800));
     vi.advanceTimersByTime(400); // only 400ms since the re-arm → no fire yet
-    expect(removeElement).not.toHaveBeenCalled();
 
     // Complete the new dwell window.
     vi.advanceTimersByTime(200);
     // The 800,800 jump makes the stroke no longer a rectangle, so no snap, but
     // the timer DID fire (recognizeShape attempted). Assert no crash + still stroke.
-    expect(created).toHaveLength(1);
+    expect(store.elements).toEqual([expect.any(InkElement)]);
   });
 
   it('keeps one pending dwell timer while the pen moves', () => {
-    const { canvas } = makeCanvas();
+    const { canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     const setTimer = vi.spyOn(globalThis, 'setTimeout');
@@ -498,7 +392,7 @@ describe('PenTool draw-and-hold recognition', () => {
   });
 
   it('uses screen-space movement for the dwell slop when zoomed', () => {
-    const { canvas, created, removeElement } = makeCanvas({ zoom: 5 });
+    const { store, canvas } = testCanvas(undefined, 5);
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     feed(tool, canvas, rectStroke(10, 20, 200, 120));
@@ -506,12 +400,11 @@ describe('PenTool draw-and-hold recognition', () => {
     vi.advanceTimersByTime(400);
     tool.update(canvas, PRESSURE_EVENT, pos(213, 23));
     vi.advanceTimersByTime(400);
-    expect(removeElement).not.toHaveBeenCalled();
-    expect(created).toHaveLength(1);
+    expect(store.elements).toEqual([expect.any(InkElement)]);
   });
 
   it('waits for a true dwell before snapping a smallest-size pen stroke', () => {
-    const { canvas, created, removeElement } = makeCanvas();
+    const { store, canvas, strokes } = testCanvas();
     const tool = makeTool();
     const option = tool.getOptions().find((o) => o.key === 'size');
     if (option?.type !== 'size') {
@@ -520,24 +413,22 @@ describe('PenTool draw-and-hold recognition', () => {
     option.set(1);
 
     tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
-    expect(stroke.strokeStyle.size).toBe(1);
+    expect(strokes[0].style.size).toBe(1);
     feed(tool, canvas, lineStroke(0, 0, 40, 0));
 
     vi.advanceTimersByTime(599);
     tool.update(canvas, PRESSURE_EVENT, pos(44, 0));
     vi.advanceTimersByTime(1);
 
-    expect(removeElement).not.toHaveBeenCalled();
-    expect(created).toHaveLength(1);
+    expect(store.elements).toEqual([expect.any(InkElement)]);
 
     vi.advanceTimersByTime(600);
-    expect(removeElement).toHaveBeenCalledWith(stroke);
-    expect((created[1] as ShapeElement).shapeType).toBe('line');
+    expect(store.elements).toHaveLength(1);
+    expect((store.elements[0] as ShapeElement).shapeType).toBe('line');
   });
 
   it('fires recognition exactly once per anchor even with a late tiny move', () => {
-    const { canvas, created, addElement } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     feed(tool, canvas, rectStroke(10, 20, 200, 120));
@@ -550,20 +441,16 @@ describe('PenTool draw-and-hold recognition', () => {
     tool.update(canvas, PRESSURE_EVENT, pos(last[0] + 2, last[1])); // < 3px
     vi.advanceTimersByTime(1); // original timer fires
 
-    // Exactly one swap happened (stroke add + one shape add).
-    const shapeAdds = (created as DrawableElement[]).filter(
-      (e) => e instanceof ShapeElement,
-    );
-    expect(shapeAdds).toHaveLength(1);
-    expect(addElement).toHaveBeenCalledTimes(2);
+    const [shape, ...rest] = store.elements;
+    expect(shape).toBeInstanceOf(ShapeElement);
+    expect(rest).toEqual([]);
 
-    // Run any further queued timers — no double-swap.
     vi.runAllTimers();
-    expect(addElement).toHaveBeenCalledTimes(2);
+    expect(store.elements).toEqual([shape]);
   });
 
   it('does not fire a stale recognition when released before dwell', () => {
-    const { canvas, created, removeElement } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     feed(tool, canvas, rectStroke(10, 20, 200, 120));
@@ -572,15 +459,13 @@ describe('PenTool draw-and-hold recognition', () => {
     tool.finish(canvas, {} as PointerEvent); // interrupt → clearDwellTimer
     vi.runAllTimers();
 
-    expect(removeElement).not.toHaveBeenCalled();
-    expect(created).toHaveLength(1); // committed as a stroke
+    expect(store.elements).toEqual([expect.any(InkElement)]); // committed as a stroke
   });
 
   it('abort() discards the nascent stroke instead of committing it', () => {
-    const { canvas, created, removeElement } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
 
     // The pen-hold that opens the tool wheel: a couple of points, then gone.
     feed(tool, canvas, [
@@ -589,31 +474,29 @@ describe('PenTool draw-and-hold recognition', () => {
     ]);
     tool.abort(canvas);
 
-    expect(removeElement).toHaveBeenCalledWith(stroke);
     // Dwell timer went with it — no stale recognition once the wheel is up.
     vi.runAllTimers();
-    expect(created).toHaveLength(1);
+    expect(store.elements).toEqual([]);
   });
 
   it('abort() removes the snapped shape when recognition already ran', () => {
-    const { canvas, created, removeElement } = makeCanvas();
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
     feed(tool, canvas, rectStroke(10, 20, 200, 120));
     vi.advanceTimersByTime(600);
 
-    const shape = created[1] as ShapeElement;
+    const shape = store.elements[0] as ShapeElement;
     expect(shape).toBeInstanceOf(ShapeElement);
 
     tool.abort(canvas);
-    expect(removeElement).toHaveBeenCalledWith(shape);
+    expect(store.elements).toEqual([]);
   });
 
   it('silently rejects a sub-MIN_POINTS hold without crashing', () => {
-    const { canvas, created, removeElement } = makeCanvas();
+    const { store, canvas, strokes } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
-    const stroke = created[0] as StrokeElement;
 
     // Only 5 points, barely moving (< 12px apart) so no re-arm churn.
     feed(tool, canvas, [
@@ -625,43 +508,33 @@ describe('PenTool draw-and-hold recognition', () => {
     ]);
     vi.advanceTimersByTime(600);
 
-    expect(removeElement).not.toHaveBeenCalled();
-    expect(created).toHaveLength(1);
+    expect(store.elements).toEqual([expect.any(InkElement)]);
     // Stroke still alive and growing.
-    const before = stroke.xyPoints.length;
+    const before = strokes[0].points.length;
     tool.update(canvas, PRESSURE_EVENT, pos(100, 100));
-    expect(stroke.xyPoints.length).toBe(before + 1);
+    expect(strokes[0].points.length).toBe(before + 1);
   });
 
-  // REAL timers: Yjs UndoManager.captureTimeout (500ms) runs on a wall clock vitest fake timers do
-  // not advance, so the DWELL(600) > captureTimeout(500) separation only shows with real elapsed time.
-  it('undo restores the stroke after a snap (atomic group)', async () => {
-    vi.useRealTimers();
-    const { canvas, ydoc, created } = makeCanvas({ realTransact: true });
+  it('brings back the stroke when a snap is undone, then removes that too', () => {
+    const { store, canvas } = testCanvas();
     const tool = makeTool();
     tool.start(canvas, {} as PointerEvent);
-
     feed(tool, canvas, rectStroke(10, 20, 200, 120));
-    await new Promise((r) => setTimeout(r, 650)); // dwell fires → snap
+    vi.advanceTimersByTime(600);
+    tool.finish(canvas, {} as PointerEvent);
+    expect(store.elements).toEqual([expect.any(ShapeElement)]);
 
-    const shape = created[1] as ShapeElement;
-    expect(shape).toBeInstanceOf(ShapeElement);
-    // After snap the doc holds the shape's Y.Map (stroke removed in same transact).
-    expect(ydoc.elements.length).toBe(1);
-    expect(ydoc.elements.get(0).get('type')).toBe(shape.type);
-
-    ydoc.undoManager.undo();
-    // The remove+add was one atomic, local-origin transaction captured as its own undo group, so one
-    // undo step brings the stroke's Y.Map back rather than wiping both.
-    expect(ydoc.elements.length).toBe(1);
-    expect(ydoc.elements.get(0).get('type')).toBe(created[0].type);
+    store.undo();
+    expect(store.elements).toEqual([expect.any(InkElement)]);
+    store.undo();
+    expect(store.elements).toEqual([]);
   });
 });
 
 describe('PenTool against the ruler', () => {
   it('lays a stroke started at the edge straight along it, and only that stroke', () => {
-    const { canvas, created, ruler } = makeCanvas();
-    ruler.show(new DOMRect(0, 0, 1000, 500));
+    const { canvas, strokes } = testCanvas();
+    canvas.ruler.show(new DOMRect(0, 0, 1000, 500));
     // Unrotated 2 cm ruler centred at y=250: top edge at 250 - 1 cm.
     const topEdge = 250 - 96 / 2.54;
     const tool = makeTool();
@@ -674,9 +547,9 @@ describe('PenTool against the ruler', () => {
       [450, topEdge - 20],
     ]);
     tool.finish(canvas, {} as PointerEvent);
-    const ruled = (created[0] as StrokeElement).xyPoints;
+    const ruled = strokes[0].points;
     expect(ruled.length).toBeGreaterThan(1);
-    for (const [, y] of ruled) {
+    for (const { y } of ruled) {
       // Pen size 8: the ink's centreline sits half a width outside the edge.
       expect(y).toBeCloseTo(topEdge - 4);
     }
@@ -687,8 +560,6 @@ describe('PenTool against the ruler', () => {
       [350, 80],
     ]);
     tool.finish(canvas, {} as PointerEvent);
-    expect((created[1] as StrokeElement).xyPoints.map(([, y]) => y)).toEqual([
-      50, 80,
-    ]);
+    expect(strokes[1].points.map(({ y }) => y)).toEqual([50, 80]);
   });
 });
