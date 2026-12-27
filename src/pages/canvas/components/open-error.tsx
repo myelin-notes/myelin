@@ -15,7 +15,7 @@ interface OpenErrorProps {
 export function OpenError({ noteId, error, onRetry }: OpenErrorProps) {
   const copy = useMessages().conversion;
   const repository = useRepository();
-  const reason = useRepositoryStatus().unconvertedNotes[noteId];
+  const problem = useRepositoryStatus().unconvertedNotes[noteId];
   const [legacy, setLegacy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -31,13 +31,16 @@ export function OpenError({ noteId, error, onRetry }: OpenErrorProps) {
     };
   }, [repository, noteId]);
 
-  const convert = () => {
+  const convert = (retry = false) => {
     setFailure(null);
-    repository.convertLibrary().then(onRetry, (cause: unknown) => {
+    repository.convertLibrary(retry).then(onRetry, (cause: unknown) => {
       setFailure(cause instanceof Error ? cause.message : String(cause));
     });
   };
 
+  // The other problems are not why a note stays closed.
+  const reason =
+    problem === 'version' || problem === 'missing-media' ? undefined : problem;
   const description = reason
     ? copy.reasons[reason]
     : legacy
@@ -60,9 +63,12 @@ export function OpenError({ noteId, error, onRetry }: OpenErrorProps) {
             </p>
           </div>
           {legacy && !reason ? (
-            <Button onClick={convert}>{copy.convert}</Button>
+            <Button onClick={() => convert()}>{copy.convert}</Button>
           ) : (
-            <Button variant="outline" onClick={onRetry}>
+            <Button
+              variant="outline"
+              onClick={reason === 'crashed' ? () => convert(true) : onRetry}
+            >
               {copy.retry}
             </Button>
           )}

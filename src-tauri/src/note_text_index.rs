@@ -370,31 +370,56 @@ pub struct NoteFlag {
     flag_type_id: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlagListing {
+    flags: Vec<NoteFlag>,
+    /// Notes whose flags are unknown.
+    unread_node_ids: Vec<String>,
+}
+
+fn list_flags(
+    sources: Vec<FlagSource>,
+    cache_file: impl Fn(&str) -> Option<PathBuf>,
+) -> FlagListing {
+    let mut listing = FlagListing {
+        flags: Vec::new(),
+        unread_node_ids: Vec::new(),
+    };
+    for source in sources {
+        let path = Path::new(&source.path);
+        // A legacy note without a file is an empty one.
+        if path.extension().is_some_and(|kind| kind == "mcanvas") && !path.exists() {
+            continue;
+        }
+        let Ok(flags) = flags_at(cache_file(&source.node_id).as_deref(), path) else {
+            listing.unread_node_ids.push(source.node_id);
+            continue;
+        };
+        let flags = flags.into_iter().map(|(id, label, flag_type_id)| NoteFlag {
+            node_id: source.node_id.clone(),
+            id,
+            label,
+            flag_type_id,
+        });
+        listing.flags.extend(flags);
+    }
+    listing
+}
+
 #[tauri::command]
 pub async fn list_note_flags(
     app: AppHandle,
     repo_id: Option<String>,
     sources: Vec<FlagSource>,
-) -> Result<Vec<NoteFlag>, String> {
+) -> Result<FlagListing, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut note_flags = Vec::new();
-        for source in sources {
-            let cache_file = repo_id
-                .as_deref()
-                .and_then(|repo_id| cache_path(&app, repo_id, &source.node_id).ok())
-                .map(flags_cache_path);
-            // An unreadable note contributes no flags rather than failing the whole folder.
-            let Ok(flags) = flags_at(cache_file.as_deref(), Path::new(&source.path)) else {
-                continue;
-            };
-            note_flags.extend(flags.into_iter().map(|(id, label, flag_type_id)| NoteFlag {
-                node_id: source.node_id.clone(),
-                id,
-                label,
-                flag_type_id,
-            }));
-        }
-        note_flags
+        list_flags(sources, |node_id| {
+            let repo_id = repo_id.as_deref()?;
+            cache_path(&app, repo_id, node_id)
+                .ok()
+                .map(flags_cache_path)
+        })
     })
     .await
     .map_err(|error| error.to_string())
@@ -562,6 +587,31 @@ mod tests {
         flag.insert(&mut txn, "uuid", "flag");
         flag.insert(&mut txn, "flagTypeId", flag_type_id);
         txn.encode_state_as_update_v1(&StateVector::default())
+    }
+
+    #[test]
+    fn a_flag_listing_says_which_notes_it_could_not_read() {
+        let dir =
+            std::env::temp_dir().join(format!("myelin-flag-listing-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("good.myelin"), flag_note("todo")).unwrap();
+        std::fs::write(dir.join("damaged.myelin"), b"MYELIN\x01\x01damaged").unwrap();
+        let sources = [
+            "good.myelin",
+            "damaged.myelin",
+            "gone.myelin",
+            "empty.mcanvas",
+        ]
+        .map(|name| FlagSource {
+            node_id: name.into(),
+            path: dir.join(name).to_string_lossy().into_owned(),
+        });
+
+        let listing = list_flags(sources.into(), |_| None);
+
+        assert_eq!(listing.flags.len(), 1);
+        assert_eq!(listing.unread_node_ids, ["damaged.myelin", "gone.myelin"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

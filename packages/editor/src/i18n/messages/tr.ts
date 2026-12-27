@@ -394,6 +394,8 @@ const tr: typeof en = {
     deleteTitle: (count: number) => `${count} bayrak silinsin mi?`,
     deleteDescription: 'Notlarından kaldırılacaklar.',
     editFailed: 'Bayraklar güncellenemedi',
+    unreadNotes: (names: string) =>
+      `Şu notlar okunamadığı için bayrakları gösterilmiyor: ${names}`,
   },
   graph: {
     title: 'Grafik',
@@ -1159,6 +1161,9 @@ const tr: typeof en = {
           ? '1 bayrak bu türü kullanıyor. Notlarınızdan da silinecek.'
           : `${count} bayrak bu türü kullanıyor. Notlarınızdan da silinecekler.`,
       removeConfirm: 'Sil',
+      kept: 'Bayrak türü silinmedi',
+      keptDescription: (names: string) =>
+        `Şu notlar okunamadı ve bu türü hâlâ kullanıyor olabilir: ${names}`,
     },
     toolbar: {
       clickForOptions: 'seçenekler için tıklayın',
@@ -1528,8 +1533,9 @@ const tr: typeof en = {
     progress: (completed: number, total: number) =>
       `${completed} / ${total} not`,
     finishing: 'Dönüştürülen notlar kaydediliyor…',
-    doneTitle: 'Bazı notlar dönüştürülmedi',
-    doneDescription: 'Diğer her şey hazır. Bu notlar olduğu gibi bırakıldı:',
+    doneTitle: 'Bazı notlarla ilgilenmeniz gerekiyor',
+    doneDescription:
+      'Bu notlar dışında kitaplığınız hazır. Dönüştürülemeyen notlar olduğu gibi bırakıldı.',
     done: 'Devam et',
     notConverted:
       'Bu not eski bir biçimde. Açmak için kitaplığınızı dönüştürün.',
@@ -1543,7 +1549,17 @@ const tr: typeof en = {
       newer: 'Myelin’in daha yeni bir sürümüyle oluşturulmuş.',
       'would-lose-content': 'Dönüştürülürse içeriğinin bir kısmı kaybolur.',
       failed: 'Dönüştürülemedi.',
+      crashed:
+        'Myelin, dönüştürme sırasında kapandı. Not bu cihaz için fazla büyük olabilir.',
+      version: 'Kayıtlı sürümlerinden biri dönüştürülemedi.',
+      'missing-media':
+        'Notta veya kayıtlı sürümlerinde bazı resimler veya dosyalar eksik ya da hasarlı.',
     },
+  },
+  skippedNotes: {
+    title: 'Bazı notlar atlandı',
+    description: (names: string) =>
+      `Şu notlar okunamadığı için değiştirilmedi: ${names}`,
   },
   shutdown: {
     title: 'Değişiklikler kaydediliyor…',
@@ -1552,6 +1568,10 @@ const tr: typeof en = {
     forceQuit: 'Yine de çık',
     forceQuitHint:
       'Eşitlenmemiş değişiklikler sırada kalır ve bir sonraki açılışta yeniden denenir.',
+    failedTitle: 'Değişiklikleriniz kaydedilemedi',
+    failedDescription:
+      'Kaydetme başarısız olduğu için pencere açık kaldı. Şimdi çıkarsanız kaydedilmemiş değişiklikler kaybolur.',
+    back: 'Uygulamaya dön',
   },
 };
 

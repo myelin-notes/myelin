@@ -1,3 +1,4 @@
+import { Logger } from '@myelin/shared/logger';
 import type { PenStroke, PenStyle } from '../canvas-store';
 import {
   canMoveElementOrderForSelection,
@@ -11,6 +12,8 @@ import type { Vector2 } from '../geometry';
 import { rgbaOf } from './color';
 import type { CanvasCopy, CanvasDocument, DocumentChange } from './document';
 import { LiveStroke, PenOptions } from './generated/canvas_wasm.js';
+
+const logger = new Logger('CoreCanvasStore');
 
 export interface CoreCanvasStoreOptions {
   document: CanvasDocument;
@@ -62,7 +65,13 @@ export class CoreCanvasStore {
     this.stopListening?.();
     this.updateListeners.clear();
     for (const element of [...this.byId.values(), ...this.loose.values()]) {
-      this.options.onElementRemoved(element);
+      try {
+        this.options.onElementRemoved(element);
+      } catch (error) {
+        logger.error('Failed to dispose element', error, {
+          uuid: element.uuid,
+        });
+      }
     }
     this.byId.clear();
     this.loose.clear();

@@ -381,6 +381,8 @@ const zhHans: typeof en = {
     deleteTitle: (count: number) => `删除 ${count} 个旗标？`,
     deleteDescription: '它们将从所在笔记中移除。',
     editFailed: '无法更新旗标',
+    unreadNotes: (names: string) =>
+      `以下笔记无法读取，因此未显示其中的旗标：${names}`,
   },
   graph: {
     title: '关系图谱',
@@ -1117,6 +1119,9 @@ const zhHans: typeof en = {
       removeDescription: (count: number) =>
         `有 ${count} 个旗标使用此类型，它们也会从笔记中删除。`,
       removeConfirm: '删除',
+      kept: '未删除该旗标类型',
+      keptDescription: (names: string) =>
+        `以下笔记无法读取，可能仍在使用该类型：${names}`,
     },
     toolbar: {
       clickForOptions: '点击查看选项',
@@ -1477,8 +1482,8 @@ const zhHans: typeof en = {
     progress: (completed: number, total: number) =>
       `第 ${completed} 个，共 ${total} 个笔记`,
     finishing: '正在保存转换后的笔记…',
-    doneTitle: '部分笔记未转换',
-    doneDescription: '其他内容均已就绪。以下笔记保持原样：',
+    doneTitle: '部分笔记需要留意',
+    doneDescription: '除以下笔记外，资料库已就绪。无法转换的笔记保持原样。',
     done: '继续',
     notConverted: '此笔记使用旧格式。请转换资料库后再打开。',
     cannotOpen: '无法打开此笔记',
@@ -1490,7 +1495,14 @@ const zhHans: typeof en = {
       newer: '由更新版本的 Myelin 创建。',
       'would-lose-content': '转换会丢失部分内容。',
       failed: '无法转换。',
+      crashed: '转换此笔记时 Myelin 意外关闭，可能是因为它对本设备来说过大。',
+      version: '其某个历史版本无法转换。',
+      'missing-media': '此笔记或其历史版本中的部分图片或文件缺失或损坏。',
     },
+  },
+  skippedNotes: {
+    title: '部分笔记被跳过',
+    description: (names: string) => `以下笔记无法读取，未作更改：${names}`,
   },
   shutdown: {
     title: '正在保存更改…',
@@ -1498,6 +1510,10 @@ const zhHans: typeof en = {
     progress: (count: number) => `正在同步 ${count} 项更改…`,
     forceQuit: '仍要退出',
     forceQuitHint: '未同步的更改会保留在队列中，下次启动时重试。',
+    failedTitle: '无法保存你的更改',
+    failedDescription:
+      '保存失败，因此窗口保持打开。现在退出将丢失未保存的更改。',
+    back: '返回应用',
   },
 };
 

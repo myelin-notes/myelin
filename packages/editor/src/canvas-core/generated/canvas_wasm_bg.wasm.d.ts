@@ -46,6 +46,7 @@ export const canvas_publishTranscript: (a: number, b: number, c: number, d: numb
 export const canvas_recolorInk: (a: number, b: number, c: number, d: number) => [number, number];
 export const canvas_releaseTranscription: (a: number, b: number, c: number) => number;
 export const canvas_relinkNotes: (a: number, b: number, c: number) => [number, number];
+export const canvas_relinkOutput: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
 export const canvas_remove: (a: number, b: number, c: number) => [number, number];
 export const canvas_removePdfPage: (a: number, b: number, c: number, d: number, e: number) => number;
 export const canvas_reorder: (a: number, b: number, c: number, d: number) => void;

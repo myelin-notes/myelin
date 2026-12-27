@@ -17,6 +17,7 @@ import { useRepository, useRepositoryStatus } from './repo-context';
 
 const logger = new Logger('RepositoryConversionGate');
 
+/** Also shown in the settings, for whoever missed the dialog. */
 export function describeUnconverted(
   notes: Readonly<Record<string, UnconvertedReason>>,
   reasons: Record<UnconvertedReason, string>,
@@ -40,7 +41,7 @@ export function RepositoryConversionGate() {
   const unconverted = Object.keys(status.unconvertedNotes).length > 0;
   const step = converting
     ? 'converting'
-    : finished && unconverted
+    : (finished || error) && unconverted
       ? 'result'
       : status.legacyNotes > 0 && !dismissed && !status.initializing
         ? 'ask'
@@ -130,7 +131,14 @@ export function RepositoryConversionGate() {
                 copy.reasons,
               )}
             />
-            <Button onClick={() => setFinished(false)}>{copy.done}</Button>
+            <Button
+              onClick={() => {
+                setFinished(false);
+                setError(null);
+              }}
+            >
+              {copy.done}
+            </Button>
           </>
         )}
         {step === 'ask' && (

@@ -16,7 +16,7 @@ import { ElementType } from '../elements/element-type';
 import { InkElement } from '../elements/ink-element';
 import { PdfElement } from '../elements/pdf';
 import { ShapeElement } from '../elements/shape-element';
-import { openPdfDocument } from '../pdf-renderer';
+import { getPdfDocumentPageSizes, openPdfDocument } from '../pdf-renderer';
 import { testDocument, testHost } from '../test/canvas-document';
 import { CoreAnchoring } from './anchoring';
 import { CoreCanvasStore } from './store';
@@ -25,6 +25,7 @@ vi.mock('../pdf-renderer', async () => ({
   ...(await vi.importActual<typeof import('../pdf-renderer')>(
     '../pdf-renderer',
   )),
+  getPdfDocumentPageSizes: vi.fn(),
   getPdfPageTexts: vi.fn(async () => ['first', 'second', 'third']),
   openPdfDocument: vi.fn(),
 }));
@@ -34,6 +35,7 @@ beforeEach(() => {
     numPages: 3,
     loadingTask: { destroy: async () => {} },
   } as never);
+  vi.mocked(getPdfDocumentPageSizes).mockImplementation(async () => SIZES);
 });
 
 const FILE = new Uint8Array([1, 2, 3]);
@@ -185,6 +187,52 @@ it('stores the text of a PDF once, for search on any device', async () => {
   expect(other.document.takeUpdate()).toBeUndefined();
 });
 
+it('leaves a deleted page deleted, and writes nothing, when the PDF is opened again', async () => {
+  const { document, pdf, files } = await withPdf();
+  page(pdf).deletePage(1);
+  document.endStep();
+  vi.mocked(openPdfDocument).mockClear();
+
+  const other = open(document.encode(), files);
+  await settled();
+
+  expect(openPdfDocument).toHaveBeenCalledOnce();
+  const there = other.store.getElementByUuid(pdf.uuid) as PdfElement;
+  expect(heights(there)).toEqual([100, 300]);
+  expect(other.document.takeUpdate()).toBeUndefined();
+});
+
+const found = (pdf: PdfElement) => {
+  const content = pdf.getCanvasSearchContent();
+  return content?.kind === 'pdf'
+    ? content.pages.map((p) => [p.position, p.bounds.height, p.text])
+    : [];
+};
+
+it('searches the pages of a PDF where they are now, without the deleted ones', async () => {
+  const { document, pdf, files } = await withPdf();
+  page(pdf).insertBlankPage(0);
+  page(pdf).deletePage(2);
+  document.endStep();
+  const left = [
+    [1, 100, 'first'],
+    [2, 300, 'third'],
+  ];
+  expect(found(pdf)).toEqual(left);
+
+  const other = open(document.encode(), files);
+  const there = other.store.getElementByUuid(pdf.uuid) as PdfElement;
+  expect(found(there)).toEqual(left);
+
+  document.undo();
+  other.document.applyRemote(document.takeUpdate() as Uint8Array);
+  expect(found(there).map(([, , text]) => text)).toEqual([
+    'first',
+    'second',
+    'third',
+  ]);
+});
+
 it('pastes a copy with its files into another canvas, as one undo step', async () => {
   const { store, pdf, shape } = await withPdf();
   const copy = store.copy([pdf, shape]);
@@ -236,4 +284,9 @@ it('keeps the look of a canvas, with its picture, for other devices', async () =
   });
   other.clear();
   expect(hasCanvasStyleOverride(other)).toBe(false);
+
+  const src = 'data:image/svg+xml;base64,PHN2Zy8+';
+  setCanvasStyle(style, { image: { ...image, src } });
+  const unsafe = open(document.encode(), files).document.canvasStyle;
+  expect(getCanvasStyle(unsafe).image).toBeNull();
 });

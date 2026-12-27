@@ -7,6 +7,7 @@ import {
   type Transaction,
 } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
+import { COMPOSITION_END_MS } from '../../canvas-core/page/binding';
 import { resolveInkColor } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { DrawableCanvas } from '../../drawable-canvas';
@@ -23,6 +24,7 @@ import type {
   SearchableElement,
 } from '../canvas-searchable-element';
 import { ElementType } from '../element-type';
+import { remoteChange } from './remote-change';
 import {
   applyDocumentStyle,
   applySelectionStyle,
@@ -76,6 +78,7 @@ export class TextElement
 
   private _richText = docFromText('');
   private _view: EditorView | null = null;
+  private _releaseRemote: (() => void) | null = null;
   // Inputs of the inline styles `syncDOM` last wrote. It runs on every canvas frame, and WebKit
   // dirties style on any assignment, even of an identical value.
   private _domStyleKey = '';
@@ -301,6 +304,15 @@ export class TextElement
           : [],
       }),
       editable: () => owner._editing,
+      // Changing text under an input method would end its composition.
+      handleDOMEvents: {
+        compositionstart: () => {
+          owner._releaseRemote ??= owner._canvas?.document.holdRemote() ?? null;
+        },
+        compositionend: () => {
+          setTimeout(() => owner.composed(), COMPOSITION_END_MS);
+        },
+      },
       handleKeyDown(view, event) {
         if (event.key === 'Enter') {
           event.preventDefault();
@@ -361,7 +373,26 @@ export class TextElement
     return editor;
   }
 
+  private composed(): void {
+    if (this._view?.composing) {
+      setTimeout(() => this.composed(), COMPOSITION_END_MS);
+      return;
+    }
+    this._releaseRemote?.();
+    this._releaseRemote = null;
+  }
+
+  // For leaving mid-composition: the view still has to read what was composed, and this may run
+  // while the document is reporting a change.
+  private releaseRemoteSoon(): void {
+    if (this._releaseRemote) {
+      setTimeout(this._releaseRemote, COMPOSITION_END_MS);
+      this._releaseRemote = null;
+    }
+  }
+
   public override disposeDOM(): void {
+    this.releaseRemoteSoon();
     this._view?.destroy();
     this._view = null;
     this._domStyleKey = '';
@@ -394,6 +425,7 @@ export class TextElement
 
   public override exitEditMode(): void {
     this._editing = false;
+    this.releaseRemoteSoon();
 
     const view = this._view;
     const canvas = this._canvas;
@@ -481,17 +513,12 @@ export class TextElement
   }
 
   private updateViewDocument(): void {
-    if (!this._view || this._view.state.doc.eq(this._richText)) {
+    const view = this._view;
+    if (!view || view.state.doc.eq(this._richText)) {
       return;
     }
-    const selection = TextSelection.atEnd(this._richText);
-    this._view.updateState(
-      EditorState.create({
-        schema: textSchema,
-        doc: this._richText,
-        selection,
-        plugins: this._view.state.plugins,
-      }),
+    view.updateState(
+      view.state.apply(remoteChange(view.state, this._richText)),
     );
   }
 

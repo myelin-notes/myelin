@@ -4,6 +4,7 @@ import type { NoteBacklink, VFSNodeId } from './types';
 export interface RenameNoteReferencesResult {
   sourceCount: number;
   linkCount: number;
+  skippedNotes?: string[];
 }
 
 export async function renameNoteReferences(

@@ -6,15 +6,29 @@ type OnEvent = (event: DownloadEvent) => void;
 const getVersion = vi.fn(async () => '1.0.0');
 const check = vi.fn();
 const relaunch = vi.fn(async () => {});
-const downloadAndInstall = vi.fn(async (_onEvent: OnEvent) => {});
+const download = vi.fn(async (_onEvent: OnEvent) => {});
+const install = vi.fn(async () => {});
+const otherWindows: { label: string; close: () => Promise<void> }[] = [];
+let shutdownFailed: () => void = () => {};
 
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: () => getVersion() }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (_event: string, handler: () => void) => {
+    shutdownFailed = handler;
+    return () => {};
+  },
+}));
+vi.mock('@tauri-apps/api/webviewWindow', () => ({
+  getCurrentWebviewWindow: () => ({ label: 'main' }),
+  getAllWebviewWindows: async () => [{ label: 'main' }, ...otherWindows],
+}));
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: () => relaunch() }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: () => check() }));
 
 const fakeUpdate = {
   version: '1.2.0',
-  downloadAndInstall,
+  download,
+  install,
 } as unknown as Update;
 
 // installUpdate keeps the in-flight download in module state, so each test
@@ -63,11 +77,12 @@ describe('checkForUpdate', () => {
 describe('installUpdate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    downloadAndInstall.mockImplementation(async () => {});
+    download.mockImplementation(async () => {});
+    otherWindows.length = 0;
   });
 
   it('reports progress against the content length, then relaunches', async () => {
-    downloadAndInstall.mockImplementation(async (onEvent: OnEvent) => {
+    download.mockImplementation(async (onEvent: OnEvent) => {
       onEvent({ event: 'Started', data: { contentLength: 100 } });
       onEvent({ event: 'Progress', data: { chunkLength: 25 } });
       onEvent({ event: 'Progress', data: { chunkLength: 25 } });
@@ -83,7 +98,7 @@ describe('installUpdate', () => {
   });
 
   it('stays silent about progress when the size is unknown', async () => {
-    downloadAndInstall.mockImplementation(async (onEvent: OnEvent) => {
+    download.mockImplementation(async (onEvent: OnEvent) => {
       onEvent({ event: 'Started', data: { contentLength: undefined } });
       onEvent({ event: 'Progress', data: { chunkLength: 25 } });
     });
@@ -103,12 +118,12 @@ describe('installUpdate', () => {
       installUpdate(fakeUpdate, () => {}),
     ]);
 
-    expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+    expect(download).toHaveBeenCalledTimes(1);
     expect(relaunch).toHaveBeenCalledTimes(1);
   });
 
   it('allows a retry after a failed download', async () => {
-    downloadAndInstall.mockRejectedValueOnce(new Error('network down'));
+    download.mockRejectedValueOnce(new Error('network down'));
     const { installUpdate } = await loadUpdater();
 
     await expect(installUpdate(fakeUpdate, () => {})).rejects.toThrow(
@@ -117,7 +132,63 @@ describe('installUpdate', () => {
     expect(relaunch).not.toHaveBeenCalled();
 
     await installUpdate(fakeUpdate, () => {});
-    expect(downloadAndInstall).toHaveBeenCalledTimes(2);
+    expect(download).toHaveBeenCalledTimes(2);
     expect(relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it('installs only after every window has closed and this one has saved', async () => {
+    const { installUpdate } = await loadUpdater();
+    const { registerShutdownTask } = await import('./shutdown-tasks');
+    const steps: string[] = [];
+    otherWindows.push({
+      label: 'second',
+      close: async () => {
+        setTimeout(() => {
+          steps.push('second window gone');
+          otherWindows.length = 0;
+        }, 20);
+      },
+    });
+    registerShutdownTask(() => {
+      steps.push('save');
+    });
+    install.mockImplementationOnce(async () => {
+      steps.push('install');
+    });
+    relaunch.mockImplementationOnce(async () => {
+      steps.push('relaunch');
+    });
+
+    await installUpdate(fakeUpdate, () => {});
+
+    // The tasks run twice each time, and once more where install returns.
+    expect(steps.filter((step, i) => step !== steps[i - 1])).toEqual([
+      'second window gone',
+      'save',
+      'install',
+      'save',
+      'relaunch',
+    ]);
+  });
+
+  it('does not install when this window cannot save', async () => {
+    const { installUpdate } = await loadUpdater();
+    const { registerShutdownTask } = await import('./shutdown-tasks');
+    registerShutdownTask(() => Promise.reject(new Error('disk full')));
+
+    await expect(installUpdate(fakeUpdate, () => {})).rejects.toThrow();
+    expect(install).not.toHaveBeenCalled();
+    expect(relaunch).not.toHaveBeenCalled();
+  });
+
+  it('does not install when another window cannot save', async () => {
+    const { installUpdate } = await loadUpdater();
+    otherWindows.push({
+      label: 'second',
+      close: async () => shutdownFailed(),
+    });
+
+    await expect(installUpdate(fakeUpdate, () => {})).rejects.toThrow();
+    expect(install).not.toHaveBeenCalled();
   });
 });

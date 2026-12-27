@@ -4,7 +4,7 @@ import {
   splitBlock,
   toggleMark,
 } from 'prosemirror-commands';
-import type { Node as PMNode } from 'prosemirror-model';
+import type { Node as PMNode, Slice } from 'prosemirror-model';
 import {
   type Command,
   EditorState,
@@ -16,6 +16,7 @@ import { tableEditing } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
 import { expect, it, vi } from 'vitest';
 import { ElementType } from '../../elements/element-type';
+import { codeRunStore } from '../../page-frame/pm/code-block/run-store';
 import { noteLinkPlugin } from '../../page-frame/pm/markdown/note-links';
 import { redo, undo } from '../../page-frame/pm/page-source';
 import { schema } from '../../page-frame/pm/schema';
@@ -65,9 +66,10 @@ class Editor {
 
   public constructor(
     public readonly document: CanvasDocument,
-    ...plugins: Plugin[]
+    plugins: Plugin[] = [],
+    private readonly page = PAGE,
   ) {
-    const binding = new PageBinding(document, PAGE);
+    const binding = new PageBinding(document, page);
     this.state = EditorState.create({
       schema,
       doc: binding.doc,
@@ -79,6 +81,10 @@ class Editor {
   }
 
   public hasFocus = () => true;
+
+  public get pageId(): string {
+    return this.page;
+  }
 
   public dispatch = (tr: Transaction) => {
     const old = this.state;
@@ -136,7 +142,7 @@ function textOf(doc: PMNode): string {
   return text;
 }
 
-const ids = (editor: Editor) => [...editor.document.page(PAGE).ids];
+const ids = (editor: Editor) => [...editor.document.page(editor.pageId).ids];
 
 it('stores every kind of block and inline content', () => {
   const editor = new Editor(open(null, 'a'));
@@ -220,12 +226,51 @@ it('keeps both sides when two people type in one paragraph', () => {
   expect(b.doc.toJSON()).toEqual(a.doc.toJSON());
 });
 
+it('leaves one formula when two people change it, on the page and in a cell', () => {
+  const formula = () =>
+    nodes.paragraph.create(
+      null,
+      nodes.mathInline.create(null, schema.text('x')),
+    );
+  const [a, b] = pair(
+    formula(),
+    nodes.table.create(null, [
+      nodes.table_row.create(null, [nodes.table_cell.create(null, formula())]),
+    ]),
+  );
+  const type = (editor: Editor, text: string) => {
+    const ends: number[] = [];
+    editor.doc.descendants((node, at) => {
+      if (node.type === nodes.mathInline) {
+        ends.push(at + 1 + node.content.size);
+      }
+    });
+    for (const end of ends.reverse()) {
+      editor.dispatch(editor.state.tr.insertText(text, end));
+    }
+    editor.document.endStep();
+  };
+  type(a, '+1');
+  type(b, '+2');
+  sync(a, b);
+  const found: string[] = [];
+  a.doc.descendants((node) => {
+    if (node.type === nodes.mathInline) {
+      found.push(node.textContent);
+    }
+  });
+  expect(found).toHaveLength(2);
+  expect(['x+1', 'x+2']).toContain(found[0]);
+  expect(['x+1', 'x+2']).toContain(found[1]);
+  expect(b.doc.toJSON()).toEqual(a.doc.toJSON());
+});
+
 it('fills in note links after an edit only, so that opening writes nothing and undo can be redone', async () => {
   const [{ document }] = pair(
     nodes.paragraph.create(null, nodes.noteLink.create({ title: 'N' })),
   );
   const resolve = vi.fn(async () => ({ noteId: 'n', pageFrameId: null }));
-  const editor = new Editor(document, noteLinkPlugin(schema, resolve));
+  const editor = new Editor(document, [noteLinkPlugin(schema, resolve)]);
   const noteId = () => {
     let id: string | null = null;
     editor.doc.descendants((node) => {
@@ -464,4 +509,203 @@ it('stays equal to the document through random edits on two devices', () => {
     expect(a.doc.toJSON(), `after round ${round}`).toEqual(b.doc.toJSON());
   }
   expect(a.saved.toJSON()).toEqual(a.doc.toJSON());
+});
+
+const CARD = '00000000-0000-4000-8000-0000000000c1';
+const OTHER_PAGE = '00000000-0000-4000-8000-000000000002';
+
+const python = (text: string, blockId: string | null = null) =>
+  nodes.codeBlock.create({ language: 'python', blockId }, schema.text(text));
+
+const codeIds = (editor: Editor) => {
+  const found: (string | null)[] = [];
+  editor.doc.descendants((node) => {
+    if (node.type === nodes.codeBlock) {
+      found.push(node.attrs.blockId);
+    }
+  });
+  return found;
+};
+
+function addCard(editor: Editor, blockId: string) {
+  editor.document.add(ElementType.CODE_OUTPUT, CARD, {
+    frameUuid: PAGE,
+    blockId,
+    detached: false,
+    savedOutput: null,
+    offsetX: 0,
+    offsetY: 0,
+    scaleX: 1,
+    scaleY: 1,
+    rotation: 0,
+  });
+  editor.document.endStep();
+}
+
+/** The code block the card is linked to, as [page, block]. */
+function link({ document }: Editor) {
+  const { fields } = document.record(CARD)!;
+  return [fields.frameUuid, fields.blockId];
+}
+
+/** A page with a code block between two lines, the block having an output card. */
+function withCard() {
+  const editor = new Editor(open(null, 'a'));
+  editor.set(p('above'), python('print(1)'), p('below'));
+  const id = codeIds(editor)[0]!;
+  addCard(editor, id);
+  return { editor, id };
+}
+
+/** From the line above the code block to the line below, as selected with the mouse. */
+const around = (editor: Editor) => {
+  const { doc } = editor;
+  return [doc.child(0).nodeSize - 1, doc.content.size - 'below'.length - 1];
+};
+
+function copy(editor: Editor) {
+  const [from, to] = around(editor);
+  return editor.doc.slice(from, to);
+}
+
+function cut(editor: Editor) {
+  const [from, to] = around(editor);
+  const slice = copy(editor);
+  editor.dispatch(editor.state.tr.delete(from, to));
+  editor.document.endStep();
+  return slice;
+}
+
+function paste(editor: Editor, slice: Slice) {
+  const end = TextSelection.atEnd(editor.doc);
+  editor.dispatch(editor.state.tr.setSelection(end).replaceSelection(slice));
+  editor.document.endStep();
+}
+
+it('takes the output card along when a code block is cut and pasted, and back on undo', () => {
+  const { editor, id } = withCard();
+  codeRunStore.start(id, 'python', () => {});
+  codeRunStore.appendItem(id, { kind: 'line', stream: 'stdout', text: '1' });
+  codeRunStore.finish(id, {
+    exitCode: 0,
+    durationMs: 1,
+    error: null,
+    cancelled: false,
+  });
+
+  paste(editor, cut(editor));
+  const [pasted] = codeIds(editor);
+  expect(pasted).not.toBe(id);
+  expect(link(editor)).toEqual([PAGE, pasted]);
+  expect(codeRunStore.getSession(pasted!)?.items).toHaveLength(1);
+
+  editor.document.undo();
+  expect(codeIds(editor)).toEqual([]);
+  expect(link(editor)).toEqual([PAGE, id]);
+  editor.document.undo();
+  expect(codeIds(editor)).toEqual([id]);
+  editor.document.undo(true);
+  editor.document.undo(true);
+  expect(codeIds(editor)).toEqual([pasted]);
+  expect(link(editor)).toEqual([PAGE, pasted]);
+});
+
+it('takes the output card to another page of the note', () => {
+  const { editor } = withCard();
+  editor.document.add(ElementType.PAGE_FRAME, OTHER_PAGE, {
+    ...editor.document.record(PAGE)!.fields,
+  });
+  editor.document.endStep();
+  const other = new Editor(editor.document, [], OTHER_PAGE);
+
+  paste(other, cut(editor));
+
+  expect(link(other)).toEqual([OTHER_PAGE, codeIds(other)[0]]);
+});
+
+it('takes the output card into a table cell of another page', () => {
+  const { editor, id } = withCard();
+  editor.document.add(ElementType.PAGE_FRAME, OTHER_PAGE, {
+    ...editor.document.record(PAGE)!.fields,
+  });
+  editor.document.endStep();
+  const other = new Editor(editor.document, [], OTHER_PAGE);
+  other.set(createTableNode(schema, 1, 1));
+  const block = cut(editor).content.child(1);
+
+  other.dispatch(other.state.tr.replaceWith(3, 5, block));
+
+  expect(codeIds(other)).toEqual([id]);
+  expect(link(other)).toEqual([OTHER_PAGE, id]);
+});
+
+it('leaves the card where it is while a block still holds its id', () => {
+  const { editor, id } = withCard();
+  paste(editor, copy(editor));
+  expect(new Set(codeIds(editor)).size).toBe(2);
+  expect(link(editor)).toEqual([PAGE, id]);
+});
+
+it('gives the card to the first of two pastes only', () => {
+  const { editor } = withCard();
+  const slice = cut(editor);
+  paste(editor, slice);
+  const [first] = codeIds(editor);
+  paste(editor, slice);
+  expect(new Set(codeIds(editor)).size).toBe(2);
+  expect(link(editor)).toEqual([PAGE, first]);
+});
+
+it('links the card to the pasted block for a peer that still had the original', () => {
+  const { editor, id } = withCard();
+  const peer = new Editor(open(editor.document.encode(), 'b'));
+  editor.document.takeUpdate();
+
+  paste(editor, cut(editor));
+  peer.dispatch(peer.state.tr.insertText('# ', peer.doc.child(0).nodeSize + 1));
+  expect(link(peer)).toEqual([PAGE, id]);
+  sync(editor, peer);
+
+  expect(peer.doc.toJSON()).toEqual(editor.doc.toJSON());
+  expect(link(peer)).toEqual([PAGE, codeIds(peer)[0]]);
+  expect(link(editor)).toEqual(link(peer));
+});
+
+it('does not give a code block copied into a table cell the id of the original', () => {
+  const { editor, id } = withCard();
+  const slice = copy(editor);
+  editor.dispatch(
+    editor.state.tr.insert(0, createTableNode(schema, 1, 1)).scrollIntoView(),
+  );
+  const inCell = 3;
+  editor.dispatch(
+    editor.state.tr.replaceWith(inCell, inCell + 2, slice.content.child(1)),
+  );
+
+  const [cell, original] = codeIds(editor);
+  expect(original).toBe(id);
+  expect(cell).not.toBe(id);
+  expect(link(editor)).toEqual([PAGE, id]);
+  expect(editor.saved.toJSON()).toEqual(editor.doc.toJSON());
+});
+
+it('leaves the card behind when a code block is cut out of a table cell', () => {
+  const editor = new Editor(open(null, 'a'));
+  const id = crypto.randomUUID();
+  editor.set(
+    nodes.table.create(null, [
+      nodes.table_row.create(null, [
+        nodes.table_cell.create(null, [python('print(1)', id)]),
+      ]),
+    ]),
+    p(''),
+  );
+  addCard(editor, id);
+  const block = python('print(1)', id);
+
+  editor.dispatch(editor.state.tr.delete(3, 3 + block.nodeSize));
+  editor.dispatch(editor.state.tr.insert(editor.doc.content.size, block));
+
+  expect(codeIds(editor)[0]).not.toBe(id);
+  expect(link(editor)).toEqual([PAGE, id]);
 });

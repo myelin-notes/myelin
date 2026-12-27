@@ -414,6 +414,8 @@ const fr: typeof en = {
       `Supprimer ${count} ${count === 1 ? 'drapeau' : 'drapeaux'} ?`,
     deleteDescription: 'Ils seront retirés de leurs notes.',
     editFailed: 'Impossible de mettre à jour les drapeaux',
+    unreadNotes: (names: string) =>
+      `Ces notes n’ont pas pu être lues, leurs drapeaux ne sont donc pas affichés : ${names}`,
   },
   graph: {
     title: 'Graphe',
@@ -1182,6 +1184,9 @@ const fr: typeof en = {
           ? '1 drapeau utilise ce type. Il sera aussi supprimé de vos notes.'
           : `${count} drapeaux utilisent ce type. Ils seront aussi supprimés de vos notes.`,
       removeConfirm: 'Supprimer',
+      kept: 'Le type de drapeau n’a pas été supprimé',
+      keptDescription: (names: string) =>
+        `Ces notes n’ont pas pu être lues et l’utilisent peut-être encore : ${names}`,
     },
     toolbar: {
       clickForOptions: 'cliquez pour les options',
@@ -1558,9 +1563,9 @@ const fr: typeof en = {
     progress: (completed: number, total: number) =>
       `${completed} notes sur ${total}`,
     finishing: 'Enregistrement des notes converties…',
-    doneTitle: 'Certaines notes n’ont pas été converties',
+    doneTitle: 'Certaines notes demandent votre attention',
     doneDescription:
-      'Tout le reste est prêt. Ces notes ont été laissées telles quelles :',
+      'Votre bibliothèque est prête, à l’exception de ces notes. Une note qui n’a pas pu être convertie a été laissée telle quelle.',
     done: 'Continuer',
     notConverted:
       'Cette note est dans un ancien format. Convertissez votre bibliothèque pour l’ouvrir.',
@@ -1575,7 +1580,17 @@ const fr: typeof en = {
       'would-lose-content':
         'La convertir ferait perdre une partie de son contenu.',
       failed: 'Elle n’a pas pu être convertie.',
+      crashed:
+        'Myelin s’est fermé pendant sa conversion, peut-être parce qu’elle est trop volumineuse pour cet appareil.',
+      version: 'L’une de ses versions enregistrées n’a pas pu être convertie.',
+      'missing-media':
+        'Des images ou des fichiers de cette note, ou de ses versions enregistrées, sont manquants ou endommagés.',
     },
+  },
+  skippedNotes: {
+    title: 'Certaines notes ont été ignorées',
+    description: (names: string) =>
+      `Ces notes n’ont pas pu être lues et n’ont pas été modifiées : ${names}`,
   },
   shutdown: {
     title: 'Enregistrement des modifications…',
@@ -1586,6 +1601,10 @@ const fr: typeof en = {
     forceQuit: 'Quitter quand même',
     forceQuitHint:
       'Les modifications non synchronisées restent en attente et seront réessayées au prochain lancement.',
+    failedTitle: 'Impossible d’enregistrer vos modifications',
+    failedDescription:
+      'La fenêtre est restée ouverte, car l’enregistrement a échoué. Si vous quittez maintenant, les modifications non enregistrées seront perdues.',
+    back: 'Revenir à l’application',
   },
 };
 

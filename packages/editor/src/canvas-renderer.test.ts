@@ -88,9 +88,10 @@ describe('backgroundGridLevel', () => {
     );
     for (let zoom = MIN_ZOOM; zoom <= MAX_ZOOM; zoom *= 1.001) {
       const current = previous.map((_, index) => lineAlpha(index, zoom));
-      for (let index = 0; index < current.length; index++) {
-        expect(Math.abs(current[index] - previous[index])).toBeLessThan(0.01);
-      }
+      const jumps = current.map((alpha, index) =>
+        Math.abs(alpha - previous[index]),
+      );
+      expect(Math.max(...jumps)).toBeLessThan(0.01);
       previous = current;
     }
   });

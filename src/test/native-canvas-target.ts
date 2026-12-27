@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
 import { Canvas, type CanvasDocument } from '@myelin/editor/canvas-core';
 import { ElementType } from '@myelin/editor/elements/element-type';
+import type { FileType } from '@myelin/editor/sync/repo/file-types';
 import type {
   NativeDocumentChange,
   NativeDocumentSnapshot,
@@ -78,6 +79,15 @@ export function nativeCanvasTarget(bytes?: Uint8Array) {
       },
     ),
     subscribeData: () => () => {},
+    getNode: async () => null,
+    createFile: vi.fn(
+      async (
+        _name: string,
+        _fileType: FileType,
+        _parentId: string | null,
+        _bytes?: Uint8Array,
+      ) => 'recovered',
+    ),
   } satisfies NativeDocumentTarget;
   return {
     target,

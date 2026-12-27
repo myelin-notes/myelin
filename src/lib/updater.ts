@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
+import { getMessages } from '@myelin/editor/i18n';
 import { Logger } from '@myelin/shared/logger';
 import { getVersion } from '@tauri-apps/api/app';
+import { listen } from '@tauri-apps/api/event';
+import {
+  getAllWebviewWindows,
+  getCurrentWebviewWindow,
+} from '@tauri-apps/api/webviewWindow';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { IS_DEV, MOBILE_PLATFORM } from '@/lib/env';
+import { runShutdownTasks, SHUTDOWN_FAILED_EVENT } from '@/lib/shutdown-tasks';
 
 const logger = new Logger('Updater');
 
@@ -61,6 +68,36 @@ export function installUpdate(
   return inFlight;
 }
 
+async function saveThisWindow(): Promise<void> {
+  const failures = await runShutdownTasks();
+  if (failures.length > 0) {
+    logger.error('Could not save before updating', failures[0]);
+    throw new Error(getMessages().shutdown.failedTitle);
+  }
+}
+
+// Each window saves as it closes, and stays open when it cannot.
+async function closeOtherWindows(): Promise<void> {
+  let failed = false;
+  const unlisten = await listen(SHUTDOWN_FAILED_EVENT, () => {
+    failed = true;
+  });
+  try {
+    const { label } = getCurrentWebviewWindow();
+    const others = async () =>
+      (await getAllWebviewWindows()).filter((win) => win.label !== label);
+    await Promise.all((await others()).map((win) => win.close()));
+    while ((await others()).length > 0) {
+      if (failed) {
+        throw new Error(getMessages().shutdown.failedTitle);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  } finally {
+    unlisten();
+  }
+}
+
 async function download(
   update: Update,
   onProgress: (fraction: number) => void,
@@ -68,7 +105,7 @@ async function download(
   let downloaded = 0;
   let total = 0;
   try {
-    await update.downloadAndInstall((event) => {
+    await update.download((event) => {
       switch (event.event) {
         case 'Started':
           total = event.data.contentLength ?? 0;
@@ -84,6 +121,12 @@ async function download(
           break;
       }
     });
+    await closeOtherWindows();
+    await saveThisWindow();
+    // The process exits inside install on Windows.
+    await update.install();
+    // Whatever was edited while it installed.
+    await saveThisWindow();
     await relaunch();
   } catch (error) {
     inFlight = null;

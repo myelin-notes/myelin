@@ -125,17 +125,23 @@ pub(super) fn rename(
     let mut link_count = 0;
     let mut seen = HashSet::new();
     let mut updates = Vec::new();
+    let mut skipped = Vec::new();
     for id in sources {
         if !seen.insert(id.clone()) || !state.manifest.node(&id).is_some_and(Node::is_canvas) {
             continue;
         }
-        let before = document::vector(state.doc(&id)?);
+        let Ok(doc) = state.doc(&id) else {
+            skipped.push(state.manifest.nodes[&id].name.clone());
+            continue;
+        };
+        let before = document::vector(doc);
         state.transaction_active = true;
         let count = rewrite(state.doc_mut(&id)?, &target, &name, &kind);
         if count == 0 {
             continue;
         }
         let (update, _) = document::diff(state.doc(&id)?, Some(&before))?;
+        let lineage = document::lineage(state.doc(&id)?);
         let generation = state
             .sync
             .document_generations
@@ -151,6 +157,7 @@ pub(super) fn rename(
             source_session: None,
             origin: "local".into(),
             generation,
+            lineage,
             replacement: false,
         });
         source_count += 1;
@@ -162,8 +169,9 @@ pub(super) fn rename(
         state.commit_updates(updates)?;
     }
     changes.wake_remote = source_count > 0 && state.remote;
-    Ok((
-        json!({"sourceCount": source_count, "linkCount": link_count}),
-        changes,
-    ))
+    let mut result = json!({"sourceCount": source_count, "linkCount": link_count});
+    if !skipped.is_empty() {
+        result["skippedNotes"] = json!(skipped);
+    }
+    Ok((result, changes))
 }

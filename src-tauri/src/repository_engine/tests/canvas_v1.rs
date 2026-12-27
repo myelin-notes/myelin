@@ -1,7 +1,7 @@
 use super::*;
 use myelin_core::{
     block::{BlockId, BlockKind, ImageBlock, Page, Preset},
-    doc::Document,
+    doc::{CanvasStyleEdit, Document},
     node::{InlineObject, Kind, NodeData, Pos},
 };
 use std::sync::atomic::AtomicUsize;
@@ -54,6 +54,9 @@ pub(super) fn labels(bytes: &[u8]) -> Vec<String> {
 
 pub(super) fn note(labels: &[&str]) -> Vec<u8> {
     let mut doc = Document::new();
+    // Every document stores its first style under one fixed client, which proves nothing about
+    // where the document came from.
+    assert!(doc.edit_canvas_style(CanvasStyleEdit::Background(Some("#f0f0f0".into()))));
     for label in labels {
         add_flag(&mut doc, label);
     }
@@ -73,7 +76,7 @@ pub(super) async fn open(engine: &RepositoryEngine, id: &str) -> Result<Document
     Ok(v1(&update))
 }
 
-async fn send(
+pub(super) async fn send(
     engine: &RepositoryEngine,
     id: &str,
     update: Vec<u8>,
@@ -111,7 +114,7 @@ pub(super) async fn sync(engine: &RepositoryEngine, server: &TestServer) -> Chan
         .unwrap()
 }
 
-async fn github(
+pub(super) async fn github(
     manifest: Value,
     files: HashMap<String, Vec<u8>>,
 ) -> (Arc<Mutex<GitHubFixture>>, TestServer) {
@@ -121,7 +124,7 @@ async fn github(
     (state, server)
 }
 
-fn pushes(engine: &RepositoryEngine, id: &str) -> bool {
+pub(super) fn pushes(engine: &RepositoryEngine, id: &str) -> bool {
     let store = engine.store.lock().unwrap();
     let pending = |op: &Value| op["kind"] == "push-note" && op["nodeId"] == id;
     store.outbox.iter().any(pending)
@@ -351,6 +354,172 @@ async fn two_devices_merge_their_edits_and_share_media() {
     assert_eq!(clean_media(&second, start + 71 * DAY_MS).await, Ok(1));
 }
 
+async fn watch(engine: &RepositoryEngine, session: &str, open: bool) {
+    let (node_id, session_id) = ("note".into(), session.into());
+    let operation = match open {
+        true => RepositoryOperation::Subscribe {
+            node_id,
+            session_id,
+        },
+        false => RepositoryOperation::Unsubscribe {
+            node_id,
+            session_id,
+        },
+    };
+    engine.operate(operation).await.unwrap();
+}
+
+/// The document an open note holds, which can undo what it changes.
+async fn editor(engine: &RepositoryEngine) -> Document {
+    let mut doc = open(engine, "note").await.unwrap();
+    doc.enable_canvas_history();
+    doc
+}
+
+/// Saves what `change` does to the editor's document.
+async fn save(engine: &RepositoryEngine, doc: &mut Document, change: impl FnOnce(&mut Document)) {
+    doc.canvas_undo_boundary();
+    let before = doc.state_vector();
+    change(doc);
+    let update = framed(doc.update_since(&before));
+    send(engine, "note", update).await.unwrap();
+    engine.checkpoint_pending().await.unwrap();
+}
+
+fn delete_pictures(doc: &mut Document) {
+    let blocks = doc.layers().iter().flat_map(|layer| doc.blocks(layer.id));
+    let pictures: Vec<_> = blocks
+        .filter(|block| matches!(block.kind, BlockKind::Image(_)))
+        .map(|block| block.id)
+        .collect();
+    doc.remove_blocks(&pictures);
+}
+
+fn undo(doc: &mut Document) {
+    assert!(doc.canvas_undo(false));
+}
+
+async fn assert_pictures(engine: &RepositoryEngine, hashes: &[&String]) {
+    let saved = read(engine, "note").await;
+    let mut cited = document::media_references(&saved).unwrap();
+    cited.sort();
+    let mut expected: Vec<_> = hashes.iter().map(|hash| (*hash).clone()).collect();
+    expected.sort();
+    assert_eq!(cited, expected);
+    let store = engine.store.lock().unwrap();
+    for hash in hashes {
+        assert!(store.read_media(hash).is_some());
+    }
+}
+
+/// Runs the daily cleanup on `days` and returns how many files went.
+async fn clean_daily(engine: &RepositoryEngine, days: std::ops::RangeInclusive<u64>) -> usize {
+    let mut removed = 0;
+    for day in days {
+        removed += clean_media(engine, (1_000 + day) * DAY_MS).await.unwrap();
+    }
+    removed
+}
+
+#[tokio::test]
+async fn a_deleted_picture_stays_while_its_note_is_open_and_undo_brings_it_back() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "note", "myelin", note(&["base"])).await;
+    let (old, pasted) = (vec![7; 100], vec![8; 100]);
+    let old_hash = engine.store.lock().unwrap().put_media(&old).unwrap();
+    edit(&engine, "note", |doc| add_picture(doc, &old)).await;
+    engine.checkpoint_pending().await.unwrap();
+
+    watch(&engine, "editor", true).await;
+    let mut doc = editor(&engine).await;
+    let pasted_hash = engine.store.lock().unwrap().put_media(&pasted).unwrap();
+    save(&engine, &mut doc, |doc| add_picture(doc, &pasted)).await;
+    save(&engine, &mut doc, delete_pictures).await;
+    assert_pictures(&engine, &[]).await;
+    assert_eq!(clean_daily(&engine, 0..=31).await, 0);
+
+    save(&engine, &mut doc, undo).await;
+    watch(&engine, "editor", false).await;
+    assert_pictures(&engine, &[&old_hash, &pasted_hash]).await;
+    assert_eq!(clean_daily(&engine, 32..=63).await, 0);
+}
+
+#[tokio::test]
+async fn a_deleted_picture_goes_thirty_days_after_the_last_opening_of_its_note_closes() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "note", "myelin", note(&["base"])).await;
+    let picture = vec![7; 100];
+    engine.store.lock().unwrap().put_media(&picture).unwrap();
+    edit(&engine, "note", |doc| add_picture(doc, &picture)).await;
+    engine.checkpoint_pending().await.unwrap();
+
+    watch(&engine, "left", true).await;
+    watch(&engine, "right", true).await;
+    let mut doc = editor(&engine).await;
+    save(&engine, &mut doc, delete_pictures).await;
+    watch(&engine, "left", false).await;
+    assert_eq!(clean_daily(&engine, 0..=31).await, 0);
+
+    watch(&engine, "right", false).await;
+    assert_eq!(clean_daily(&engine, 32..=61).await, 0);
+    assert_eq!(clean_daily(&engine, 62..=62).await, 1);
+}
+
+#[tokio::test]
+async fn a_picture_another_device_removed_is_published_again_while_undo_can_restore_it() {
+    let (state, server) = github(
+        manifest_with("note", "myelin"),
+        HashMap::from([("note".into(), note(&["base"]))]),
+    )
+    .await;
+    let (first_directory, second_directory) = (TestDirectory::new(), TestDirectory::new());
+    let first = first_directory.engine(true);
+    let second = second_directory.engine(true);
+    sync(&first, &server).await;
+    sync(&second, &server).await;
+    // Opened before the picture exists, so only the sync shows it to this note.
+    watch(&second, "editor", true).await;
+
+    let picture = vec![7; 100];
+    let hash = first.store.lock().unwrap().put_media(&picture).unwrap();
+    edit(&first, "note", |doc| add_picture(doc, &picture)).await;
+    sync(&first, &server).await;
+    sync(&second, &server).await;
+    let mut doc = editor(&second).await;
+    save(&second, &mut doc, delete_pictures).await;
+    sync(&second, &server).await;
+
+    remove_media_from_remote(&state, &hash, "d");
+    sync(&second, &server).await;
+    sync(&second, &server).await;
+    assert_eq!(state.lock().unwrap().files[&hash], picture);
+
+    save(&second, &mut doc, undo).await;
+    sync(&second, &server).await;
+    sync(&first, &server).await;
+    assert_pictures(&second, &[&hash]).await;
+    assert_pictures(&first, &[&hash]).await;
+    assert!(second.store.lock().unwrap().outbox.is_empty());
+}
+
+#[tokio::test]
+async fn storing_unused_media_again_restarts_its_thirty_days() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    let picture = vec![7; 100];
+    let put = || engine.store.lock().unwrap().put_media(&picture).unwrap();
+    put();
+    let progress = directory.0.join("data/.native-media-unused.json");
+    assert!(!progress.exists());
+
+    assert_eq!(clean_daily(&engine, 0..=29).await, 0);
+    put();
+    assert_eq!(clean_daily(&engine, 30..=59).await, 0);
+    assert_eq!(clean_daily(&engine, 60..=60).await, 1);
+}
+
 #[tokio::test]
 async fn a_note_that_cannot_be_synced_is_named_and_the_others_sync() {
     let mut manifest = manifest_with("newer", "myelin");
@@ -532,7 +701,7 @@ async fn live_peers_exchange_edits_and_the_media_they_bring() {
     })
     .await;
 
-    let update = document_message(&changes.documents[0].bytes, false);
+    let update = sent(&changes);
     let (_, requests) = second.receive("note", &update).await.unwrap().unwrap();
     assert_eq!(requests.len(), 1);
     let (_, media) = first.receive("note", &requests[0]).await.unwrap().unwrap();
@@ -563,10 +732,10 @@ async fn a_live_peer_without_version_1_cannot_change_a_converted_note_or_the_rev
     seed(&engine, "old", "mcanvas", fixture_bytes("baseUpdate")).await;
     let old = read(&engine, "old").await;
 
-    let theirs = document_message(&fixture_bytes("localUpdate"), false);
+    let theirs = document_message(&fixture_bytes("localUpdate"), None);
     let (changes, _) = engine.receive("new", &theirs).await.unwrap().unwrap();
     assert!(changes.documents.is_empty());
-    let ours = document_message(&note(&["stray"]), false);
+    let ours = document_message(&note(&["stray"]), None);
     let (changes, _) = engine.receive("old", &ours).await.unwrap().unwrap();
     assert!(changes.documents.is_empty());
 
@@ -786,10 +955,27 @@ async fn a_live_peer_with_an_unrelated_document_does_not_double_the_note() {
     let engine = directory.engine(false);
     seed(&engine, "note", "myelin", note(&["ours"])).await;
 
-    let theirs = document_message(&note(&["theirs"]), true);
+    let theirs = document_message(&note(&["theirs"]), None);
     engine.receive("note", &theirs).await.unwrap().unwrap();
 
     assert_eq!(labels(&read(&engine, "note").await), ["ours"]);
+}
+
+#[tokio::test]
+async fn an_edit_from_an_unrelated_document_changes_nothing() {
+    let (here, there) = (TestDirectory::new(), TestDirectory::new());
+    let (ours, theirs) = (here.engine(true), there.engine(true));
+    seed(&ours, "note", "myelin", note(&["ours"])).await;
+    seed(&theirs, "note", "myelin", note(&["theirs"])).await;
+    let before = read(&ours, "note").await;
+    ours.store.lock().unwrap().outbox.clear();
+
+    let changes = edit(&theirs, "note", |doc| flag(doc, "stray")).await;
+    let update = sent(&changes);
+    ours.receive("note", &update).await.unwrap().unwrap();
+
+    assert_eq!(read(&ours, "note").await, before);
+    assert!(!pushes(&ours, "note"));
 }
 
 #[tokio::test]
@@ -819,7 +1005,7 @@ async fn the_native_app_and_this_one_take_turns_on_a_converted_note() {
     let before = doc.state_vector();
     flag(&mut doc, "from native");
     native
-        .save_update("canvas", &doc.update_since(&before), &[], 5)
+        .save_update("canvas", &doc.update_since(&before), &doc.lineage(), &[], 5)
         .unwrap();
     let created = native
         .create_document("Native note", None, &v1(&note(&["native only"])), 6)
@@ -834,7 +1020,7 @@ async fn the_native_app_and_this_one_take_turns_on_a_converted_note() {
     assert_eq!(labels(&native_note.encode()), ["native only"]);
 }
 
-fn legacy_picture(bytes: &[u8]) -> Vec<u8> {
+pub(super) fn legacy_picture(bytes: &[u8]) -> Vec<u8> {
     let doc = yrs::Doc::with_client_id(1);
     let elements = doc.get_or_insert_array("elements");
     let fields = yrs::Any::from_json(
@@ -951,4 +1137,328 @@ async fn a_conversion_interrupted_at_any_upload_to_google_drive_loses_nothing() 
         }
         assert!(uploads > 4);
     }
+}
+
+/// The message a live peer gets about an edit.
+fn sent(changes: &Changes) -> Vec<u8> {
+    let edit = &changes.documents[0];
+    document_message(&edit.bytes, edit.lineage.as_ref())
+}
+
+async fn restore(engine: &RepositoryEngine, version: &Value) -> Changes {
+    let restored = engine.operate(RepositoryOperation::RestoreFileVersion {
+        node_id: "note".into(),
+        version_id: version["id"].as_str().unwrap().into(),
+    });
+    restored.await.unwrap().1
+}
+
+fn saved_versions(engine: &RepositoryEngine) -> Vec<Vec<String>> {
+    let store = engine.store.lock().unwrap();
+    let mut versions: Vec<_> = (store.manifest.nodes.values())
+        .filter(|node| node.system_kind() == Some("file-version"))
+        .map(|node| labels(&store.read_file(node).unwrap()))
+        .collect();
+    versions.sort();
+    versions
+}
+
+/// Two devices holding a note with a flag "one" and a later "two", and a version from between them.
+async fn two_devices_with_a_version(
+    directories: &[TestDirectory; 2],
+) -> (
+    Arc<Mutex<GitHubFixture>>,
+    TestServer,
+    [Arc<RepositoryEngine>; 2],
+    Value,
+) {
+    let files = HashMap::from([("note".to_owned(), note(&["one"]))]);
+    let (state, server) = github(manifest_with("note", "myelin"), files).await;
+    let engines = [directories[0].engine(true), directories[1].engine(true)];
+    let [a, b] = &engines;
+    sync(a, &server).await;
+    let version = capture_version(a, "note", true).await;
+    edit(a, "note", |doc| flag(doc, "two")).await;
+    sync(a, &server).await;
+    sync(b, &server).await;
+    assert_eq!(labels(&read(b, "note").await), ["one", "two"]);
+    (state, server, engines, version)
+}
+
+#[tokio::test]
+async fn a_missed_live_edit_is_asked_for_and_sent() {
+    let (here, there) = (TestDirectory::new(), TestDirectory::new());
+    let (ours, theirs) = (here.engine(true), there.engine(true));
+    let shared = note(&["shared"]);
+    seed(&ours, "note", "myelin", shared.clone()).await;
+    seed(&theirs, "note", "myelin", shared).await;
+
+    edit(&theirs, "note", |doc| flag(doc, "lost")).await;
+    let later = edit(&theirs, "note", |doc| flag(doc, "later")).await;
+    let (_, asked) = ours.receive("note", &sent(&later)).await.unwrap().unwrap();
+    assert_eq!(asked.len(), 1);
+    let (_, answer) = theirs.receive("note", &asked[0]).await.unwrap().unwrap();
+    assert_eq!(answer.len(), 1);
+    let (_, asked) = ours.receive("note", &answer[0]).await.unwrap().unwrap();
+
+    assert!(asked.is_empty());
+    assert_eq!(read(&ours, "note").await, read(&theirs, "note").await);
+}
+
+#[tokio::test]
+async fn live_edits_do_not_cross_a_restore_and_syncing_settles_it() {
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let (_state, server, [a, b], version) = two_devices_with_a_version(&directories).await;
+    let whole = sent(&restore(&a, &version).await);
+    let after = sent(&edit(&a, "note", |doc| flag(doc, "after")).await);
+    let stale = sent(&edit(&b, "note", |doc| flag(doc, "stale")).await);
+
+    let (changes, _) = b.receive("note", &whole).await.unwrap().unwrap();
+    assert!(changes.wake_remote);
+    b.receive("note", &after).await.unwrap().unwrap();
+    assert_eq!(labels(&read(&b, "note").await), ["one", "stale", "two"]);
+    let (changes, _) = a.receive("note", &stale).await.unwrap().unwrap();
+    assert!(!changes.wake_remote);
+    assert_eq!(labels(&read(&a, "note").await), ["after", "one"]);
+
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+    assert_eq!(labels(&read(&b, "note").await), ["after", "one"]);
+    let after = sent(&edit(&a, "note", |doc| flag(doc, "again")).await);
+    b.receive("note", &after).await.unwrap().unwrap();
+    assert_eq!(labels(&read(&b, "note").await), ["after", "again", "one"]);
+}
+
+#[tokio::test]
+async fn a_restored_version_stays_restored_and_unsent_edits_are_kept_apart() {
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let (state, server, [a, b], version) = two_devices_with_a_version(&directories).await;
+    restore(&a, &version).await;
+    sync(&a, &server).await;
+    edit(&b, "note", |doc| flag(doc, "unsent")).await;
+    let changes = sync(&b, &server).await;
+    sync(&a, &server).await;
+
+    assert!(changes.documents.iter().any(|note| note.replacement));
+    for engine in [&a, &b] {
+        assert_eq!(labels(&read(engine, "note").await), ["one"]);
+        assert!(engine.store.lock().unwrap().outbox.is_empty());
+    }
+    let copies = recovered(&state);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(labels(&copies[0]), ["one", "two", "unsent"]);
+}
+
+#[tokio::test]
+async fn a_restore_saves_remote_edits_this_device_had_not_seen() {
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let (_state, server, [a, b], version) = two_devices_with_a_version(&directories).await;
+    edit(&b, "note", |doc| flag(doc, "unseen")).await;
+    sync(&b, &server).await;
+    restore(&a, &version).await;
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+
+    let expected: [&[&str]; 3] = [&["one"], &["one", "two"], &["one", "two", "unseen"]];
+    for engine in [&a, &b] {
+        assert_eq!(labels(&read(engine, "note").await), ["one"]);
+        assert_eq!(saved_versions(engine), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_remote_that_went_back_to_an_older_copy_gets_the_restored_one_again() {
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let (state, server, [a, _], version) = two_devices_with_a_version(&directories).await;
+    let mut old = v1(&state.lock().unwrap().files["note"]);
+    restore(&a, &version).await;
+    sync(&a, &server).await;
+    // As when another device's slower upload lands last.
+    flag(&mut old, "slow");
+    {
+        let mut remote = state.lock().unwrap();
+        remote.files.insert("note".into(), old.encode());
+        remote.head = "e".repeat(40);
+    }
+
+    assert!(sync(&a, &server).await.wake_remote);
+    assert_eq!(labels(&read(&a, "note").await), ["one"]);
+    sync(&a, &server).await;
+    assert_eq!(labels(&state.lock().unwrap().files["note"]), ["one"]);
+    assert!(saved_versions(&a).contains(&vec!["one".into(), "slow".into(), "two".into()]));
+}
+
+#[tokio::test]
+async fn a_missed_edit_is_asked_for_when_a_peer_passes_on_what_it_synced() {
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let (_state, server, [a, b], _) = two_devices_with_a_version(&directories).await;
+    let third = TestDirectory::new();
+    let c = third.engine(true);
+    sync(&c, &server).await;
+    let mut pulled = Vec::new();
+    for label in ["lost", "passed on"] {
+        edit(&a, "note", |doc| flag(doc, label)).await;
+        sync(&a, &server).await;
+        pulled = sent(&sync(&b, &server).await);
+    }
+    let (_, asked) = c.receive("note", &pulled).await.unwrap().unwrap();
+    assert_eq!(asked.len(), 1);
+}
+
+/// Restores a version while a sync brings one that the other device restored later.
+async fn restore_during_a_sync() -> (
+    [TestDirectory; 2],
+    Arc<Mutex<GitHubFixture>>,
+    TestServer,
+    [Arc<RepositoryEngine>; 2],
+    Value,
+) {
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let (state, server, [a, b], version) = two_devices_with_a_version(&directories).await;
+    restore(&b, &version).await;
+    edit(&b, "note", |doc| flag(doc, "between")).await;
+    restore(&b, &version).await;
+    edit(&b, "note", |doc| flag(doc, "theirs")).await;
+    sync(&b, &server).await;
+
+    // The upload is paused after the plan has seen what the other device restored.
+    seed(&a, "other", "myelin", note(&["other"])).await;
+    server.pause_blob.store(true, Ordering::SeqCst);
+    let (syncing, endpoints) = (a.clone(), server.endpoints.clone());
+    let running = tokio::spawn(async move { syncing.cycle(github_source(), &endpoints).await });
+    let paused = server.paused.notified();
+    tokio::time::timeout(std::time::Duration::from_secs(10), paused)
+        .await
+        .unwrap();
+    restore(&a, &version).await;
+    edit(&a, "note", |doc| flag(doc, "mine")).await;
+    server.resume.notify_one();
+    running.await.unwrap().unwrap();
+    (directories, state, server, [a, b], version)
+}
+
+#[tokio::test]
+async fn a_restore_during_a_sync_saves_what_the_sync_brought_when_restored_again() {
+    let (_directories, _state, server, [a, _], version) = restore_during_a_sync().await;
+    // The other device restored twice, so the third one here is the latest.
+    restore(&a, &version).await;
+    restore(&a, &version).await;
+    sync(&a, &server).await;
+    assert_eq!(labels(&read(&a, "note").await), ["one"]);
+    assert!(saved_versions(&a).contains(&vec!["one".into(), "theirs".into()]));
+}
+
+#[tokio::test]
+async fn a_restore_during_a_sync_that_brings_a_later_one_gives_way_to_it() {
+    let (_directories, state, server, [a, b], _) = restore_during_a_sync().await;
+    sync(&a, &server).await;
+    edit(&a, "note", |doc| flag(doc, "after")).await;
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+
+    for engine in [&a, &b] {
+        assert_eq!(
+            labels(&read(engine, "note").await),
+            ["after", "one", "theirs"]
+        );
+        assert!(engine.store.lock().unwrap().outbox.is_empty());
+    }
+    let copies: Vec<_> = recovered(&state).iter().map(|copy| labels(copy)).collect();
+    assert_eq!(copies, [["mine", "one"]]);
+}
+
+#[tokio::test]
+async fn restoring_over_a_damaged_note_keeps_the_copy_the_remote_has() {
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let (state, server, [a, b], version) = two_devices_with_a_version(&directories).await;
+    edit(&b, "note", |doc| flag(doc, "unseen")).await;
+    sync(&b, &server).await;
+    a.checkpoint_pending().await.unwrap();
+    drop(a);
+    let damaged = [&note(&[])[..8], b"damaged"].concat();
+    fs::write(directories[0].0.join("data/files/note.myelin"), &damaged).unwrap();
+    let a = directories[0].engine(true);
+    sync(&a, &server).await;
+    assert_eq!(a.status().await.skipped_notes.len(), 1);
+
+    restore(&a, &version).await;
+    sync(&a, &server).await;
+    sync(&b, &server).await;
+
+    assert_eq!(labels(&read(&b, "note").await), ["one"]);
+    assert!(a.status().await.skipped_notes.is_empty());
+    assert!(a.store.lock().unwrap().outbox.is_empty());
+    let published = state.lock().unwrap().files.clone();
+    assert!(published.values().any(|bytes| *bytes == damaged));
+    let unseen = |bytes: &Vec<u8>| {
+        Document::load(bytes).is_ok() && labels(bytes) == ["one", "two", "unseen"]
+    };
+    assert!(published.values().any(unseen));
+}
+
+/// A restore that replaces edits it had not seen is cut off after `uploads` files, then finishes.
+/// False when nothing was cut off.
+async fn interrupted_drive_restore(uploads: usize) -> bool {
+    let mut remote = DriveFixture::new();
+    remote.set_manifest(&manifest_with("note", "myelin"));
+    remote.files.retain(|file| file.id != "canvas-entry");
+    remote.files.push(DriveFile {
+        id: "note-entry".into(),
+        parent: "files-folder".into(),
+        name: "note.myelin".into(),
+        revision: "note-r1".into(),
+        app_properties: HashMap::new(),
+        bytes: note(&["one"]),
+    });
+    let state = Arc::new(Mutex::new(remote));
+    let left = Arc::new(AtomicUsize::new(usize::MAX));
+    let (drive, budget) = (state.clone(), left.clone());
+    let server = TestServer::new(move |request| {
+        if request.method != "GET" && budget.fetch_sub(1, Ordering::SeqCst) == 0 {
+            return (400, b"interrupted upload".to_vec());
+        }
+        drive.lock().unwrap().handle(request)
+    })
+    .await;
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let [a, b] = directories
+        .each_ref()
+        .map(|directory| directory.engine(true));
+    let cycle = |engine: &Arc<RepositoryEngine>| {
+        let (engine, endpoints) = (engine.clone(), server.endpoints.clone());
+        async move { engine.cycle(drive_source(), &endpoints).await }
+    };
+    cycle(&a).await.unwrap();
+    let version = capture_version(&a, "note", true).await;
+    cycle(&a).await.unwrap();
+    cycle(&b).await.unwrap();
+    edit(&b, "note", |doc| flag(doc, "unseen")).await;
+    cycle(&b).await.unwrap();
+    edit(&a, "note", |doc| flag(doc, "two")).await;
+    restore(&a, &version).await;
+
+    left.store(uploads, Ordering::SeqCst);
+    let interrupted = cycle(&a).await.is_err();
+    left.store(usize::MAX, Ordering::SeqCst);
+    for engine in [&a, &b, &a] {
+        cycle(engine).await.unwrap();
+    }
+    for engine in [&a, &b] {
+        assert_eq!(labels(&read(engine, "note").await), ["one"]);
+        let versions = saved_versions(engine);
+        assert!(
+            versions.contains(&vec!["one".into(), "unseen".into()]),
+            "cut off after {uploads}: {versions:?}"
+        );
+    }
+    interrupted
+}
+
+#[tokio::test]
+async fn a_restore_interrupted_at_any_upload_to_google_drive_keeps_what_it_replaced() {
+    let mut uploads = 0;
+    while interrupted_drive_restore(uploads).await {
+        uploads += 1;
+    }
+    assert!(uploads > 3, "{uploads}");
 }

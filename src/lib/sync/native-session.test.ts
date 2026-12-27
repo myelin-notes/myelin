@@ -7,6 +7,7 @@ import {
   nativeCanvasTarget,
   writeFormula,
 } from '@/test/native-canvas-target';
+import { openCanvas } from './open-canvas';
 import { NoteSession } from './session';
 
 function deferred() {
@@ -114,6 +115,23 @@ describe('native editor sessions', () => {
     await session.close();
   });
 
+  it('sends no edit before the native side knows the note is open', async () => {
+    const native = nativeCanvasTarget();
+    const gate = deferred();
+    const subscribe = native.target.subscribeDocument.getMockImplementation()!;
+    native.target.subscribeDocument.mockImplementation(async (...args) => {
+      await gate.promise;
+      return subscribe(...args);
+    });
+    const session = await NoteSession.open('note', native.target);
+    writeFormula(session.document, 'early');
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(native.persist).not.toHaveBeenCalled();
+    gate.resolve();
+    await session.close();
+    expect(native.formulas()).toEqual(['early']);
+  });
+
   it('catches updates and replacements between initial load and subscription', async () => {
     const native = nativeCanvasTarget();
     const subscribe = native.target.subscribeDocument.getMockImplementation()!;
@@ -138,7 +156,7 @@ describe('native editor sessions', () => {
     await replaced.close();
   });
 
-  it('invalidates replaced sessions and prevents old edits from being saved on close', async () => {
+  it('invalidates replaced sessions and saves their late edits as another note', async () => {
     const native = nativeCanvasTarget();
     const session = await NoteSession.open('note', native.target);
     await session.pull();
@@ -154,9 +172,66 @@ describe('native editor sessions', () => {
     writeFormula(session.document, 'stale editor');
     expect(replaced).toHaveBeenCalledOnce();
     expect(session.documentReplaced).toBe(true);
+    const create = native.target.createFile;
+    create.mockRejectedValueOnce(new Error('disk full'));
+    await expect(session.save()).rejects.toThrow('disk full');
     expect(await session.save()).toBe(false);
     await session.close();
     expect(native.persist).not.toHaveBeenCalled();
     expect(native.target.flushDocument).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(2);
+    const recovered = openCanvas(
+      native.target,
+      create.mock.lastCall![3] ?? null,
+    );
+    expect(formulas(recovered.document)).toEqual(['stale editor']);
+    recovered.document.close();
+  });
+
+  it('keeps edits when the note is replaced while closing', async () => {
+    const native = nativeCanvasTarget();
+    const session = await NoteSession.open('note', native.target);
+    await session.pull();
+    const gate = deferred();
+    vi.spyOn(session.canvas.media, 'stored').mockReturnValueOnce(gate.promise);
+    writeFormula(session.document, 'waiting');
+    const closing = session.close();
+    await new Promise((resolve) => setTimeout(resolve));
+    native.replace();
+    native.emit({
+      update: null,
+      origin: 'local',
+      generation: 'replacement',
+      replacement: true,
+    });
+    gate.resolve();
+    await closing;
+    expect(native.persist).not.toHaveBeenCalled();
+    expect(native.target.createFile).toHaveBeenCalledOnce();
+  });
+
+  it('makes no other note of edits that were saved before the replacement', async () => {
+    const native = nativeCanvasTarget();
+    const gate = deferred();
+    const persist = native.persist.getMockImplementation()!;
+    native.persist.mockImplementationOnce(async (...args) => {
+      const saved = await persist(...args);
+      await gate.promise;
+      return saved;
+    });
+    const session = await NoteSession.open('note', native.target);
+    writeFormula(session.document, 'saved');
+    await vi.waitFor(() => expect(native.persist).toHaveBeenCalledOnce());
+    native.replace();
+    native.emit({
+      update: null,
+      origin: 'local',
+      generation: 'replacement',
+      replacement: true,
+    });
+    const closing = session.close();
+    gate.resolve();
+    await closing;
+    expect(native.target.createFile).not.toHaveBeenCalled();
   });
 });

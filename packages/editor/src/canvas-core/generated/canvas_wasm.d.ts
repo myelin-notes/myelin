@@ -113,6 +113,11 @@ export class Canvas {
      */
     relinkNotes(ids: string): void;
     /**
+     * Points the output cards of the code block `old` at `node` on `page`, unless another block still
+     * has the id `old`. False when no card moved, as when it is locked.
+     */
+    relinkOutput(old: string, page: string, node: string): boolean;
+    /**
      * Deleting a page or PDF deletes what is attached to it. If any of that is locked, all of it stays.
      */
     remove(ids: string[]): string[];
@@ -318,6 +323,7 @@ export interface InitOutput {
     readonly canvas_recolorInk: (a: number, b: number, c: number, d: number) => [number, number];
     readonly canvas_releaseTranscription: (a: number, b: number, c: number) => number;
     readonly canvas_relinkNotes: (a: number, b: number, c: number) => [number, number];
+    readonly canvas_relinkOutput: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly canvas_remove: (a: number, b: number, c: number) => [number, number];
     readonly canvas_removePdfPage: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly canvas_reorder: (a: number, b: number, c: number, d: number) => void;

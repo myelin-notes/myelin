@@ -73,6 +73,7 @@ import type {
   FileType,
   FileVersion,
   FlagEdit,
+  FlagListing,
   FlagType,
   FolderNameRule,
   NodeSearchResult,
@@ -692,11 +693,12 @@ export class NativeRepository implements Repository {
   }
   /**
    * Turns every canvas from before version 1 into one, on the remote too. Progress and what could
-   * not be converted are in the runtime status. Resolves early when cancelled.
+   * not be converted are in the runtime status. Resolves early when cancelled. `retry` also takes the
+   * notes that the app died converting.
    */
-  async convertLibrary(): Promise<void> {
+  async convertLibrary(retry = false): Promise<void> {
     await this.initialize();
-    await invoke('repository_convert_library', { handle: this.handle });
+    await invoke('repository_convert_library', { handle: this.handle, retry });
   }
   async cancelConversion(): Promise<void> {
     await invoke('repository_cancel_conversion', { handle: this.handle });
@@ -1067,16 +1069,22 @@ export class NativeRepository implements Repository {
   }
 
   /** Flags in every canvas, read from saved files. */
-  async listFlags(): Promise<NoteFlag[]> {
+  async listFlags(): Promise<FlagListing> {
     const { manifest } = await this.loadMetadata();
     const sources = await this.noteIndexItems(manifest);
-    const flags = await invoke<
-      { nodeId: VFSNodeId; id: string; label: string; flagTypeId: string }[]
-    >('list_note_flags', {
+    const listing = await invoke<{
+      flags: {
+        nodeId: VFSNodeId;
+        id: string;
+        label: string;
+        flagTypeId: string;
+      }[];
+      unreadNodeIds: VFSNodeId[];
+    }>('list_note_flags', {
       repoId: noteContentIndex.repoIdFor(this),
       sources,
     });
-    return flags.flatMap(({ nodeId, id, label, flagTypeId }) => {
+    const flags = listing.flags.flatMap(({ nodeId, id, label, flagTypeId }) => {
       const note = manifest.nodes[nodeId];
       if (note?.type !== 'file') {
         return [];
@@ -1091,17 +1099,23 @@ export class NativeRepository implements Repository {
       }
       return [{ noteId: nodeId, note, folders, id, label, flagTypeId }];
     });
+    const unreadNotes = listing.unreadNodeIds.flatMap(
+      (nodeId) => manifest.nodes[nodeId]?.name ?? [],
+    );
+    return { flags, unreadNotes };
   }
 
+  /** Returns the names of the notes it could not read and left as they are. */
   async editFlags(
     flags: readonly Pick<NoteFlag, 'noteId' | 'id'>[],
     edit: FlagEdit,
-  ): Promise<void> {
+  ): Promise<string[]> {
     const flagIds: Record<VFSNodeId, string[]> = {};
     for (const flag of flags) {
       (flagIds[flag.noteId] ??= []).push(flag.id);
     }
-    await this.operation({ kind: 'edit-flags', flagIds, edit });
+    const result = await this.operation({ kind: 'edit-flags', flagIds, edit });
+    return result?.skippedNotes ?? [];
   }
 
   async getNoteGraph(): Promise<RepositoryNoteGraph> {

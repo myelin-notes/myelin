@@ -38,6 +38,7 @@ export function useFlagTypeActions(onFlagsRemoved?: () => void) {
   const [pendingRemoval, setPendingRemoval] = useState<{
     type: FlagType;
     flags: NoteFlag[];
+    unreadNotes: string[];
   } | null>(null);
 
   const save = (next: FlagType[]) => {
@@ -62,17 +63,27 @@ export function useFlagTypeActions(onFlagsRemoved?: () => void) {
     save([...types, { id, name: labels.newFlag, color }]);
     return id;
   };
+  // A note that could not be read may still use the type, so the type then stays.
+  const removeType = (type: FlagType, unreadNotes: readonly string[]) => {
+    if (unreadNotes.length === 0) {
+      save(types.filter((candidate) => candidate.id !== type.id));
+      return;
+    }
+    toast.warning(labels.kept, {
+      description: labels.keptDescription(unreadNotes.join(', ')),
+    });
+  };
   // Flags of a deleted type would silently resolve to the first remaining type, so they go too.
   const remove = (type: FlagType) => {
     repository.listFlags().then(
-      (flags) => {
+      ({ flags, unreadNotes }) => {
         const used = flags.filter(
           (flag) => resolveFlagType(types, flag.flagTypeId)?.id === type.id,
         );
         if (used.length === 0) {
-          save(types.filter((candidate) => candidate.id !== type.id));
+          removeType(type, unreadNotes);
         } else {
-          setPendingRemoval({ type, flags: used });
+          setPendingRemoval({ type, flags: used, unreadNotes });
         }
       },
       (error) => {
@@ -84,11 +95,11 @@ export function useFlagTypeActions(onFlagsRemoved?: () => void) {
     if (!pendingRemoval) {
       return;
     }
-    const { type, flags } = pendingRemoval;
+    const { type, flags, unreadNotes } = pendingRemoval;
     setPendingRemoval(null);
     repository.editFlags(flags, { action: 'remove' }).then(
-      () => {
-        save(types.filter((candidate) => candidate.id !== type.id));
+      (skippedNotes) => {
+        removeType(type, [...new Set([...unreadNotes, ...skippedNotes])]);
         onFlagsRemoved?.();
       },
       (error) => {

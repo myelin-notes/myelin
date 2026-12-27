@@ -30,4 +30,6 @@ export type NativeDocumentTarget = Pick<
   | 'subscribeData'
   | 'storeMedia'
   | 'loadMedia'
+  | 'getNode'
+  | 'createFile'
 >;

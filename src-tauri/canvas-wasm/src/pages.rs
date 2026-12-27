@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use myelin_core::{
-    block::{Id, LineSpacing},
-    doc::Document,
+    block::{BlockKind, Id, LineSpacing, OutputSource},
+    code,
+    doc::{Document, ElementHandle},
     node::{InlineObject, Kind, MarkEdit, Marks, Node, NodeData, OBJECT, Pos, Prop},
     table::{CellData, Table},
 };
@@ -365,7 +366,11 @@ fn write_kind(doc: &mut Document, kind: NodeKind) -> Kind {
         NodeKind::Bullet { level } => Kind::Bullet { level },
         NodeKind::Ordered { level, start } => Kind::Ordered { level, start },
         NodeKind::Task { level, checked } => Kind::Task { level, checked },
-        NodeKind::Code { lang, id } => Kind::Code { lang, id },
+        NodeKind::Code { lang, id } => Kind::Code {
+            lang,
+            // A block copied into a cell must not take the id, and with it the card, of the one it copies.
+            id: id.filter(|id| !pages(doc).any(|(_, nodes)| nodes.iter().any(|n| n.id == *id))),
+        },
         NodeKind::Math => Kind::Math,
         NodeKind::Mermaid => Kind::Mermaid,
         NodeKind::Figure {
@@ -449,6 +454,58 @@ fn write_table(
         }
     }
     table
+}
+
+#[wasm_bindgen]
+impl Canvas {
+    /// Points the output cards of the code block `old` at `node` on `page`, unless another block still
+    /// has the id `old`. False when no card moved, as when it is locked.
+    #[wasm_bindgen(js_name = relinkOutput)]
+    pub fn relink_output(&mut self, old: &str, page: &str, node: &str) -> bool {
+        let (Some(old), Some(page), Some(node)) = (parse_id(old), parse_id(page), parse_id(node))
+        else {
+            return false;
+        };
+        // A cell block keeps its id when it moves, so its own page may hold it.
+        let held = pages(&self.doc)
+            .any(|(id, nodes)| (id != page || old != node) && code::find(nodes, old).is_some());
+        if held {
+            return false;
+        }
+        let blocks = self.doc.layers().iter().flat_map(|l| self.doc.blocks(l.id));
+        let cards: Vec<_> = blocks
+            .filter_map(|block| match &block.kind {
+                BlockKind::CodeOutput {
+                    source:
+                        OutputSource::Live {
+                            frame,
+                            node: linked,
+                            placement,
+                        },
+                    sizing,
+                } if *linked == old && (*frame, *linked) != (page, node) => Some((
+                    block.id,
+                    BlockKind::CodeOutput {
+                        source: OutputSource::Live {
+                            frame: page,
+                            node,
+                            placement: *placement,
+                        },
+                        sizing: *sizing,
+                    },
+                )),
+                _ => None,
+            })
+            .collect();
+        let mut moved = false;
+        for (id, kind) in cards {
+            if !self.doc.is_locked(&ElementHandle::Block(id)) {
+                self.doc.set_kind(id, kind);
+                moved = true;
+            }
+        }
+        moved
+    }
 }
 
 /// One change to a page. `node` counts nodes at the time the change is made; offsets are in UTF-16
@@ -610,6 +667,11 @@ pub(crate) fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+fn pages(doc: &Document) -> impl Iterator<Item = (Id, &[Node])> {
+    let blocks = doc.layers().iter().flat_map(|l| doc.blocks(l.id));
+    blocks.map(|b| (b.id, doc.nodes(b.id)))
+}
+
 pub(crate) fn node(doc: &Document, page: Id, index: usize) -> Option<&Node> {
     doc.nodes(page).get(index)
 }
@@ -688,15 +750,13 @@ fn apply(doc: &mut Document, page: Id, edit: PageEdit) -> Option<()> {
             Some(())
         }
         PageEdit::Formula { at, from, latex } => {
-            if at.cell.is_none() {
+            let Some([row, _]) = at.cell else {
                 let offset = byte_at(&node(doc, page, at.node)?.text, from)?;
                 return doc.set_object(page, at.node, offset, &latex);
-            }
-            let run = Run {
-                content: RunContent::Formula(latex),
-                marks: RunMarks::default(),
             };
-            replace(doc, page, at, from, from + 1, vec![run])
+            let block = cell_block(doc, page, at)?;
+            let offset = block.start + byte_at(&block.text, from)?;
+            doc.set_table_cell_object(page, at.node, row, &block.column, offset, &latex)
         }
         PageEdit::InsertRow { node, row } => doc.table_add_row(page, node, row),
         PageEdit::RemoveRow { node, row } => doc.table_remove_row(page, node, row),

@@ -242,7 +242,7 @@ mod tests {
     }
 
     fn merge(remote: &[u8], local: &[u8]) -> Vec<u8> {
-        document::bytes(&document::merge(remote, local).unwrap())
+        document::bytes(&document::merge(remote, local).unwrap().0)
     }
 
     fn stored(extracted: &Extracted) -> HashMap<String, Vec<u8>> {

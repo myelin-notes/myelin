@@ -243,6 +243,9 @@ export class PdfElement
           record.get('pageOrderCustom') === true ||
           this.model.metadata.pageOrderCustom;
         this.applyPageOrder(value, allowMissing);
+        // A page that comes back has its text in the document only.
+        const texts = record.get('pdfText') as string[] | undefined;
+        this._pageTexts = texts ?? this._pageTexts;
       },
       pageLayout: (value) => {
         this.setPageLayoutInternal(

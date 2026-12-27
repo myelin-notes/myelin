@@ -14,6 +14,7 @@ use crate::{
     },
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use myelin_core::doc::Relation;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -24,6 +25,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_http::reqwest::Method;
+use yrs::{updates::decoder::Decode, StateVector};
 
 #[derive(Clone)]
 struct Snapshot {
@@ -50,6 +52,13 @@ impl SnapshotFile {
             Self::Loaded(bytes) => Ok(Cow::Borrowed(bytes)),
         }
     }
+
+    fn len(&self) -> u64 {
+        match self {
+            Self::Cached(path) => std::fs::metadata(path).map_or(0, |file| file.len()),
+            Self::Loaded(bytes) => bytes.len() as u64,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -73,12 +82,19 @@ struct Captured {
     /// Pending edits to notes that another device has converted or replaced. They become notes of
     /// their own.
     late: Vec<Value>,
+    /// What the remote had of each note that a restore here takes the place of, unless this device
+    /// had seen it.
+    overwritten: Vec<(String, Vec<u8>)>,
+    /// Pending edits that the published note already holds, from an interrupted conversion.
+    folded: Vec<Value>,
+    /// The state of each version 1 document this cycle makes out of a note with a pending edit.
+    converting: HashMap<String, String>,
     /// Canvases that could not be converted, with the reason, by ID.
     unconverted: BTreeMap<String, String>,
 }
 struct Plan {
     snapshot: Snapshot,
-    additions: HashMap<String, Vec<u8>>,
+    additions: HashMap<String, SnapshotFile>,
     deletions: Vec<String>,
 }
 
@@ -142,6 +158,7 @@ impl Snapshot {
             files,
             sync: SyncState {
                 unconverted: BTreeMap::new(),
+                incomplete: Default::default(),
                 last_remote_sync_at: None,
                 head_revision: head.or(drive_head),
                 file_revisions: revisions,
@@ -420,6 +437,9 @@ fn capture(store: &mut Store, conversion: Option<Arc<Conversion>>) -> Result<Cap
         conversion,
         converted: HashSet::new(),
         late: Vec::new(),
+        overwritten: Vec::new(),
+        folded: Vec::new(),
+        converting: HashMap::new(),
         unconverted: store.sync.unconverted.clone(),
     })
 }
@@ -534,6 +554,7 @@ fn merge_canvases(
     remote: &Snapshot,
 ) -> Result<HashMap<String, MergedCanvas>, String> {
     let mut merged = HashMap::new();
+    captured.overwritten.clear();
     for op in &captured.operations {
         let id = op["nodeId"].as_str().unwrap_or("");
         let node = captured.snapshot.manifest.file(id);
@@ -550,23 +571,39 @@ fn merge_canvases(
             .map(SnapshotFile::read)
             .transpose()?
             .unwrap_or_default();
-        if captured.conversion.is_some()
-            && document::has_canvas_header(&old)
-            && !document::has_canvas_header(&local)
-        {
-            captured.late.push(op.clone());
-            continue;
+        if document::has_canvas_header(&old) && !document::has_canvas_header(&local) {
+            if holds_edit(op, &old) {
+                captured.folded.push(op.clone());
+                continue;
+            }
+            // A file that cannot be read holds no late edit, and no conversion gets further with it.
+            if let Err(error) = document::decode(&local) {
+                captured.skipped.insert(id.to_owned(), error);
+                continue;
+            }
+            if captured.conversion.is_some() {
+                captured.late.push(op.clone());
+                continue;
+            }
         }
-        let replace = op["replaceFile"] == true;
+        // A restored version 1 document says itself what it replaces, except a file beyond reading.
+        let replace = op["replaceFile"] == true
+            && !(document::has_canvas_header(&local) && document::load_v1(&old).is_ok());
         let result = if !replace {
             document::merge(&old, &local)
         } else if document::has_canvas_header(&old) && !document::has_canvas_header(&local) {
             Err(document::FORMAT_MISMATCH.into())
         } else {
-            document::decode(&local)
+            document::decode(&local).map(|canvas| (canvas, document::has_canvas_header(&old)))
         };
         match result {
-            Ok(canvas) => {
+            Ok((canvas, replaced)) => {
+                let sync = &captured.snapshot.sync;
+                let seen = !sync.skipped.contains_key(id)
+                    && sync.file_revisions.get(id) == remote.sync.file_revisions.get(id);
+                if replaced && !seen {
+                    captured.overwritten.push((id.to_owned(), old.to_vec()));
+                }
                 let canvas = MergedCanvas {
                     links: document::links(&canvas),
                     bytes: if replace {
@@ -578,14 +615,70 @@ fn merge_canvases(
                 merged.insert(id.to_owned(), canvas);
             }
             Err(error) if error == document::OTHER_HISTORY => captured.late.push(op.clone()),
+            // A restore keeps what it replaced as a version, even when that was damaged.
+            Err(_) if old.is_empty() && node.is_some_and(|node| node.system.is_some()) => {
+                let canvas = MergedCanvas {
+                    bytes: local.into_owned(),
+                    links: Vec::new(),
+                };
+                merged.insert(id.to_owned(), canvas);
+            }
             Err(error) => {
                 captured.skipped.insert(id.to_owned(), error);
             }
         }
     }
     leave_out(&mut captured.operations, &captured.skipped);
-    captured.operations.retain(|op| !captured.late.contains(op));
+    captured
+        .operations
+        .retain(|op| !captured.late.contains(op) && !captured.folded.contains(op));
     Ok(merged)
+}
+
+/// Whether `published` grew out of the version 1 document this device made with the edit that `op`
+/// still queues. A later edit gives the operation a new revision.
+fn holds_edit(op: &Value, published: &[u8]) -> bool {
+    let converted = &op["converted"];
+    if converted["revision"] != op["queueRevision"] {
+        return false;
+    }
+    let state = |bytes: Vec<u8>| StateVector::decode_v1(&bytes).ok();
+    let ours = converted["state"]
+        .as_str()
+        .and_then(|encoded| STANDARD.decode(encoded).ok())
+        .and_then(state);
+    let theirs = document::decode(published)
+        .ok()
+        .and_then(|canvas| state(document::vector(&canvas)));
+    let (Some(ours), Some(theirs)) = (ours, theirs) else {
+        return false;
+    };
+    // Every document has client 0, so it says nothing about where one came from.
+    let mut written = (ours.iter())
+        .filter(|(client, _)| client.get() != 0)
+        .peekable();
+    written.peek().is_some() && written.all(|(client, clock)| theirs.get(client) >= *clock)
+}
+
+/// Notes on each queued edit what it is converted into, before that is uploaded, so that a retry
+/// does not take an edit the remote has for one that came too late.
+fn record_conversions(store: &mut Store, captured: &Captured) -> Result<(), String> {
+    for op in &mut store.outbox {
+        let state = op["nodeId"]
+            .as_str()
+            .and_then(|id| captured.converting.get(id));
+        let Some(state) = state else {
+            continue;
+        };
+        let taken = captured
+            .operations
+            .iter()
+            .any(|old| old["queueRevision"] == op["queueRevision"]);
+        if op["kind"] == "push-note" && taken {
+            op["converted"] = json!({"revision": op["queueRevision"], "state": state});
+        }
+    }
+    store.commit(Vec::new())
 }
 
 /// Adds the media `canvas` refers to that only this device has.
@@ -635,6 +728,12 @@ fn recover_late_edits(
         let mut node = captured.snapshot.manifest.nodes[source].clone();
         node.id = format!("conflict-{revision}");
         node.name = format!("{} (Recovered edits)", node.name);
+        // An interrupted run delivered this edit, and its note may have changed or gone since.
+        let delivered = remote.manifest.is_deleted(&node.id)
+            || (remote.manifest.node(&node.id)).is_some_and(|node| !conversion::is_legacy(node));
+        if delivered {
+            continue;
+        }
         let parent = node.parent_id.as_deref();
         if parent.is_some_and(|parent| remote.manifest.node(parent).is_none()) {
             node.parent_id = None;
@@ -656,87 +755,132 @@ fn recover_late_edits(
 
 /// Converts every canvas `remote` still has in the old format, which is what gets published next.
 /// Only the first device to publish does: the others then find no such canvas any more.
+/// Returns what that adds to the upload, as files in `stage`.
 fn convert_snapshot(
     captured: &mut Captured,
     remote: &mut Snapshot,
     additions: &mut HashMap<String, Vec<u8>>,
-) -> Result<(), String> {
+    stage: &Path,
+) -> Result<HashMap<String, SnapshotFile>, String> {
+    let mut staged = HashMap::new();
     let Some(run) = captured.conversion.clone() else {
-        return Ok(());
+        return Ok(staged);
     };
+    conversion::keep_crashed(&mut captured.unconverted);
     let ids: Vec<String> = (remote.manifest.nodes.iter())
-        .filter(|(_, node)| conversion::is_legacy(node))
+        .filter(|(id, node)| conversion::is_legacy(node) && !captured.unconverted.contains_key(*id))
         .map(|(id, _)| id.clone())
         .collect();
-    captured.unconverted.clear();
+    let root = (captured
+        .media
+        .parent()
+        .ok_or("Invalid repository storage path")?)
+    .to_owned();
+    std::fs::create_dir_all(stage).map_err(|error| error.to_string())?;
     for (done, id) in ids.iter().enumerate() {
-        run.step(done, ids.len())?;
-        let base = (remote.files.get(id)).map(SnapshotFile::read).transpose()?;
-        let mut node = remote.manifest.nodes[id].clone();
-        let media = conversion::MediaReader(|hash: &str| {
-            match remote.files.get(hash).or(captured.snapshot.files.get(hash)) {
-                Some(file) => file.read().ok().map(Cow::into_owned),
-                None => std::fs::read(captured.media.join(format!("{hash}.media"))).ok(),
-            }
-        });
-        // Left by an upload that was interrupted between a file and its record.
-        if (base.as_deref()).is_some_and(|bytes| document::load_v1(bytes).is_ok()) {
-            let base = base.unwrap().into_owned();
-            let unlisted: HashSet<String> = (document::media_references(&base)?.into_iter())
-                .filter(|hash| remote.manifest.node(hash).is_none())
-                .collect();
-            // The interrupted run took this media out of the old document, which is still here.
-            let ours = captured
-                .snapshot
-                .files
-                .get(id)
-                .filter(|_| !unlisted.is_empty());
-            let inline = match ours.map(SnapshotFile::read).transpose()? {
-                Some(ours) if !document::has_canvas_header(&ours) => {
-                    conversion::convert(Some(&ours), &[], &media)
-                        .map_or_else(|_| Vec::new(), |converted| converted.media)
-                }
-                _ => Vec::new(),
-            };
-            add_media(captured, remote, additions, &base)?;
-            for (hash, bytes) in inline {
-                if unlisted.contains(&hash) {
-                    publish_media(remote, additions, hash, bytes)?;
-                }
-            }
-            conversion::mark_converted(&mut node, &base);
-            remote.manifest.nodes.insert(id.clone(), node);
-            continue;
-        }
-        let converted = match conversion::convert(base.as_deref(), &[], &media) {
-            Ok(converted) => converted,
-            Err(reason) => {
-                captured.unconverted.insert(id.clone(), reason.into());
-                continue;
-            }
-        };
-        for (hash, bytes) in converted.media {
-            publish_media(remote, additions, hash, bytes)?;
-        }
-        conversion::mark_converted(&mut node, &converted.bytes);
-        if node.system.is_none() {
-            let links = document::links(&document::decode(&converted.bytes)?);
-            remote.manifest.set_links(id, links);
-        }
-        additions.insert(
-            format!("files/{}", file_name(&node)?),
-            converted.bytes.clone(),
-        );
-        remote.manifest.nodes.insert(id.clone(), node);
-        remote
-            .files
-            .insert(id.clone(), SnapshotFile::Loaded(converted.bytes));
-        captured.converted.insert(id.clone());
+        run.start(&root, id, done, ids.len())?;
+        let mut added = HashMap::new();
+        let result = convert_note(captured, remote, &mut added, id)
+            .and_then(|()| stage_files(stage, remote, additions, &mut staged, added));
+        run.unmark();
+        result?;
     }
-    run.step(ids.len(), ids.len())
+    run.step(ids.len(), ids.len())?;
+    Ok(staged)
 }
 
-fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
+/// Moves what a note added out of memory, which then holds one note's files at a time.
+fn stage_files(
+    stage: &Path,
+    remote: &mut Snapshot,
+    additions: &mut HashMap<String, Vec<u8>>,
+    staged: &mut HashMap<String, SnapshotFile>,
+    added: HashMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    for (path, bytes) in added {
+        let (name, id) = (path.strip_prefix("files/"))
+            .and_then(|name| Some((name, name.rsplit_once('.')?.0)))
+            .ok_or("Invalid repository upload path")?;
+        let file = stage.join(name);
+        super::store::atomic_write(&file, &bytes)?;
+        additions.remove(&path);
+        remote
+            .files
+            .insert(id.into(), SnapshotFile::Cached(file.clone()));
+        staged.insert(path, SnapshotFile::Cached(file));
+    }
+    Ok(())
+}
+
+fn convert_note(
+    captured: &mut Captured,
+    remote: &mut Snapshot,
+    additions: &mut HashMap<String, Vec<u8>>,
+    id: &str,
+) -> Result<(), String> {
+    let base = (remote.files.get(id)).map(SnapshotFile::read).transpose()?;
+    let mut node = remote.manifest.nodes[id].clone();
+    let media = conversion::MediaReader(|hash: &str| {
+        match remote.files.get(hash).or(captured.snapshot.files.get(hash)) {
+            Some(file) => file.read().ok().map(Cow::into_owned),
+            None => std::fs::read(captured.media.join(format!("{hash}.media"))).ok(),
+        }
+    });
+    // Left by an upload that was interrupted between a file and its record.
+    if (base.as_deref()).is_some_and(|bytes| document::load_v1(bytes).is_ok()) {
+        let base = base.unwrap().into_owned();
+        let unlisted: HashSet<String> = (document::media_references(&base)?.into_iter())
+            .filter(|hash| remote.manifest.node(hash).is_none())
+            .collect();
+        // The interrupted run took this media out of the old document, which is still here.
+        let ours = captured
+            .snapshot
+            .files
+            .get(id)
+            .filter(|_| !unlisted.is_empty());
+        let inline = match ours.map(SnapshotFile::read).transpose()? {
+            Some(ours) if !document::has_canvas_header(&ours) => {
+                conversion::convert(Some(&ours), &[], &media)
+                    .map_or_else(|_| Vec::new(), |converted| converted.media)
+            }
+            _ => Vec::new(),
+        };
+        add_media(captured, remote, additions, &base)?;
+        for (hash, bytes) in inline {
+            if unlisted.contains(&hash) {
+                publish_media(remote, additions, hash, bytes)?;
+            }
+        }
+        conversion::mark_converted(&mut node, &base);
+        remote.manifest.nodes.insert(id.into(), node);
+        return Ok(());
+    }
+    let converted = match conversion::convert(base.as_deref(), &[], &media) {
+        Ok(converted) => converted,
+        Err(reason) => {
+            captured.unconverted.insert(id.into(), reason.into());
+            return Ok(());
+        }
+    };
+    for (hash, bytes) in converted.media {
+        publish_media(remote, additions, hash, bytes)?;
+    }
+    conversion::mark_converted(&mut node, &converted.bytes);
+    let canvas = document::decode(&converted.bytes)?;
+    if node.system.is_none() {
+        remote.manifest.set_links(id, document::links(&canvas));
+    }
+    if captured.operations.iter().any(|op| op["nodeId"] == id) {
+        let state = STANDARD.encode(document::vector(&canvas));
+        captured.converting.insert(id.into(), state);
+    }
+    additions.insert(format!("files/{}", file_name(&node)?), converted.bytes);
+    remote.manifest.nodes.insert(id.into(), node);
+    captured.converted.insert(id.into());
+    Ok(())
+}
+
+fn plan(captured: &mut Captured, mut remote: Snapshot, stage: &Path) -> Result<Plan, String> {
     let mut merged = merge_canvases(captured, &remote)?;
     let previous = remote.manifest.clone();
     let previous_records = std::mem::take(&mut remote.records);
@@ -885,8 +1029,21 @@ fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
             }
         }
     }
+    for (id, bytes) in &captured.overwritten {
+        let Some(node) = previous.file(id) else {
+            continue;
+        };
+        if let Some(version) =
+            super::version_history::keep_overwritten(&mut remote.manifest, node, bytes)?
+        {
+            additions.insert(format!("files/{}", file_name(&version)?), bytes.clone());
+            remote
+                .files
+                .insert(version.id, SnapshotFile::Loaded(bytes.clone()));
+        }
+    }
     recover_late_edits(captured, &mut remote, &mut additions)?;
-    convert_snapshot(captured, &mut remote, &mut additions)?;
+    let staged = convert_snapshot(captured, &mut remote, &mut additions, stage)?;
     let mut deletions = Vec::new();
     for (id, node) in &previous.nodes {
         if node.is_file() && remote.manifest.node(id).is_none() {
@@ -926,6 +1083,10 @@ fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
         );
     }
     remote.records = records;
+    let mut additions: HashMap<_, _> = (additions.into_iter())
+        .map(|(path, bytes)| (path, SnapshotFile::Loaded(bytes)))
+        .collect();
+    additions.extend(staged);
     Ok(Plan {
         snapshot: remote,
         additions,
@@ -938,6 +1099,10 @@ struct PulledCanvas {
     update: Vec<u8>,
     /// The other device's document took the place of this one instead of merging into it.
     replaced: bool,
+    /// This one was restored since, and the remote still has to be given it.
+    ahead: bool,
+    /// This one stays and nothing of the downloaded one was taken over.
+    unseen: bool,
 }
 
 fn pull_canvas(
@@ -957,6 +1122,8 @@ fn pull_canvas(
             update: document::bytes(&canvas),
             canvas,
             replaced: !current.is_empty(),
+            ahead: false,
+            unseen: false,
         });
     }
     if current.is_empty() {
@@ -965,30 +1132,46 @@ fn pull_canvas(
             update: document::bytes(&canvas),
             canvas,
             replaced: false,
+            ahead: false,
+            unseen: false,
         });
     }
     let mut canvas = document::decode(current)?;
     let before = document::vector(&canvas);
+    let mut ahead = false;
+    let mut unseen = false;
     if take_remote {
         canvas = document::decode(downloaded)?;
     } else if !keep_local {
         let theirs = document::decode(downloaded)?;
-        if !document::same_history(&canvas, &theirs) {
-            if pending {
-                return Err(document::OTHER_HISTORY.into());
+        match document::relation(&canvas, &theirs) {
+            Relation::Same => {
+                document::apply(&mut canvas, downloaded)?;
             }
-            return Ok(PulledCanvas {
-                update: document::bytes(&theirs),
-                canvas: theirs,
-                replaced: true,
-            });
+            Relation::Newer => (ahead, unseen) = (true, true),
+            _ if pending => return Err(document::OTHER_HISTORY.into()),
+            _ => {
+                return Ok(PulledCanvas {
+                    update: document::bytes(&theirs),
+                    canvas: theirs,
+                    replaced: true,
+                    ahead: false,
+                    unseen: false,
+                })
+            }
         }
-        document::apply(&mut canvas, downloaded)?;
+    } else {
+        let relation =
+            document::decode(downloaded).map(|theirs| document::relation(&canvas, &theirs));
+        ahead = relation == Ok(Relation::Newer);
+        unseen = relation != Ok(Relation::Same);
     }
     Ok(PulledCanvas {
         update: document::diff(&canvas, Some(&before))?.0,
         canvas,
         replaced: false,
+        ahead,
+        unseen,
     })
 }
 
@@ -1009,7 +1192,9 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
     store.transaction_active = true;
     let mut skipped = captured.skipped.clone();
     store.outbox.retain(|op| {
-        let mut done = captured.operations.iter().chain(&captured.late);
+        let mut done = (captured.operations.iter())
+            .chain(&captured.late)
+            .chain(&captured.folded);
         !done.any(|old| {
             old["queueRevision"] == op["queueRevision"]
                 && old["kind"] == op["kind"]
@@ -1052,10 +1237,8 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             .map(|bytes| json!(super::store::revision(bytes)))
             .unwrap_or(Value::Null);
         let bytes = if node.is_canvas() {
-            document::bytes(&document::merge(
-                base.as_deref().unwrap_or_default(),
-                &local,
-            )?)
+            let base = base.as_deref().unwrap_or_default();
+            document::bytes(&document::merge(base, &local)?.0)
         } else {
             local
         };
@@ -1114,6 +1297,13 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
     let mut changes = Changes::default();
     let mut writes = Vec::new();
     let mut canvas_links = Vec::new();
+    let mut ahead = Vec::new();
+    let mut unseen = Vec::new();
+    let find_media = |hash: &str| match plan.snapshot.files.get(hash) {
+        Some(file) => file.read().ok().map(Cow::into_owned),
+        None => store.read_media(hash),
+    };
+    let mut incomplete = conversion::still_incomplete(store, find_media);
     for (id, node) in &plan.snapshot.manifest.nodes {
         if !node.is_file() {
             continue;
@@ -1128,9 +1318,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             && store.sync.file_revisions.get(id) == plan.snapshot.sync.file_revisions.get(id)
             && store.sync.file_ids.get(id) == plan.snapshot.sync.file_ids.get(id)
             && !remaining.contains(id)
-            && !captured
-                .operations
-                .iter()
+            && !(captured.operations.iter())
                 .any(|op| op["kind"] == "push-note" && op["nodeId"] == *id)
         {
             // Links derive from the file, which is unchanged here; the remote's copy may come from
@@ -1168,6 +1356,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                     source_session: None,
                     origin: "repository".into(),
                     generation,
+                    lineage: None,
                     replacement: false,
                 });
             }
@@ -1177,6 +1366,16 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                 SnapshotFile::Cached(path) => super::store::install_download(&destination, path)?,
                 SnapshotFile::Loaded(bytes) => super::store::atomic_write(&destination, bytes)?,
             }
+            changes.changed.push(id.clone());
+            continue;
+        }
+        if let (true, None, Some(SnapshotFile::Cached(path))) = (
+            node.is_media(),
+            previous.file(id),
+            plan.snapshot.files.get(id),
+        ) {
+            // As above, and a library's media may not fit in memory together.
+            super::store::install_download(&store.root.join("files").join(file_name(node)?), path)?;
             changes.changed.push(id.clone());
             continue;
         }
@@ -1196,6 +1395,10 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             continue;
         };
         let downloaded = downloaded.read()?;
+        // Versions never change, and one of a damaged note cannot be read.
+        if node.system.is_some() && current == *downloaded {
+            continue;
+        }
         // Open editors receive what this applies, so it must hold bytes rather than references.
         // Versions are never open and are stored as they arrive.
         let downloaded = if node.is_canvas() && node.system.is_none() {
@@ -1206,6 +1409,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         let mut canvas_doc = None;
         let mut canvas_update = Vec::new();
         let mut canvas_replaced = false;
+        let mut canvas_lineage = None;
         let bytes = if node.is_canvas() {
             let replaced = captured
                 .operations
@@ -1231,6 +1435,13 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                 Ok(pulled) => {
                     canvas_update = pulled.update;
                     canvas_replaced = pulled.replaced;
+                    canvas_lineage = document::lineage(&pulled.canvas).filter(|_| !pulled.replaced);
+                    if pulled.ahead {
+                        ahead.push(id.clone());
+                    }
+                    if pulled.unseen {
+                        unseen.push(id.clone());
+                    }
                     let bytes = document::bytes(&pulled.canvas);
                     canvas_doc = Some(pulled.canvas);
                     bytes
@@ -1248,6 +1459,14 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             downloaded.to_vec()
         };
         if bytes != current {
+            // One whose original cannot be kept is not replaced, and holds up no other note.
+            if canvas_replaced && !document::has_canvas_header(&current) {
+                if let Err(error) = store.keep_original(id) {
+                    skipped.insert(id.clone(), error);
+                    canvas_links.push((id.clone(), known_links.unwrap_or_default()));
+                    continue;
+                }
+            }
             writes.push(FileWrite {
                 name: file_name(node)?,
                 bytes: Some(STANDARD.encode(&bytes)),
@@ -1255,9 +1474,6 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             changes.changed.push(id.clone());
             if node.is_canvas() {
                 if canvas_replaced {
-                    if !document::has_canvas_header(&current) {
-                        store.keep_original(id)?;
-                    }
                     store.converted.insert(id.clone());
                     store.sync.document_generations.remove(id);
                 }
@@ -1267,15 +1483,30 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                     .entry(id.clone())
                     .or_insert_with(|| uuid::Uuid::new_v4().to_string())
                     .clone();
+                store.pin_media(id, &canvas_update);
                 changes.documents.push(super::DocumentNotification {
                     node_id: id.clone(),
                     bytes: canvas_update,
                     source_session: None,
                     origin: "repository".into(),
                     generation,
+                    lineage: canvas_lineage,
                     replacement: canvas_replaced,
                 });
             }
+        }
+        // Looked at here and not when converting, which a run that was cut off no longer does.
+        if node.is_canvas()
+            && document::has_canvas_header(&bytes)
+            && !document::has_canvas_header(&current)
+            && (captured.converted.contains(id)
+                || previous.node(id).is_some_and(conversion::is_legacy))
+            && conversion::lacks_media(&bytes, |hash| match plan.snapshot.files.get(hash) {
+                Some(file) => file.read().ok().map(Cow::into_owned),
+                None => store.read_media(hash),
+            })
+        {
+            incomplete.insert(id.clone());
         }
         if let Some(doc) = canvas_doc {
             if node.system.is_none() {
@@ -1327,6 +1558,17 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         );
         store.queue("upsert-manifest-node", Some(&id), json!({}));
     }
+    for id in ahead {
+        store.queue("push-note", Some(&id), json!({}));
+        changes.wake_remote = true;
+    }
+    for id in unseen {
+        let revisions = &mut plan.snapshot.sync.file_revisions;
+        match store.sync.file_revisions.get(&id) {
+            Some(seen) => revisions.insert(id, seen.clone()),
+            None => revisions.remove(&id),
+        };
+    }
     let generations = std::mem::take(&mut store.sync.document_generations);
     let link_index_version = store.sync.link_index_version;
     store.sync = plan.snapshot.sync;
@@ -1334,6 +1576,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
     store.sync.link_index_version = link_index_version;
     store.sync.skipped = skipped;
     store.sync.unconverted = captured.unconverted;
+    store.sync.incomplete = incomplete;
     store.sync.last_remote_sync_at = Some(now());
     store.commit(writes)?;
     changes.wake_remote |= media_cleanup::settle_removed(store, removed_media)?;
@@ -1525,7 +1768,7 @@ impl RepositoryEngine {
                             &id,
                             &notification.node_id,
                             notification.bytes,
-                            notification.replacement,
+                            notification.lineage,
                         )
                         .await;
                     });
@@ -1710,12 +1953,13 @@ impl RepositoryEngine {
                 }).await;
             }
             let planning = trace.phase("plan");
+            let converted = stage.join("converted");
             let (captured, mut plan) = tauri::async_runtime::spawn_blocking(move || {
                 let mut captured = captured;
                 let planned = if captured.conversion.is_some() {
-                    conversion::with_large_stack(|| plan(&mut captured, remote))??
+                    conversion::with_large_stack(|| plan(&mut captured, remote, &converted))??
                 } else {
-                    plan(&mut captured, remote)?
+                    plan(&mut captured, remote, &converted)?
                 };
                 Ok::<_, String>((captured, planned))
             })
@@ -1723,11 +1967,20 @@ impl RepositoryEngine {
             .map_err(|error| error.to_string())??;
             drop(planning);
             trace.add("upload_file_count", plan.additions.len() as u64);
-            trace.add("upload_bytes", plan.additions.values().map(|bytes| bytes.len() as u64).sum());
+            trace.add("upload_bytes", plan.additions.values().map(SnapshotFile::len).sum());
             trace.add("delete_file_count", plan.deletions.len() as u64);
             if let Some(run) = &run {
                 run.check()?;
             }
+            let captured = if captured.converting.is_empty() {
+                captured
+            } else {
+                self.with_store(move |store| {
+                    record_conversions(store, &captured)?;
+                    Ok(captured)
+                })
+                .await?
+            };
             if !plan.additions.is_empty() || !plan.deletions.is_empty() || pending_drive_deletions {
                 let _upload = trace.phase("upload");
                 upload(&self.cache_dir, &source, endpoints, &mut plan).await?;
@@ -1883,8 +2136,8 @@ async fn upload(
             branch,
             token,
         } => {
-            for (path, bytes) in &plan.additions {
-                if bytes.len() > 100_000_000 {
+            for (path, file) in &plan.additions {
+                if file.len() > 100_000_000 {
                     return Err(format!("File {path} exceeds the 100 MB GitHub sync limit"));
                 }
             }
@@ -1903,8 +2156,8 @@ async fn upload(
                     .await
                     .map_err(|error| error.to_string())?;
                 let mut additions = Vec::new();
-                for (index, (path, bytes)) in plan.additions.iter().enumerate() {
-                    tokio::fs::write(stage.join(index.to_string()), bytes)
+                for (index, (path, file)) in plan.additions.iter().enumerate() {
+                    tokio::fs::write(stage.join(index.to_string()), file.read()?)
                         .await
                         .map_err(|error| error.to_string())?;
                     additions.push(GitPushFile {
@@ -1998,11 +2251,11 @@ async fn upload(
                 if !node.is_file() {
                     continue;
                 }
-                if let Some(bytes) = plan.additions.get(&format!("files/{}", file_name(node)?)) {
+                if let Some(file) = plan.additions.get(&format!("files/{}", file_name(node)?)) {
                     plan.snapshot
                         .sync
                         .file_revisions
-                        .insert(id.clone(), Some(blob_sha(bytes)?));
+                        .insert(id.clone(), Some(blob_sha(&file.read()?)?));
                 }
             }
         }
@@ -2021,7 +2274,7 @@ async fn github_rest_push(
     repo: &str,
     branch: &str,
     expected: &str,
-    additions: &HashMap<String, Vec<u8>>,
+    additions: &HashMap<String, SnapshotFile>,
     deletions: &[String],
 ) -> Result<String, String> {
     let url = |parts: &[&str]| {
@@ -2041,13 +2294,13 @@ async fn github_rest_push(
         )
         .await?;
     let mut tree = Vec::new();
-    for (path, bytes) in additions {
+    for (path, file) in additions {
         let blob = client
             .json(
                 "GitHub blob upload failed",
                 Method::POST,
                 url(&["git", "blobs"])?,
-                Some(json!({"content": STANDARD.encode(bytes), "encoding": "base64"})),
+                Some(json!({"content": STANDARD.encode(file.read()?), "encoding": "base64"})),
             )
             .await?;
         tree.push(json!({"path": path, "mode": "100644", "type": "blob", "sha": blob["sha"]}));
@@ -2107,7 +2360,7 @@ async fn drive_records(
     client: &RemoteClient,
     endpoints: &RemoteEndpoints,
     files_folder: &str,
-    additions: &HashMap<String, Vec<u8>>,
+    additions: &HashMap<String, SnapshotFile>,
     sync: &mut SyncState,
     mut paths: Vec<String>,
 ) -> Result<(), String> {
@@ -2115,7 +2368,7 @@ async fn drive_records(
     for path in paths {
         let name = path.strip_prefix("files/").unwrap();
         let existing = find_drive(client, endpoints, files_folder, name, false).await?;
-        let bytes = &additions[&path];
+        let bytes = &additions[&path].read()?;
         let entry = if sync.sidecars && existing.as_ref() != sync.metadata_entries.get(&path) {
             if !drive_bytes_match(client, endpoints, existing.as_ref(), bytes).await? {
                 return Err("Google Drive node metadata changed during sync; retrying".into());
@@ -2182,20 +2435,28 @@ async fn drive_push(
         .map(file_name)
         .collect::<Result<_, _>>()?;
     let is_media = |path: &str| media_names.contains(path.trim_start_matches("files/"));
-    let media_records: HashSet<String> = (nodes.iter().filter(|(_, node)| node.is_media()))
+    let version_names: HashSet<String> = (nodes.values())
+        .filter(|node| node.is_file() && node.system.is_some())
+        .map(file_name)
+        .collect::<Result<_, _>>()?;
+    let is_version = |path: &str| version_names.contains(path.trim_start_matches("files/"));
+    let first_records: HashSet<String> = (nodes.iter())
+        .filter(|(_, node)| node.is_media() || node.system.is_some())
         .map(|(id, _)| format!("files/{id}{}", metadata::SUFFIX))
         .collect();
-    let (media_records, records): (Vec<_>, Vec<_>) = (plan.additions.keys().cloned())
+    let (first_records, records): (Vec<_>, Vec<_>) = (plan.additions.keys().cloned())
         .filter(|path| metadata::is_metadata_path(path))
-        .partition(|path| media_records.contains(path));
+        .partition(|path| first_records.contains(path));
     let mut contents: Vec<_> = (plan.additions.iter())
         .filter(|(path, _)| path.starts_with("files/") && !metadata::is_metadata_path(path))
         .collect();
-    contents.sort_by_key(|(path, _)| (!is_media(path), *path));
-    // Media and its records go first: after an interruption no note may refer to media that nothing lists.
-    let mut unlisted = Some(media_records);
-    for (path, bytes) in contents {
-        if !is_media(path) {
+    contents.sort_by_key(|(path, _)| (!is_media(path), !is_version(path), *path));
+    // Media, versions and their records go first: after an interruption no note may refer to media
+    // that nothing lists, or have replaced content that no listed version holds.
+    let mut unlisted = Some(first_records);
+    for (path, file) in contents {
+        let bytes: &[u8] = &file.read()?;
+        if !is_media(path) && !is_version(path) {
             if let Some(paths) = unlisted.take() {
                 let sync = &mut plan.snapshot.sync;
                 drive_records(
@@ -2379,7 +2640,8 @@ async fn drive_push(
     if find_drive(client, endpoints, folder, head_name, false).await? != head {
         return Err("Google Drive metadata changed during sync; retrying".into());
     }
-    let published_head = if let Some(bytes) = plan.additions.get(metadata::SETTINGS) {
+    let published_head = if let Some(file) = plan.additions.get(metadata::SETTINGS) {
+        let bytes = &file.read()?;
         let existing = find_drive(client, endpoints, folder, metadata::SETTINGS, false).await?;
         let entry = drive_metadata_write(
             client,
@@ -2399,7 +2661,8 @@ async fn drive_push(
     } else {
         head.clone()
     };
-    if let Some(bytes) = plan.additions.get("manifest.json") {
+    if let Some(file) = plan.additions.get("manifest.json") {
+        let bytes = &file.read()?;
         let existing = find_drive(client, endpoints, folder, "manifest.json", false).await?;
         let expected = if plan.snapshot.sync.sidecars {
             plan.snapshot.sync.metadata_entries.get("manifest.json")

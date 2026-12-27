@@ -3,6 +3,7 @@ import {
   noopTransport,
   type Transport,
 } from '@myelin/editor/sync/live/transport';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import type { NoteSessionStatus, VFSNodeId } from '@myelin/editor/sync/types';
 import { Logger } from '@myelin/shared/logger';
 import { registerShutdownTask } from '@/lib/shutdown-tasks';
@@ -23,12 +24,14 @@ import { type OpenCanvas, openCanvas, prepareCanvasCore } from './open-canvas';
 
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const PEER_TIMEOUT_MS = 15_000;
+const CLOSE_RETRY_MS = 10_000;
 const logger = new Logger('NoteSession');
 type HeartbeatTimer = number | NodeJS.Timeout;
 
 export class NoteSession {
   private closed = false;
   private closing: Promise<void> | null = null;
+  private closeRetry: HeartbeatTimer | undefined;
   private changeEpoch = 0;
   private flushedEpoch = 0;
   private transport: Transport = noopTransport;
@@ -48,6 +51,8 @@ export class NoteSession {
   // browser/Tauri runtime, so timers intentionally go through globalThis.
   private heartbeatTimer: HeartbeatTimer | null = null;
   private operationQueue: Promise<void> = Promise.resolve();
+  // The engine keeps an open note's media for undo, so no edit may reach it before this settles.
+  private readonly subscribed: Promise<void>;
   private status: NoteSessionStatus;
   /** Taken from the document, but not known to be saved. */
   private nativeQueue: Uint8Array[] = [];
@@ -93,13 +98,13 @@ export class NoteSession {
         listener();
       }
     });
-    this.unsubscribeData = this.syncTarget.subscribeData((changed) => {
-      if (changed.includes(this.id)) {
-        void canvas.media.retryMissing().catch((error) => {
-          logger.error('Could not look for missing media', error);
-        });
-      }
+    // Not only for this note's id: media can arrive alone, named by its hash.
+    this.unsubscribeData = this.syncTarget.subscribeData(() => {
+      void canvas.media.retryMissing().catch((error) => {
+        logger.error('Could not look for missing media', error);
+      });
     });
+    this.subscribed = this.subscribeNative();
     // An edit waits for its media to be stored, which a large file can still be doing at quit.
     this.unregisterShutdownTask = registerShutdownTask(async () => {
       await this.save();
@@ -121,9 +126,12 @@ export class NoteSession {
     const canvas = openCanvas(syncTarget, initial.update);
     const session = new NoteSession(nodeId, canvas, syncTarget, initial);
     // Two IPC round trips the loaded document doesn't need to render; queued so save() and
-    // close() still wait for them.
+    // close() still wait for them. The pull catches updates landed between the load and the subscription.
     void session
-      .enqueueOperation(() => session.subscribeNativeAndPull())
+      .enqueueOperation(async () => {
+        await session.subscribed;
+        await session.pullInternal();
+      })
       .catch((error) => {
         logger.error('Failed to subscribe note session', error, { nodeId });
       });
@@ -143,8 +151,6 @@ export class NoteSession {
 
   private invalidateNativeDocument(): void {
     this.replaced = true;
-    this.nativeQueue = [];
-    this.flushedEpoch = this.changeEpoch;
     for (const listener of this.replacementListeners) {
       listener();
     }
@@ -258,8 +264,7 @@ export class NoteSession {
     await this.closing;
   }
 
-  // The pull catches updates landed between the initial load and the subscription.
-  private async subscribeNativeAndPull(): Promise<void> {
+  private async subscribeNative(): Promise<void> {
     try {
       this.unsubscribeNative = await this.syncTarget.subscribeDocument(
         this.id,
@@ -286,7 +291,6 @@ export class NoteSession {
       });
       throw error;
     }
-    await this.pullInternal();
   }
 
   private async pullInternal(): Promise<void> {
@@ -319,13 +323,22 @@ export class NoteSession {
   }
 
   private async saveInternal(): Promise<boolean> {
-    if (this.closed || this.replaced) {
+    if (this.closed) {
+      return false;
+    }
+    if (this.replaced) {
+      await this.keepUnsaved();
       return false;
     }
 
     this.document.settle();
     const targetChangeEpoch = this.changeEpoch;
     await this.runWithPhase('pushing', () => this.drainNative());
+    // Replaced while its edits waited, which ends the drain without saving them.
+    if (this.replaced) {
+      await this.keepUnsaved();
+      return false;
+    }
     await this.syncTarget.flushDocument(this.id);
     const changed = targetChangeEpoch !== this.flushedEpoch;
     this.flushedEpoch = Math.max(this.flushedEpoch, targetChangeEpoch);
@@ -362,8 +375,23 @@ export class NoteSession {
       await this.saveInternal();
     } catch (error) {
       closeError = error;
+      if (this.nativeQueue.length > 0) {
+        // Stays open, and a shutdown task, until its queue is saved.
+        this.closing = null;
+        this.clearTransport();
+        globalThis.clearTimeout(this.closeRetry);
+        this.closeRetry = globalThis.setTimeout(() => {
+          void this.close().catch((retryError) => {
+            logger.error('Still could not save a closed note', retryError, {
+              nodeId: this.id,
+            });
+          });
+        }, CLOSE_RETRY_MS);
+        throw error;
+      }
     }
 
+    globalThis.clearTimeout(this.closeRetry);
     this.clearTransport();
     await this.unsubscribeNative?.();
     this.unsubscribeNative = null;
@@ -428,6 +456,8 @@ export class NoteSession {
     try {
       do {
         await this.canvas.media.stored();
+        // A failed subscription must not keep edits from being saved.
+        await this.subscribed.catch(() => {});
         if (this.replaced) {
           return;
         }
@@ -449,11 +479,31 @@ export class NoteSession {
     }
   }
 
+  /** Edits to a note that has been replaced fit no other document, so they become a note of their own. */
+  private async keepUnsaved(): Promise<void> {
+    // Fails if the replacement came first. Whatever was saved before it has left the queue.
+    await this.nativeSaving?.catch(() => {});
+    this.document.settle();
+    if (this.takeEdits()) {
+      await this.canvas.media.stored();
+      const node = await this.syncTarget.getNode(this.id);
+      await this.syncTarget.createFile(
+        `${node?.name ?? 'Untitled'} (Recovered edits)`,
+        NOTE_FILE_TYPE,
+        node?.parentId ?? null,
+        this.document.encode(),
+      );
+      this.nativeQueue = [];
+    }
+    this.flushedEpoch = this.changeEpoch;
+  }
+
   /** Takes what was edited since the last call and tells whether anything waits to be saved. */
   private queueEdits(): boolean {
-    if (this.closed || this.replaced) {
-      return false;
-    }
+    return !this.closed && !this.replaced && this.takeEdits();
+  }
+
+  private takeEdits(): boolean {
     const update = this.document.takeStored();
     if (update) {
       this.nativeQueue.push(update);

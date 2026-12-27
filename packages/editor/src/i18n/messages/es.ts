@@ -410,6 +410,8 @@ const es: typeof en = {
       `¿Eliminar ${count} ${count === 1 ? 'bandera' : 'banderas'}?`,
     deleteDescription: 'Se quitarán de sus notas.',
     editFailed: 'No se pudieron actualizar las banderas',
+    unreadNotes: (names: string) =>
+      `No se pudieron leer estas notas, así que sus banderas no se muestran: ${names}`,
   },
   graph: {
     title: 'Grafo',
@@ -1174,6 +1176,9 @@ const es: typeof en = {
           ? '1 bandera usa este tipo. También se eliminará de tus notas.'
           : `${count} banderas usan este tipo. También se eliminarán de tus notas.`,
       removeConfirm: 'Eliminar',
+      kept: 'No se eliminó el tipo de bandera',
+      keptDescription: (names: string) =>
+        `No se pudieron leer estas notas y puede que aún lo usen: ${names}`,
     },
     toolbar: {
       clickForOptions: 'clic para opciones',
@@ -1546,9 +1551,9 @@ const es: typeof en = {
     progress: (completed: number, total: number) =>
       `${completed} de ${total} notas`,
     finishing: 'Guardando las notas convertidas…',
-    doneTitle: 'Algunas notas no se convirtieron',
+    doneTitle: 'Algunas notas necesitan atención',
     doneDescription:
-      'Todo lo demás está listo. Estas notas se dejaron tal como estaban:',
+      'Tu biblioteca está lista, salvo estas notas. Las notas que no se pudieron convertir se dejaron tal como estaban.',
     done: 'Continuar',
     notConverted:
       'Esta nota está en un formato anterior. Convierte tu biblioteca para abrirla.',
@@ -1562,7 +1567,17 @@ const es: typeof en = {
       newer: 'Se creó con una versión más reciente de Myelin.',
       'would-lose-content': 'Al convertirla se perdería parte de su contenido.',
       failed: 'No se pudo convertir.',
+      crashed:
+        'Myelin se cerró al convertirla, quizá porque es demasiado grande para este dispositivo.',
+      version: 'Una de sus versiones guardadas no se pudo convertir.',
+      'missing-media':
+        'Faltan o están dañados algunas imágenes o archivos de la nota o de sus versiones guardadas.',
     },
+  },
+  skippedNotes: {
+    title: 'Se omitieron algunas notas',
+    description: (names: string) =>
+      `No se pudieron leer estas notas, así que no se han cambiado: ${names}`,
   },
   shutdown: {
     title: 'Guardando cambios…',
@@ -1573,6 +1588,10 @@ const es: typeof en = {
     forceQuit: 'Salir de todas formas',
     forceQuitHint:
       'Los cambios sin sincronizar quedan en cola y se reintentarán al iniciar.',
+    failedTitle: 'No se pudieron guardar los cambios',
+    failedDescription:
+      'La ventana sigue abierta porque no se pudo guardar. Si sales ahora, perderás los cambios sin guardar.',
+    back: 'Volver a la app',
   },
 };
 

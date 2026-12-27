@@ -160,7 +160,7 @@ export interface NativeOperationResults {
   'import-file': NativeRevision;
   'import-one-note': OneNoteImportResult;
   'rename-references': RenameReferencesResult;
-  'edit-flags': null;
+  'edit-flags': { skippedNotes: string[] } | null;
   'create-file-version': FileVersion | null;
   'restore-file-version': null;
   'delete-file': null;

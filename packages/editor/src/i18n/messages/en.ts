@@ -402,6 +402,8 @@ const en = {
       `Delete ${count} ${count === 1 ? 'flag' : 'flags'}?`,
     deleteDescription: 'They will be removed from their notes.',
     editFailed: 'Could not update flags',
+    unreadNotes: (names: string) =>
+      `These notes couldn’t be read, so their flags aren’t shown: ${names}`,
   },
   graph: {
     title: 'Graph',
@@ -1159,6 +1161,9 @@ const en = {
           ? '1 flag uses this type. It will be deleted from your notes too.'
           : `${count} flags use this type. They will be deleted from your notes too.`,
       removeConfirm: 'Delete',
+      kept: 'The flag type was not deleted',
+      keptDescription: (names: string) =>
+        `These notes couldn’t be read and may still use it: ${names}`,
     },
     toolbar: {
       clickForOptions: 'click for options',
@@ -1532,9 +1537,9 @@ const en = {
     progress: (completed: number, total: number) =>
       `${completed} of ${total} notes`,
     finishing: 'Saving the converted notes…',
-    doneTitle: 'Some notes were not converted',
+    doneTitle: 'Some notes need attention',
     doneDescription:
-      'Everything else is ready. These notes were left exactly as they were:',
+      'Your library is ready, apart from these notes. A note that could not be converted was left exactly as it was.',
     done: 'Continue',
     notConverted:
       'This note is in an older format. Convert your library to open it.',
@@ -1548,7 +1553,17 @@ const en = {
       newer: 'It was made with a newer version of Myelin.',
       'would-lose-content': 'Converting it would lose some of its content.',
       failed: 'It could not be converted.',
+      crashed:
+        'Myelin closed while converting it, possibly because it is too large for this device.',
+      version: 'One of its stored versions could not be converted.',
+      'missing-media':
+        'Some pictures or files in it, or in its stored versions, are missing or damaged.',
     },
+  },
+  skippedNotes: {
+    title: 'Some notes were left out',
+    description: (names: string) =>
+      `These notes couldn’t be read and were not changed: ${names}`,
   },
   shutdown: {
     title: 'Saving changes…',
@@ -1557,6 +1572,10 @@ const en = {
       `Syncing ${count} change${count === 1 ? '' : 's'}…`,
     forceQuit: 'Quit anyway',
     forceQuitHint: 'Unsynced changes stay queued and will retry next launch.',
+    failedTitle: 'Couldn’t save your changes',
+    failedDescription:
+      'The window stayed open because saving failed. Quitting now loses the unsaved changes.',
+    back: 'Back to app',
   },
 };
 

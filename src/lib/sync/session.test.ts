@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
-import { runShutdownTasks } from '@/lib/shutdown-tasks';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  closeWhenSaved,
+  registerShutdownTask,
+  runShutdownTasks,
+} from '@/lib/shutdown-tasks';
 import {
   canvasWith,
   nativeCanvasTarget,
@@ -8,6 +12,8 @@ import {
 import { NoteSession } from './session';
 
 describe('NoteSession', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('fires local change listeners for edits and ignores repository updates', async () => {
     const native = nativeCanvasTarget();
     const session = await NoteSession.open('note', native.target);
@@ -19,6 +25,27 @@ describe('NoteSession', () => {
     unsubscribe();
     writeFormula(session.document, 'unheard');
     expect(listener).toHaveBeenCalledOnce();
+    await session.close();
+  });
+
+  it('shows media that arrives alone, named by its own hash', async () => {
+    let stored: Uint8Array | null = null;
+    let announce!: (changed: readonly string[]) => void;
+    const session = await NoteSession.open('note', {
+      ...nativeCanvasTarget().target,
+      loadMedia: async () => stored,
+      subscribeData: (listener) => {
+        announce = listener;
+        return () => {};
+      },
+    });
+    const arrived = vi.fn();
+    expect(
+      await session.document.resolveMedia('blob:picture', arrived),
+    ).toBeNull();
+    stored = new Uint8Array([1, 2, 3]);
+    announce(['picture']);
+    await vi.waitFor(() => expect(arrived).toHaveBeenCalledOnce());
     await session.close();
   });
 
@@ -89,6 +116,43 @@ describe('NoteSession', () => {
     setTimeout(stored, 20);
     await quitting;
     expect(native.formulas()).toEqual(['with media']);
+    await session.close();
+  });
+
+  it('keeps the edits of a note that could not be saved on close, and saves them later', async () => {
+    vi.useFakeTimers();
+    const native = nativeCanvasTarget();
+    const persist = native.persist.getMockImplementation()!;
+    native.persist.mockRejectedValue(new Error('disk full'));
+    const session = await NoteSession.open('note', native.target);
+    writeFormula(session.document, 'kept');
+    await expect(session.close()).rejects.toThrow('disk full');
+    native.persist.mockImplementation(persist);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(native.formulas()).toEqual(['kept']);
+    expect(await runShutdownTasks()).toEqual([]);
+  });
+
+  it('keeps the window open when an edit made while quitting cannot be saved', async () => {
+    const native = nativeCanvasTarget();
+    const persist = native.persist.getMockImplementation()!;
+    native.persist.mockRejectedValue(new Error('disk full'));
+    const session = await NoteSession.open('note', native.target);
+    // As a recording does: it adds its element only once it has stopped.
+    const unregister = registerShutdownTask(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      writeFormula(session.document, 'recorded');
+    });
+    const destroy = vi.fn(async () => {});
+
+    expect(await closeWhenSaved(destroy)).toBe(false);
+    expect(destroy).not.toHaveBeenCalled();
+
+    unregister();
+    native.persist.mockImplementation(persist);
+    expect(await closeWhenSaved(destroy)).toBe(true);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(native.formulas()).toContain('recorded');
     await session.close();
   });
 });

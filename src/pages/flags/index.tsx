@@ -20,6 +20,7 @@ import { cn } from '@myelin/editor/utils';
 import { Logger } from '@myelin/shared/logger';
 import { errorDescription } from '@/components/command-palette/utils';
 import { useFlagTypeActions } from '@/components/flag-type-options';
+import { warnSkippedNotes } from '@/components/skipped-notes-toast';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -83,6 +84,7 @@ export function FlagsPage() {
   const tabController = useTabController();
   const filter = useFlagsFilter();
   const [flags, setFlags] = useState<NoteFlag[] | null>(null);
+  const [unreadNotes, setUnreadNotes] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const flagTypes = useFlagTypeActions(() => setReloadKey((key) => key + 1));
@@ -100,7 +102,8 @@ export function FlagsPage() {
     repository.listFlags().then(
       (next) => {
         if (!cancelled) {
-          setFlags(next);
+          setFlags(next.flags);
+          setUnreadNotes(next.unreadNotes);
           setFailed(false);
         }
       },
@@ -190,7 +193,8 @@ export function FlagsPage() {
       );
     }
     repository.editFlags(targets, edit).then(
-      () => {
+      (skippedNotes) => {
+        warnSkippedNotes(skippedNotes);
         select(targets.map(flagKey), false);
         setReloadKey((key) => key + 1);
       },
@@ -513,6 +517,11 @@ export function FlagsPage() {
             {failed && (
               <p className="m-0 px-2 text-destructive text-sm">
                 {labels.loadFailed}
+              </p>
+            )}
+            {!failed && unreadNotes.length > 0 && (
+              <p className="wrap-anywhere m-0 px-2 text-destructive text-sm">
+                {labels.unreadNotes(unreadNotes.join(', '))}
               </p>
             )}
             {!failed && flags?.length === 0 && (

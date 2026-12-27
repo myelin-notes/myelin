@@ -12,8 +12,8 @@ members = ["canvas-wasm"]
 
 # One revision for the app and for the webview's copy of core.
 [workspace.dependencies]
-myelin-core = { git = "https://github.com/myelin-notes/myelin-rs.git", rev = "e5922659f7ff720fc87561eaf6d8e4bac5ca39c4" }
-migrate = { git = "https://github.com/myelin-notes/myelin-rs.git", rev = "e5922659f7ff720fc87561eaf6d8e4bac5ca39c4" }
+myelin-core = { git = "https://github.com/myelin-notes/myelin-rs.git", rev = "93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199" }
+migrate = { git = "https://github.com/myelin-notes/myelin-rs.git", rev = "93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199" }
 
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary
@@ -115,6 +115,7 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 scribble = { version = "0.5.4", features = ["metal"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "block2"] }
 block2 = "0.6"
+objc2 = "0.6"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 tauri-plugin-apple-compliance = { path = "plugins/tauri-plugin-apple-compliance" }

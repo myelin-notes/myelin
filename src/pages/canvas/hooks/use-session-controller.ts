@@ -23,6 +23,7 @@ import { settleThumbnail } from '@myelin/editor/thumbnails';
 import type { ITool } from '@myelin/editor/tools/tool';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import { Logger } from '@myelin/shared/logger';
+import { warnSkippedNotes } from '@/components/skipped-notes-toast';
 import {
   preserveCanvasSession,
   takePreservedCanvasSession,
@@ -536,13 +537,14 @@ export function useCanvasSessionController({
         const [pageFrameId, { ownerNoteId, newName, backlinks }] = next.value;
         pendingRenamesRef.current.delete(pageFrameId);
         try {
-          await renamePageFrameReferences(
+          const { skippedNotes } = await renamePageFrameReferences(
             repository,
             ownerNoteId,
             pageFrameId,
             newName,
             backlinks,
           );
+          warnSkippedNotes(skippedNotes);
         } catch (error) {
           logger.error('Failed to rename page-frame references', error, {
             ownerNoteId,

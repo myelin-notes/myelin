@@ -181,7 +181,10 @@ impl Canvas {
         let patch: Fields = serde_json::from_str(patch).ok()?;
         let handle = ElementHandle::Block(id);
         if self.doc.is_locked(&handle) {
-            return None;
+            // Of all edits, a locked block takes only the recording it is still waiting for.
+            let body = patch.get("body")?.as_object()?;
+            let source = audio_source(body, body.get("source")?)?;
+            return self.doc.set_audio_source(id, source).then_some(());
         }
         let doc = &mut self.doc;
         let (_, block) = doc.find_block(id)?;

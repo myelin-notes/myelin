@@ -1,5 +1,7 @@
 import { Plugin, PluginKey } from 'prosemirror-state';
+import { Mapping } from 'prosemirror-transform';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
+import { isExternal } from './page-source';
 
 export interface AnchorGap {
   id: string;
@@ -45,6 +47,38 @@ export function anchorGapsPlugin(): Plugin {
               pos: tr.mapping.map(gap.pos, 1),
             }))
           : previous),
+    },
+    // Keeps a line to type on when an edit here removes every block below a gap. Added in the same
+    // edit, so core keeps the removed block, emptied: what hangs there stays above it, and two
+    // devices doing this don't add two.
+    appendTransaction(transactions, old, state) {
+      const gaps = anchorGapsKey.getState(old);
+      if (
+        !gaps?.length ||
+        state.doc.childCount >= old.doc.childCount ||
+        transactions.some(isExternal)
+      ) {
+        return null;
+      }
+      const mapping = new Mapping(
+        transactions.flatMap((tr) => tr.mapping.maps),
+      );
+      const starts: number[] = [];
+      old.doc.forEach((_node, start) => {
+        starts.push(start);
+      });
+      const lowest = Math.max(...gaps.map((gap) => gap.pos));
+      const below = starts.slice(old.doc.resolve(lowest).index(0));
+      return below.length > 0 &&
+        below.every((start) => mapping.mapResult(start, 1).deletedAfter)
+        ? state.tr
+            .insert(
+              state.doc.content.size,
+              state.schema.nodes.paragraph.create(),
+            )
+            // The gaps stay above the new line.
+            .setMeta(anchorGapsKey, anchorGapsKey.getState(state))
+        : null;
     },
     props: {
       decorations(state) {

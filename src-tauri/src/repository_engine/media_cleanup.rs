@@ -26,9 +26,33 @@ struct Progress {
     first_unused_at: HashMap<String, u64>,
 }
 
+fn load_progress(root: &Path) -> Progress {
+    fs::read(root.join(PROGRESS_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_progress(root: &Path, progress: &Progress) -> Result<(), String> {
+    atomic_write(
+        &root.join(PROGRESS_FILE),
+        &serde_json::to_vec(progress).map_err(|error| error.to_string())?,
+    )
+}
+
+/// Forgets how long `hash` has been unused. Writes only if a scan had found it so.
+pub(super) fn restart_clock(root: &Path, hash: &str) -> Result<(), String> {
+    let mut progress = load_progress(root);
+    if progress.first_unused_at.remove(hash).is_some() {
+        save_progress(root, &progress)?;
+    }
+    Ok(())
+}
+
 // Reads stored files rather than the manifest, so a document whose metadata was quarantined still
 // protects its media.
-fn referenced(root: &Path) -> Result<HashSet<String>, String> {
+fn referenced(state: &Store) -> Result<HashSet<String>, String> {
+    let root = &state.root;
     let mut paths = Vec::new();
     let mut list = |directory: &Path, extension: &str| -> Result<(), String> {
         reject_symlink(directory)?;
@@ -52,7 +76,7 @@ fn referenced(root: &Path) -> Result<HashSet<String>, String> {
             list(&entry.map_err(|error| error.to_string())?.path(), "update")?;
         }
     }
-    let mut referenced = HashSet::new();
+    let mut referenced: HashSet<String> = state.open_media.values().flatten().cloned().collect();
     for path in paths {
         reject_symlink(&path)?;
         let bytes = fs::read(&path).map_err(|error| error.to_string())?;
@@ -64,14 +88,14 @@ fn referenced(root: &Path) -> Result<HashSet<String>, String> {
 }
 
 /// Finishes applying another device's removal of `removed`, whose nodes are already gone. That device
-/// only saw what had been synced, so anything a document here still points at is kept and published
-/// again. Returns whether anything was. A failed scan keeps everything: an unneeded file is cheap and
+/// only saw what had been synced, so anything a document here still points at, or an open note could
+/// bring back, is kept and published again. Returns whether anything was. A failed scan keeps everything: an unneeded file is cheap and
 /// a lost one is not.
 pub(super) fn settle_removed(state: &mut Store, removed: Vec<Node>) -> Result<bool, String> {
     if removed.is_empty() {
         return Ok(false);
     }
-    let referenced = referenced(&state.root).ok();
+    let referenced = referenced(state).ok();
     let mut files = Vec::new();
     let mut restored = false;
     for node in removed {
@@ -91,7 +115,7 @@ pub(super) fn settle_removed(state: &mut Store, removed: Vec<Node>) -> Result<bo
     Ok(restored)
 }
 
-/// Removes media that no document has pointed at for `UNUSED_FOR_MS` and returns how many. Waits until
+/// Removes media that no document or open note has pointed at for `UNUSED_FOR_MS` and returns how many. Waits until
 /// this device has synced and has nothing pending or skipped, because only then does it hold every
 /// document, and removes nothing if any document cannot be read. Timing is per device, so it causes no sync traffic.
 pub(super) fn clean(state: &mut Store, now: u64) -> Result<usize, String> {
@@ -102,15 +126,11 @@ pub(super) fn clean(state: &mut Store, now: u64) -> Result<usize, String> {
     {
         return Ok(0);
     }
-    let path = state.root.join(PROGRESS_FILE);
-    let saved: Progress = fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+    let saved = load_progress(&state.root);
     if now.saturating_sub(saved.scanned_at) < SCAN_INTERVAL_MS {
         return Ok(0);
     }
-    let referenced = referenced(&state.root)?;
+    let referenced = referenced(state)?;
     let unused: Vec<Node> = state
         .manifest
         .nodes
@@ -146,9 +166,6 @@ pub(super) fn clean(state: &mut Store, now: u64) -> Result<usize, String> {
     if removed > 0 {
         state.commit(files)?;
     }
-    atomic_write(
-        &path,
-        &serde_json::to_vec(&progress).map_err(|error| error.to_string())?,
-    )?;
+    save_progress(&state.root, &progress)?;
     Ok(removed)
 }

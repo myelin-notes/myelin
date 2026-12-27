@@ -6,9 +6,11 @@ import type { DrawableCanvas } from '../drawable-canvas';
 import type { AnchorableElement } from '../elements/anchorable-element';
 import { getElementDescriptor } from '../elements/element-descriptors';
 import { ElementType } from '../elements/element-type';
+import { ImageElement } from '../elements/image-element';
 import { InkElement } from '../elements/ink-element';
 import { PAGE_GAP, PageFrameElement } from '../elements/page-frame-element';
 import { ShapeElement } from '../elements/shape-element';
+import { imageImportHandler } from '../media/images';
 import { pageContainsPoint } from '../page-frame/anchoring';
 import { anchorGapsKey, anchorGapsPlugin } from '../page-frame/pm/anchoring';
 import type { PageFrameEditorState } from '../page-frame/pm/editor-state';
@@ -94,6 +96,10 @@ class Note {
 
   public transact(edit: () => void) {
     this.store.transact(edit);
+  }
+
+  public addElement<T extends ImageElement>(factory: (uuid: string) => T) {
+    return this.store.addElement(factory);
   }
 
   public get frame(): PageFrameElement {
@@ -309,6 +315,37 @@ it('leaves room to write below something placed under the text', () => {
   expect(note.top(shape)).toBeCloseTo(top);
 });
 
+it.each([
+  { how: 'removed', from: 5, to: 12, above: 'one' },
+  { how: 'joined to the line above', from: 4, to: 6, above: 'onebelow' },
+])('keeps a line to type on below something at the end of a page when it is $how', ({
+  from,
+  to,
+  above,
+}) => {
+  const note = new Note(null);
+  note.write(p('one'));
+  const shape = note.shape(100, 200);
+  note.anchoring.attach(note.element(shape), note.frame);
+  note.dispatch(note.state.tr.insertText('below', 6));
+  note.document.endStep();
+  const bytes = note.document.encode();
+  const [here, there] = [new Note(bytes), new Note(bytes)];
+  expect(here.document.takeUpdate()).toBeUndefined();
+
+  for (const device of [here, there]) {
+    device.dispatch(device.state.tr.delete(from, to));
+    device.anchoring.refresh();
+  }
+  here.document.applyRemote(there.document.takeUpdate() as Uint8Array);
+  here.anchoring.refresh();
+
+  expect(here.state.doc.childCount).toBe(2);
+  expect(here.state.doc.firstChild?.textContent).toContain(above);
+  expect(here.state.doc.lastChild?.textContent).toBe('');
+  expect(here.gaps.map((gap) => gap.block)).toEqual([1]);
+});
+
 it('leaves ink on an empty page where it was drawn when text is typed', () => {
   const note = new Note(null);
   const ink = note.draw(60, 300);
@@ -377,21 +414,22 @@ it('opens a gap before a line, not between it and what ends it', () => {
   expect(gapAt(14)).toBe(10);
 });
 
-it('attaches a pasted image where the cursor was, though text came above it meanwhile', () => {
+it('attaches a pasted image where the cursor was, though text came above it while it loaded', async () => {
   const note = new Note(null);
   note.write(...five());
-  const target = note.anchoring.pasteTarget(note.frame, 7);
-  note.insert(0, p('new'));
-  expect(target.position()).toBe(12);
-  const image = note.shape(0, 0);
-  note.anchoring.attachAtPosition(
-    note.element(image),
-    note.frame,
-    target.position(),
-    true,
+  vi.stubGlobal('createImageBitmap', async () => {
+    note.insert(0, p('new'));
+    return { width: 60, height: 40 };
+  });
+  await imageImportHandler(
+    new Blob([new Uint8Array([1, 2, 3])]),
+    note as unknown as DrawableCanvas,
+    { pageFramePaste: note.anchoring.pasteTarget(note.frame, 7) },
   );
   expect(note.gaps[0].block).toBe(2);
-  expect(note.top(image)).toBeCloseTo(TOP + 2 * LINE, 0);
+  const image = note.elements.find((e) => e instanceof ImageElement);
+  expect(image?.boundingBox.top).toBeCloseTo(TOP + 2 * LINE, 0);
+  vi.unstubAllGlobals();
 });
 
 it('attaches ink at its start or else its end, to the topmost page', () => {

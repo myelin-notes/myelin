@@ -3,7 +3,7 @@ import { getPlatform } from '@myelin/editor/platform';
 import { Logger } from '@myelin/shared/logger';
 import { useDocumentVisible } from '@/hooks/useDocumentVisible';
 import { LIVE_DISCOVERY_URL } from '@/lib/env';
-import { registerShutdownTask } from '@/lib/shutdown-tasks';
+import { registerFarewellTask } from '@/lib/shutdown-tasks';
 import {
   CloudflareLiveDiscoveryClient,
   createLiveDiscoveryRoomId,
@@ -68,7 +68,7 @@ export function useLivePeerDiscovery(
       });
       await stopPromise;
     };
-    const unregisterShutdownTask = registerShutdownTask(stopDiscovery);
+    const unregisterShutdownTask = registerFarewellTask(stopDiscovery);
 
     void (async () => {
       if (!getLiveDiscoveryRepositoryKey(repositoryStatus.config)) {

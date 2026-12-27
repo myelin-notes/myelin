@@ -948,7 +948,7 @@ class BlockRecord extends StoredRecord {
       }
       return true;
     }
-    this.storeResults(core, this.stored);
+    const done = this.storeResults(core, this.stored);
     if (!this.storePdfPages(core)) {
       return false;
     }
@@ -961,7 +961,7 @@ class BlockRecord extends StoredRecord {
       return false;
     }
     this.base = { ...this.fields };
-    return true;
+    return done;
   }
 
   public get pdfPages(): readonly PdfPage[] {
@@ -992,8 +992,11 @@ class BlockRecord extends StoredRecord {
     return done;
   }
 
-  /** Results of background work have their own writers, which work on locked elements and skip undo. */
-  private storeResults(core: Canvas, stored: CanvasBlock): void {
+  /**
+   * Results of background work have their own writers, which work on locked elements and skip undo.
+   * False when the document refused a transcript.
+   */
+  private storeResults(core: Canvas, stored: CanvasBlock): boolean {
     const changed = (key: string) => !same(this.base[key], this.fields[key]);
     if (this.kind === 'widget' && changed('state')) {
       const { state } = this.fields;
@@ -1014,7 +1017,7 @@ class BlockRecord extends StoredRecord {
       this.base.pdfText = texts;
     }
     if (stored.body.kind !== 'audio') {
-      return;
+      return true;
     }
     if (changed('transcribingPeerId')) {
       if (this.fields.transcribingPeerId) {
@@ -1033,8 +1036,9 @@ class BlockRecord extends StoredRecord {
         end: s.endSeconds,
         text: s.text,
       }));
-      core.publishTranscript(this.id, blob, JSON.stringify(list));
+      return core.publishTranscript(this.id, blob, JSON.stringify(list));
     }
+    return true;
   }
 
   private read(): Fields {

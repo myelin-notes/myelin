@@ -2925,6 +2925,7 @@ dependencies = [
 [[package]]
 name = "hayro"
 version = "0.9.0"
+source = "git+https://github.com/myelin-notes/myelin-rs.git?rev=93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199#93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199"
 dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
@@ -4509,6 +4510,7 @@ dependencies = [
 [[package]]
 name = "migrate"
 version = "0.1.0"
+source = "git+https://github.com/myelin-notes/myelin-rs.git?rev=93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199#93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199"
 dependencies = [
  "base64 0.22.1",
  "hayro",
@@ -4640,6 +4642,7 @@ dependencies = [
  "migrate",
  "myelin-core",
  "n0-future",
+ "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
  "objc2-ui-kit 0.3.2",
  "onenote_parser",
@@ -4679,6 +4682,7 @@ dependencies = [
 [[package]]
 name = "myelin-core"
 version = "0.1.0"
+source = "git+https://github.com/myelin-notes/myelin-rs.git?rev=93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199#93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -11221,6 +11225,7 @@ dependencies = [
 [[package]]
 name = "yrs"
 version = "0.28.2"
+source = "git+https://github.com/myelin-notes/myelin-rs.git?rev=93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199#93ab0ea1b2f227b0c293b0e20bf5e96e9ec90199"
 dependencies = [
  "arc-swap",
  "async-lock",

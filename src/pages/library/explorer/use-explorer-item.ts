@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMessages } from '@myelin/editor/i18n';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import { Logger } from '@myelin/shared/logger';
+import { warnSkippedNotes } from '@/components/skipped-notes-toast';
 import { cleanName } from '@/lib/note/name-pattern';
 import { type NoteBacklink, useRepository, type VFSNodeId } from '@/lib/sync';
 import { renameNoteReferences } from '@/lib/sync/repo/rename-note-references';
@@ -128,12 +129,13 @@ export function useExplorerItem({
     try {
       await repository.renameNode(nodeId, trimmed);
       if (options.updateReferences) {
-        await renameNoteReferences(
+        const { skippedNotes } = await renameNoteReferences(
           repository,
           nodeId as VFSNodeId,
           trimmed,
           options.backlinks,
         );
+        warnSkippedNotes(skippedNotes);
       }
     } catch (err) {
       logger.error('Failed to rename node', err, { nodeId, trimmed });

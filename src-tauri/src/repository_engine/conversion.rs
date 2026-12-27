@@ -1,6 +1,6 @@
 //! Turns canvases from before version 1 into version 1.
 use super::{
-    document,
+    document, media,
     store::{self, file_name, FileWrite},
     Changes, DocumentNotification, Store,
 };
@@ -10,12 +10,13 @@ use migrate::{output, Legacy, Media, Refused};
 use serde::Serialize;
 use serde_json::json;
 use std::{
-    collections::BTreeMap,
-    io,
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
     panic::{catch_unwind, AssertUnwindSafe},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
 };
 use tauri::{AppHandle, Emitter};
@@ -31,6 +32,13 @@ const DAMAGED: &str = "damaged";
 const NEWER: &str = "newer";
 const WOULD_LOSE: &str = "would-lose-content";
 const FAILED: &str = "failed";
+// Of a note the app died converting, which only a retry takes again.
+const CRASHED: &str = "crashed";
+// Names the note being converted.
+const CONVERTING: &str = ".converting";
+// Of a note that was converted itself, or may yet be.
+const VERSION: &str = "version";
+const MISSING_MEDIA: &str = "missing-media";
 
 /// Runs `work` where `convert` has room, and gives its answer or `None` when it panicked.
 pub(super) fn with_large_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, String> {
@@ -105,6 +113,7 @@ pub(super) struct Conversion {
     completed: AtomicUsize,
     total: AtomicUsize,
     changed: Box<dyn Fn() + Send + Sync>,
+    marker: Mutex<Option<PathBuf>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -121,6 +130,7 @@ impl Conversion {
             completed: AtomicUsize::new(0),
             total: AtomicUsize::new(0),
             changed: Box::new(changed),
+            marker: Mutex::new(None),
         }
     }
 
@@ -150,6 +160,50 @@ impl Conversion {
         (self.changed)();
         Ok(())
     }
+
+    /// `step` for the note `id`, which stays marked on disk until `unmark`.
+    pub fn start(&self, root: &Path, id: &str, done: usize, total: usize) -> Result<(), String> {
+        {
+            let mut marker = self.marker.lock().unwrap();
+            self.check()?;
+            let path = root.join(CONVERTING);
+            store::atomic_write(&path, id.as_bytes())?;
+            *marker = Some(path);
+        }
+        self.step(done, total).inspect_err(|_| self.unmark())
+    }
+
+    pub fn unmark(&self) {
+        if let Some(path) = self.marker.lock().unwrap().take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    /// For a quit, which is not the note's fault.
+    pub fn abandon(&self) {
+        self.cancel();
+        self.unmark();
+    }
+}
+
+/// Opens a repository that nothing holds yet. A note still marked was being converted when the app
+/// died, so conversion leaves it alone from then on.
+pub(super) fn open_store(root: PathBuf, remote: bool) -> Result<Store, String> {
+    let mut store = Store::open(root, remote)?;
+    let marker = store.root.join(CONVERTING);
+    if let Ok(id) = fs::read_to_string(&marker) {
+        // One this device does not have yet counts too.
+        if store.manifest.file(&id).is_none_or(is_legacy) {
+            store.sync.unconverted.insert(id, CRASHED.into());
+            store.commit(Vec::new())?;
+        }
+        let _ = fs::remove_file(marker);
+    }
+    Ok(store)
+}
+
+pub(super) fn keep_crashed(unconverted: &mut BTreeMap<String, String>) {
+    unconverted.retain(|_, reason| reason == CRASHED);
 }
 
 pub(super) fn is_legacy(node: &Node) -> bool {
@@ -166,6 +220,30 @@ pub(super) fn mark_converted(node: &mut Node, bytes: &[u8]) {
             system["byteLength"] = json!(bytes.len());
         }
     }
+}
+
+/// Whether a version 1 document names media that is not there or not what its name says.
+pub(super) fn lacks_media(document: &[u8], read: impl Fn(&str) -> Option<Vec<u8>>) -> bool {
+    let references = document::media_references(document).unwrap_or_default();
+    references
+        .iter()
+        .any(|hash| read(hash).is_none_or(|bytes| media::hash(&bytes) != *hash))
+}
+
+/// The canvases of `SyncState::incomplete` that still lack media, which `read` finds.
+pub(super) fn still_incomplete(
+    store: &Store,
+    read: impl Fn(&str) -> Option<Vec<u8>>,
+) -> BTreeSet<String> {
+    let incomplete = store.sync.incomplete.iter();
+    incomplete
+        .filter(|id| {
+            let node = store.manifest.file(id);
+            let document = node.and_then(|node| store.read_file(node).ok());
+            document.is_some_and(|document| lacks_media(&document, &read))
+        })
+        .cloned()
+        .collect()
 }
 
 struct Pending {
@@ -211,6 +289,9 @@ fn finish(
     for (hash, bytes) in &converted.media {
         store.stage_media(hash, bytes)?;
     }
+    if lacks_media(&converted.bytes, |hash| store.read_media(hash)) {
+        store.sync.incomplete.insert(id.clone());
+    }
     let links = document::links(&document::decode(&converted.bytes)?);
     let node = store
         .manifest
@@ -241,6 +322,7 @@ fn finish(
         source_session: None,
         origin: "repository".into(),
         generation,
+        lineage: None,
         replacement: true,
     });
     Ok(())
@@ -249,7 +331,12 @@ fn finish(
 impl super::RepositoryEngine {
     /// Converts the whole library. One that syncs is converted as part of a sync, so that every
     /// device ends up with the same documents.
-    pub(super) async fn convert_library(self: &Arc<Self>, app: &AppHandle) -> Result<(), String> {
+    /// `retry` also takes the notes that the app died converting.
+    pub(super) async fn convert_library(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        retry: bool,
+    ) -> Result<(), String> {
         let (engine, status) = (Arc::downgrade(self), app.clone());
         let run = Arc::new(Conversion::new(move || {
             let (engine, app) = (engine.clone(), status.clone());
@@ -266,20 +353,35 @@ impl super::RepositoryEngine {
             }
             *current = Some(run.clone());
         }
-        let result = if self.with_store(|store| Ok(store.remote)).await? {
-            self.convert_synced(app, &run).await
-        } else {
-            match self.convert_local(run).await {
+        let prepared = match retry {
+            true => self.retry_crashed().await,
+            false => Ok(()),
+        };
+        let result = match prepared.and(self.with_store(|store| Ok(store.remote)).await) {
+            Ok(true) => self.convert_synced(app, &run).await,
+            Ok(false) => match self.convert_local(run).await {
                 Ok(changes) => {
                     self.emit_changes(app, changes).await;
                     Ok(())
                 }
                 Err(error) => Err(error),
-            }
+            },
+            Err(error) => Err(error),
         };
         *self.conversion.lock().unwrap() = None;
         let _ = app.emit("repository-status", self.status().await);
         result
+    }
+
+    /// Lets the next conversion take the notes it has been leaving alone.
+    pub(super) async fn retry_crashed(&self) -> Result<(), String> {
+        // A sync under way would publish the list it started with.
+        let _network = self.network_lock.lock().await;
+        self.with_store(|store| {
+            store.sync.unconverted.retain(|_, reason| reason != CRASHED);
+            store.commit(Vec::new())
+        })
+        .await
     }
 
     async fn convert_synced(&self, app: &AppHandle, run: &Arc<Conversion>) -> Result<(), String> {
@@ -307,47 +409,56 @@ impl super::RepositoryEngine {
     /// leaves every note whole and the next run goes on from there.
     pub(super) async fn convert_local(&self, run: Arc<Conversion>) -> Result<Changes, String> {
         let _network = self.network_lock.lock().await;
-        let ids: Vec<String> = self
+        let (root, ids) = self
             .with_store(|store| {
                 let nodes = store.manifest.nodes.iter();
-                Ok(nodes
-                    .filter(|(_, node)| is_legacy(node))
+                let ids: Vec<String> = nodes
+                    .filter(|(id, node)| {
+                        let reason = store.sync.unconverted.get(*id);
+                        is_legacy(node) && reason.is_none_or(|reason| reason != CRASHED)
+                    })
                     .map(|(id, _)| id.clone())
-                    .collect())
+                    .collect();
+                Ok((store.root.clone(), ids))
             })
             .await?;
         let mut changes = Changes::default();
         for (done, id) in ids.iter().enumerate() {
             // What is converted stays so.
-            if run.step(done, ids.len()).is_err() {
-                return Ok(changes);
+            match run.start(&root, id, done, ids.len()) {
+                Err(error) if error == CANCELLED => return Ok(changes),
+                started => started?,
             }
-            let note = id.clone();
-            let Some(source) = self.with_store(move |store| pending(store, &note)).await? else {
-                continue;
-            };
-            let store = self.store.clone();
-            let (source, result) = tauri::async_runtime::spawn_blocking(move || {
-                let media = MediaReader(|hash: &str| store.lock().ok()?.read_media(hash));
-                let result =
-                    with_large_stack(|| convert(source.base.as_deref(), &source.updates, &media));
-                (source, result)
-            })
-            .await
-            .map_err(|error| error.to_string())?;
-            let result = result?;
-            let found = self
-                .with_store(move |store| {
-                    let mut changes = Changes::default();
-                    finish(store, &source, result, &mut changes)?;
-                    Ok(changes)
-                })
-                .await?;
+            let found = self.convert_note(id.clone()).await;
+            run.unmark();
+            let found = found?;
             changes.changed.extend(found.changed);
             changes.documents.extend(found.documents);
         }
         let _ = run.step(ids.len(), ids.len());
         Ok(changes)
+    }
+
+    async fn convert_note(&self, id: String) -> Result<Changes, String> {
+        let Some(source) = self.with_store(move |store| pending(store, &id)).await? else {
+            return Ok(Changes::default());
+        };
+        let store = self.store.clone();
+        let (source, result) = tauri::async_runtime::spawn_blocking(move || {
+            let media = MediaReader(|hash: &str| store.lock().ok()?.read_media(hash));
+            let result =
+                with_large_stack(|| convert(source.base.as_deref(), &source.updates, &media));
+            (source, result)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        let result = result?;
+        self.with_store(move |store| {
+            let mut changes = Changes::default();
+            finish(store, &source, result, &mut changes)?;
+            Ok(changes)
+        })
+        .await
     }
 
     /// Converts a canvas that is not in the library, such as one in an old export.
@@ -370,22 +481,57 @@ impl super::RepositoryEngine {
     }
 }
 
-/// Canvases that wait for a conversion, those it already refused left out.
+/// Why sync cannot take a legacy canvas, when a conversion would not change that.
+fn stuck(store: &Store, id: &str) -> Option<&'static str> {
+    let reason = store.sync.skipped.get(id)?;
+    match reason.as_str() {
+        // An edit to a note another device has converted: the next conversion takes it.
+        document::FORMAT_MISMATCH => None,
+        document::UNREADABLE => Some(DAMAGED),
+        _ => Some(FAILED),
+    }
+}
+
+/// Canvases that wait for a conversion, those it could not take left out.
 pub(super) fn legacy_notes(store: &Store) -> usize {
     let nodes = store.manifest.nodes.iter();
     nodes
-        .filter(|(id, node)| is_legacy(node) && !store.sync.unconverted.contains_key(*id))
+        .filter(|(id, node)| {
+            is_legacy(node)
+                && !store.sync.unconverted.contains_key(*id)
+                && stuck(store, id).is_none()
+        })
         .count()
 }
 
-/// Notes the last conversion had to leave as they were, with the reason. Versions count as their note's.
+/// What conversion could not do for each note, as a code the app words. A version counts as its
+/// note's.
 pub(super) fn unconverted_notes(store: &Store) -> BTreeMap<String, String> {
-    let unconverted = store.sync.unconverted.iter();
-    unconverted
-        .filter(|(id, _)| {
-            let node = store.manifest.file(id);
-            node.is_some_and(|node| is_legacy(node) && node.system.is_none())
-        })
-        .map(|(id, reason)| (id.clone(), reason.clone()))
-        .collect()
+    let incomplete = (store.sync.incomplete.iter()).map(|id| (id, MISSING_MEDIA));
+    let stuck = (store.sync.skipped.keys()).filter_map(|id| Some((id, stuck(store, id)?)));
+    let refused = (store.sync.unconverted.iter()).map(|(id, reason)| (id, reason.as_str()));
+    let left = stuck.chain(refused).filter(|(id, _)| {
+        let node = store.manifest.file(id);
+        node.is_some_and(is_legacy)
+    });
+    let (versions, own): (Vec<_>, Vec<_>) = left.partition(|(id, _)| {
+        let node = store.manifest.file(id);
+        node.is_some_and(|node| node.system.is_some())
+    });
+    let versions = versions.into_iter().map(|(id, _)| (id, VERSION));
+    let mut notes = BTreeMap::new();
+    // The later problem of a note is the worse one.
+    for (id, reason) in incomplete.chain(versions).chain(own) {
+        let Some(node) = store.manifest.file(id) else {
+            continue;
+        };
+        let note = match node.system.as_ref() {
+            Some(system) => system["sourceFileId"].as_str(),
+            None => Some(id.as_str()),
+        };
+        if let Some(note) = note.filter(|note| store.manifest.file(note).is_some()) {
+            notes.insert(note.to_owned(), reason.to_owned());
+        }
+    }
+    notes
 }

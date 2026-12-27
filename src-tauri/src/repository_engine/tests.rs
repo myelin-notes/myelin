@@ -5,8 +5,11 @@ use std::{fs, sync::atomic::AtomicU64};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use yrs::{Any, Array, GetString, Map, Out, ReadTxn, Text, Transact};
 
+mod bulk_edits;
 mod canvas_v1;
+mod conversion_recovery;
 mod native_sync;
+mod page_reload;
 
 struct TestDirectory(PathBuf);
 impl TestDirectory {
@@ -24,7 +27,7 @@ impl TestDirectory {
         Arc::new(RepositoryEngine {
             id: "test-repository".into(),
             store: Arc::new(Mutex::new(
-                Store::open(self.0.join("data"), remote).unwrap(),
+                conversion::open_store(self.0.join("data"), remote).unwrap(),
             )),
             source: AsyncMutex::new(None),
             credential_id: Mutex::new("test".into()),
@@ -40,6 +43,7 @@ impl TestDirectory {
             error: Mutex::new(None),
             conversion: Mutex::new(None),
             reported_errors: Mutex::new(HashMap::new()),
+            asked: Mutex::new(HashMap::new()),
             cache_dir: self.0.join("cache"),
         })
     }
@@ -57,7 +61,7 @@ fn fixture_bytes(key: &str) -> Vec<u8> {
     STANDARD.decode(fixture()[key].as_str().unwrap()).unwrap()
 }
 fn merged(remote: &[u8], local: &[u8]) -> Vec<u8> {
-    document::bytes(&document::merge(remote, local).unwrap())
+    document::bytes(&document::merge(remote, local).unwrap().0)
 }
 fn node(id: &str, kind: &str) -> Value {
     json!({"id": id, "type": "file", "fileType": kind, "name": format!("{id}.{kind}"), "parentId": null, "tags": [], "createdAt": 1, "modifiedAt": 1})
@@ -2378,29 +2382,6 @@ async fn native_reference_renames_update_links_indexes_and_mergeable_deltas_with
         .unwrap();
     assert_eq!(result, json!({"sourceCount": 0, "linkCount": 0}));
     assert!(changes.documents.is_empty());
-    let before_failure = read(&reopened, "source").await;
-    seed(&reopened, "corrupt", "mcanvas", vec![0, 0]).await;
-    fs::write(directory.0.join("data/files/corrupt.myelin"), b"invalid").unwrap();
-    reopened.store.lock().unwrap().documents.remove("corrupt");
-    assert!(reopened
-        .operate(RepositoryOperation::RenameReferences {
-            source_ids: vec!["source".into(), "corrupt".into()],
-            target_id: "target".into(),
-            new_name: "Must roll back".into(),
-            reference_kind: references::ReferenceKind::Note,
-        })
-        .await
-        .is_err());
-    let before_failure = document::decode(&before_failure).unwrap();
-    let after_failure = document::decode(&read(&reopened, "source").await).unwrap();
-    assert_eq!(
-        after_failure.transact().state_vector(),
-        before_failure.transact().state_vector()
-    );
-    assert_eq!(
-        document::links(&after_failure),
-        document::links(&before_failure)
-    );
 }
 
 #[tokio::test]
@@ -2465,6 +2446,8 @@ async fn native_chunk_transfers_reject_bad_chunks_and_commit_only_complete_file_
     let engine = directory.engine(false);
     seed(&engine, "image", "png", b"old".to_vec()).await;
     let mut handle = RepositoryHandle {
+        window: "main".into(),
+        page: 0,
         engine: engine.clone(),
         notes: HashMap::new(),
         transfers: HashMap::new(),

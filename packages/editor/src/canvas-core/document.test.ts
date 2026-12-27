@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import * as Y from 'yjs';
+import type { ElementRecord } from '../element-record';
 import { ElementType } from '../elements/element-type';
+import { PageFrameElement } from '../elements/page-frame-element';
 import { testHost } from '../test/canvas-document';
 import type { Fields } from './block-fields';
 import { CanvasDocument, type DocumentHost, type InkRecord } from './document';
@@ -141,6 +143,92 @@ it('does not rewrite another app’s formula size when it is only moved', () => 
   expect(reopened?.get('scaleX')).toBeCloseTo(31.5 / 30, 5);
   expect(reopened?.get('scaleY')).toBeCloseTo(19.25 / 20, 5);
   expect(reopened?.get('offsetX')).toBe(15);
+});
+
+it('brings back the text of a deleted page with undo', () => {
+  const document = new CanvasDocument(null, host('a'));
+  const id = crypto.randomUUID();
+  document.add(ElementType.PAGE_FRAME, id, {
+    ...pose,
+    ...new PageFrameElement(id).initialFields(),
+  });
+  const node = { kind: { type: 'paragraph' }, runs: [{ text: 'kept' }] };
+  const insert = [{ op: 'insert', node: 0, data: { ...node, spacing: null } }];
+  document.edit((core) => core.editPage(id, JSON.stringify(insert)));
+  document.endStep();
+  expect(document.page(id).doc.textContent).toBe('kept');
+
+  document.remove([id]);
+  document.endStep();
+  expect(document.order).toEqual([]);
+  document.undo();
+
+  expect(document.order).toEqual([id]);
+  expect(document.page(id).doc.textContent).toBe('kept');
+});
+
+it('keeps what background work stores out of undo', () => {
+  const document = new CanvasDocument(null, host('a'));
+  const add = (type: ElementType, fields: Fields) =>
+    document.add(type, crypto.randomUUID(), { ...pose, ...fields });
+  const audio = add(ElementType.AUDIO, {
+    audioData: new Uint8Array([1, 2, 3]),
+    fileName: 'talk.m4a',
+    mimeType: 'audio/mp4',
+    duration: 1,
+  });
+  const widget = add(ElementType.WIDGET, { html: '<p></p>' });
+  document.endStep();
+  widget.write({ offsetX: 500 });
+  document.endStep();
+
+  const saved = (record: ElementRecord) =>
+    new CanvasDocument(document.encode(), host('b')).record(
+      record.get('uuid') as string,
+    );
+  audio.write({ transcribingPeerId: 'a' });
+  widget.write({ state: '{"count":1}' });
+  document.undo();
+  expect(widget.get('offsetX')).toBe(10);
+  expect(saved(widget)?.get('state')).toBe('{"count":1}');
+  expect(saved(audio)?.get('transcribingPeerId')).toBe('a');
+
+  const transcript = [{ startSeconds: 0, endSeconds: 1, text: 'hello' }];
+  audio.write({ transcriptSegments: transcript });
+  document.undo(true);
+  document.undo();
+  expect(saved(audio)?.get('transcriptSegments')).toEqual(transcript);
+});
+
+it('keeps a recording that was locked before it ended, and its transcript', () => {
+  const document = new CanvasDocument(null, host('a'));
+  const audio = document.add(ElementType.AUDIO, crypto.randomUUID(), pose);
+  document.endStep();
+  audio.write({ locked: true });
+  document.endStep();
+
+  audio.write({
+    audioData: new Uint8Array([1, 2, 3]),
+    fileName: 'talk.webm',
+    mimeType: 'audio/webm',
+    duration: 1,
+  });
+  document.endStep();
+  const transcript = [{ startSeconds: 0, endSeconds: 1, text: 'hello' }];
+  audio.write({ transcriptSegments: transcript });
+  document.endStep();
+
+  // Already transcribed: the first transcript stays, and is what shows.
+  audio.write({
+    transcriptSegments: [{ startSeconds: 0, endSeconds: 1, text: 'later' }],
+  });
+  document.endStep();
+  expect(audio.get('transcriptSegments')).toEqual(transcript);
+
+  const id = audio.get('uuid') as string;
+  const saved = new CanvasDocument(document.encode(), host('b')).record(id);
+  expect(saved?.get('fileName')).toBe('talk.webm');
+  expect(saved?.get('transcriptSegments')).toEqual(transcript);
 });
 
 it('leaves elements out while their layer is hidden', () => {

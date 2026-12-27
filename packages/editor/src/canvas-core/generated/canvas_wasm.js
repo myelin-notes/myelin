@@ -474,6 +474,24 @@ export class Canvas {
         }
     }
     /**
+     * Points the output cards of the code block `old` at `node` on `page`, unless another block still
+     * has the id `old`. False when no card moved, as when it is locked.
+     * @param {string} old
+     * @param {string} page
+     * @param {string} node
+     * @returns {boolean}
+     */
+    relinkOutput(old, page, node) {
+        const ptr0 = passStringToWasm0(old, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(page, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(node, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ret = wasm.canvas_relinkOutput(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        return ret !== 0;
+    }
+    /**
      * Deleting a page or PDF deletes what is attached to it. If any of that is locked, all of it stays.
      * @param {string[]} ids
      * @returns {string[]}

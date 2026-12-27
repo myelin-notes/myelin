@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Logger } from '@myelin/shared/logger';
 import { ImageElement } from '../elements/image-element';
 import type { InkElement } from '../elements/ink-element';
 import { applyInkStyle, readInkStyle } from '../elements/ink-style';
 import { ShapeElement } from '../elements/shape-element';
 import { catalogs } from '../i18n/messages';
-import { testCanvas, testDocument, testHost } from '../test/canvas-document';
+import {
+  testCanvas,
+  testDocument,
+  testHost,
+  testStore,
+} from '../test/canvas-document';
 import { EraserTool } from '../tools/eraser-tool';
 import { HighlighterTool } from '../tools/highlighter-tool';
 import { PenTool } from '../tools/pen-tool';
@@ -125,6 +131,27 @@ it('restyles a highlight without making it opaque, at its rendered width', () =>
   });
 });
 
+it('keeps a stroke in view while it is drawn further', () => {
+  const { store } = open();
+  const pen = store.startStroke({
+    color: '#ff0000',
+    size: 2,
+    stabilization: 0,
+    pressure: false,
+    dashed: false,
+  });
+  // The renderer draws only what intersects the view.
+  const inView = (x: number) =>
+    store.elements[0].intersectsWorldRect(new DOMRect(x - 5, 45, 10, 10), 0);
+  pen.add({ x: 0, y: 50 }, 0.5, 1);
+  expect(inView(0)).toBe(true);
+  for (let x = 20; x <= 400; x += 20) {
+    pen.add({ x, y: 50 }, 0.5, 1);
+  }
+  expect(inView(380)).toBe(true);
+  pen.discard();
+});
+
 it('stores an image once its bytes arrive, where it was put meanwhile', () => {
   const note = open();
   const image = note.canvas.addElement((uuid) => new ImageElement(uuid));
@@ -143,4 +170,24 @@ it('stores an image once its bytes arrive, where it was put meanwhile', () => {
   const [stored] = open(note.document.encode()).store.elements;
   expect(stored.uuid).toBe(image.uuid);
   expect(stored.offset).toEqual({ x: 40, y: 60 });
+});
+
+it('closes every element when one of them fails to close, and reports it', () => {
+  const logged = vi
+    .spyOn(Logger.prototype, 'error')
+    .mockImplementation(() => {});
+  const { store, removed } = testStore();
+  const add = () => store.addElement((uuid) => new ImageElement(uuid));
+  const elements = [add(), add()];
+  const failure = new Error('failed to close');
+  vi.spyOn(removed, 'push').mockImplementationOnce(() => {
+    throw failure;
+  });
+
+  store.destroy();
+
+  expect(removed).toEqual([elements[1]]);
+  expect(logged.mock.calls[0]).toContain(failure);
+  expect(store.elements).toEqual([]);
+  logged.mockRestore();
 });

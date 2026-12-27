@@ -2,12 +2,14 @@ import type { Node as PMNode } from 'prosemirror-model';
 import { Plugin, TextSelection, type Transaction } from 'prosemirror-state';
 import type { StepMap } from 'prosemirror-transform';
 import type { EditorView } from 'prosemirror-view';
+import { codeRunStore } from '../../page-frame/pm/code-block/run-store';
 import {
   isExternal,
   markExternal,
   type PageSource,
   pageSourceKey,
 } from '../../page-frame/pm/page-source';
+import { schema } from '../../page-frame/pm/schema';
 import type { CanvasDocument, DocumentChange } from '../document';
 import type { PageEdit } from './page-change';
 import { pageEdits } from './page-edits';
@@ -16,7 +18,11 @@ import { patchPage, type Shown } from './patch';
 import { kindOf } from './schema-map';
 
 /** ProseMirror reads the text of a finished composition this long after the event, at most. */
-const COMPOSITION_END_MS = 50;
+export const COMPOSITION_END_MS = 50;
+
+// Ids that have named a code block outside tables. Only a paste of one of these takes its output card
+// along: a block pasted out of a table cell leaves the card behind (D107).
+const pageCodeIds = new Set<string>();
 
 /** Keeps the editor of a page and its text in the document the same. Edits are stored as they are made. */
 export class PageBinding {
@@ -35,6 +41,7 @@ export class PageBinding {
     this.text = document.page(page);
     this.base = this.text.doc;
     this.ids = this.text.ids;
+    this.notePageCode();
   }
 
   /** What to start the editor with. */
@@ -125,6 +132,7 @@ export class PageBinding {
       const old = this.text.ids.length > 0 ? this.base : null;
       if (old || !now.eq(this.base)) {
         if (this.edit(pageEdits(old, now, maps, store))) {
+          this.relinkOutputs(now);
           this.edit(this.corrections(now));
         }
       }
@@ -133,10 +141,52 @@ export class PageBinding {
     }
     this.base = now;
     this.ids = this.text.ids.length === now.childCount ? this.text.ids : [];
+    this.notePageCode();
     // Changing text under an input method would end its composition.
     if (!this.view?.composing) {
       this.show('local');
     }
+  }
+
+  private notePageCode(): void {
+    for (const id of this.text.ids) {
+      if (this.text.stored(id).kind.type === 'code') {
+        pageCodeIds.add(id);
+      }
+    }
+  }
+
+  /** Takes output cards along to where pasted code blocks landed. */
+  private relinkOutputs(now: PMNode): void {
+    const { ids, nodes } = this.text;
+    if (ids.length !== now.childCount) {
+      return;
+    }
+    const relink = (from: string, to: string) => {
+      if (
+        this.document.edit((core) => core.relinkOutput(from, this.page, to))
+      ) {
+        codeRunStore.copy(from, to);
+      }
+    };
+    nodes.forEach((stored, i) => {
+      if (stored.type === schema.nodes.codeBlock) {
+        const { blockId } = now.child(i).attrs;
+        if (blockId !== ids[i] && pageCodeIds.has(blockId)) {
+          relink(blockId, ids[i]);
+        }
+      } else if (stored.type === schema.nodes.table) {
+        stored.descendants(({ type, attrs }) => {
+          // From here on it is a cell's id.
+          if (
+            type === schema.nodes.codeBlock &&
+            pageCodeIds.delete(attrs.blockId)
+          ) {
+            relink(attrs.blockId, attrs.blockId);
+          }
+        });
+      }
+    });
   }
 
   /** False when the document refused one, as it does on a locked page. */
@@ -179,6 +229,7 @@ export class PageBinding {
   private pull(change: DocumentChange): void {
     if (change.pages && !this.writing) {
       this.show(change.origin);
+      this.notePageCode();
     }
   }
 

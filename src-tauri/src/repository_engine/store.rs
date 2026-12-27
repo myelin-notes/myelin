@@ -1,6 +1,7 @@
 use super::{
+    conversion,
     document::{self, Canvas},
-    media,
+    media, media_cleanup,
 };
 use crate::repository_bootstrap::{reject_symlink, sync_directory, valid_component};
 use crate::repository_metadata::{self as metadata, Manifest, Node};
@@ -10,7 +11,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -40,6 +41,9 @@ pub(super) struct SyncState {
     /// Canvases the last conversion had to leave in the old format, with the reason, by ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unconverted: BTreeMap<String, String>,
+    /// Converted canvases that lacked some of their media, by ID.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub incomplete: BTreeSet<String>,
 }
 
 /// Where conversion puts the canvases it replaced.
@@ -97,6 +101,9 @@ pub(super) struct Store {
     pub manifest: Manifest,
     pub outbox: Vec<Value>,
     pub documents: HashMap<String, Canvas>,
+    /// Media each open note has pointed at since it was opened, by note id, deleted or not: undo in
+    /// its editor can bring any of it back.
+    pub open_media: HashMap<String, HashSet<String>>,
     pub sync: SyncState,
     pub recovery_error: Option<String>,
     pub data_version: u64,
@@ -438,6 +445,7 @@ impl Store {
             outbox,
             sync,
             documents: HashMap::new(),
+            open_media: HashMap::new(),
             recovery_error,
             data_version: 0,
             remote,
@@ -594,15 +602,16 @@ impl Store {
         let directory = self.root.join(ORIGINALS);
         let path = directory.join(file_name(node)?);
         reject_symlink(&directory)?;
-        if path.exists() {
-            return Ok(());
-        }
         let (Some(base), updates) = self.stored_canvas(node)? else {
             return Ok(());
         };
         let mut canvas = document::decode(&base)?;
         for update in &updates {
             document::apply(&mut canvas, update)?;
+        }
+        // After decoding: a file that cannot be read must not be replaced, earlier copy or not.
+        if path.exists() {
+            return Ok(());
         }
         fs::create_dir_all(&directory).map_err(io)?;
         atomic_write(&path, &document::bytes(&canvas))
@@ -625,12 +634,14 @@ impl Store {
     /// Stores media under its hash, which it returns. Durable before any document refers to it.
     pub fn put_media(&mut self, bytes: &[u8]) -> Result<String, String> {
         let hash = media::hash(bytes);
-        let stored = self.media_path(&hash).is_some();
+        media_cleanup::restart_clock(&self.root, &hash)?;
+        let stored = self.read_media(&hash).is_some_and(|stored| stored == bytes);
         if stored && self.manifest.node(&hash).is_some() {
             return Ok(hash);
         }
         self.transaction_active = true;
         self.stage_media(&hash, bytes)?;
+        self.sync.incomplete = conversion::still_incomplete(self, |hash| self.read_media(hash));
         self.commit(Vec::new())?;
         Ok(hash)
     }
@@ -638,7 +649,8 @@ impl Store {
     pub(super) fn stage_media(&mut self, hash: &str, bytes: &[u8]) -> Result<(), String> {
         let node = media::node(hash, bytes.len());
         let path = self.root.join("files").join(file_name(&node)?);
-        if !path.exists() {
+        // Not mere existence: writing the media again is how a damaged file is repaired.
+        if fs::read(&path).ok().as_deref() != Some(bytes) {
             atomic_write(&path, bytes)?;
         }
         if self.manifest.node(hash).is_none() {
@@ -669,6 +681,13 @@ impl Store {
             file.bytes = Some(STANDARD.encode(&extracted.document));
         }
         Ok(())
+    }
+
+    /// Adds what `bytes` points at to what the note keeps, if it is open.
+    pub fn pin_media(&mut self, id: &str, bytes: &[u8]) {
+        if let Some(media) = self.open_media.get_mut(id) {
+            media.extend(document::media_references(bytes).unwrap_or_default());
+        }
     }
 
     pub fn doc(&mut self, id: &str) -> Result<&Canvas, String> {
@@ -796,6 +815,7 @@ impl Store {
         let mut files = Vec::new();
         let mut deltas = Vec::new();
         for (id, bytes) in updates {
+            self.pin_media(&id, &bytes);
             let count = self.delta_counts.entry(id.clone()).or_default();
             *count += 1;
             if *count >= 64 {

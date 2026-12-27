@@ -10,6 +10,7 @@ import {
 import { type Messages, useLocale, useMessages } from '@myelin/editor/i18n';
 import { formatNumber } from '@myelin/editor/i18n/format';
 import { cn } from '@myelin/editor/utils';
+import { Logger } from '@myelin/shared/logger';
 import { Button } from '@myelin/ui/button';
 import { NoteProblems } from '@/components/note-problems';
 import { TimeAgo } from '@/components/time-ago';
@@ -22,8 +23,10 @@ import {
   type RepositoryStatus,
   setRepositoryConfig,
   subscribeRepositoryConfig,
+  useRepository,
   useRepositoryStatus,
 } from '@/lib/sync';
+import { describeUnconverted } from '@/lib/sync/conversion-gate';
 import { AuthStatusBadge } from './auth-status-badge';
 import { BranchField } from './branch-field';
 import { FolderField } from './folder-field';
@@ -37,6 +40,8 @@ import { RepoField } from './repo-field';
 import { SyncStatusBadge, type SyncStatusTone } from './sync-status-badge';
 
 type RepoKind = RepositoryConfig['kind'];
+
+const logger = new Logger('RepositorySetup');
 
 /**
  * Repository picker and remote connection flow, without the surrounding section heading. Shared by
@@ -55,6 +60,7 @@ export function RepositorySetup({
   const locale = useLocale();
   const [config, setConfig] = useState<RepositoryConfig>(getRepositoryConfig);
   const repositoryStatus = useRepositoryStatus();
+  const repository = useRepository();
 
   useEffect(() => {
     return subscribeRepositoryConfig(setConfig);
@@ -226,6 +232,37 @@ export function RepositorySetup({
           }
         />
       </div>
+
+      {Object.keys(repositoryStatus.unconvertedNotes).length > 0 && (
+        <div className="mt-3 grid gap-2 rounded-lg bg-destructive/5 px-4 py-2.5">
+          <p className="text-destructive text-xs">
+            {strings.conversion.doneTitle}
+          </p>
+          <NoteProblems
+            problems={describeUnconverted(
+              repositoryStatus.unconvertedNotes,
+              strings.conversion.reasons,
+            )}
+          />
+          {Object.values(repositoryStatus.unconvertedNotes).some(
+            // A version the app died on is listed as its note's `version`.
+            (reason) => reason === 'crashed' || reason === 'version',
+          ) && (
+            <Button
+              variant="outline"
+              className="justify-self-start"
+              disabled={repositoryStatus.conversion !== null}
+              onClick={() =>
+                void repository.convertLibrary(true).catch((error) => {
+                  logger.error('Could not convert the library', error);
+                })
+              }
+            >
+              {strings.conversion.retry}
+            </Button>
+          )}
+        </div>
+      )}
 
       <div
         className={cn(

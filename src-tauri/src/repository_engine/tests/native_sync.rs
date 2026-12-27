@@ -143,7 +143,7 @@ async fn native_and_tauri_devices_share_a_converted_library() {
     let before = doc.state_vector();
     flag(&mut doc, "from native");
     native
-        .save_update("canvas", &doc.update_since(&before), &[], 5)
+        .save_update("canvas", &doc.update_since(&before), &doc.lineage(), &[], 5)
         .unwrap();
     let created = native
         .create_document("Native note", None, &v1(&note(&["native only"])), 6)

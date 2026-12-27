@@ -24,7 +24,12 @@ export type UnconvertedReason =
   | 'damaged'
   | 'newer'
   | 'would-lose-content'
-  | 'failed';
+  | 'failed'
+  // The app died while converting it; only a retry takes it again.
+  | 'crashed'
+  // These two can be said of a note that was converted.
+  | 'version'
+  | 'missing-media';
 
 export interface RepositoryRuntimeStatus {
   online: boolean;
@@ -38,7 +43,7 @@ export interface RepositoryRuntimeStatus {
   legacyNotes: number;
   /** Set while the library is converted. A `total` of 0 means still preparing. */
   conversion: { completed: number; total: number } | null;
-  /** Notes the last conversion left as they were, by id. */
+  /** Notes that conversion could not do completely, by id. */
   unconvertedNotes: Readonly<Record<string, UnconvertedReason>>;
   /** Why each note that a sync left out could not take part, by id. */
   skippedNotes: Readonly<Record<string, string>>;

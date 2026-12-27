@@ -1,7 +1,9 @@
 use crate::repository_metadata::{Node, CANVAS_FILE_TYPE};
-use myelin_core::{doc::Document, extract};
+use myelin_core::{
+    doc::{Document, Lineage, Relation},
+    extract,
+};
 use serde_json::{json, Value};
-use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -19,6 +21,7 @@ pub(crate) const FORMAT_UNKNOWN: &str =
     "This note was written by a newer version of Myelin, or its file is damaged";
 /// Merging such documents would show everything twice, as when each was converted on its own.
 pub(crate) const OTHER_HISTORY: &str = "This note was replaced by one that does not continue it";
+pub(super) const REPLACED: &str = "Native document replaced";
 pub(crate) const FILE_MISSING: &str = "This note's file is missing from this device";
 
 /// Every version 1 payload carries the version 1 header, single updates included, so it can never
@@ -45,7 +48,7 @@ pub(crate) fn load_v1(bytes: &[u8]) -> Result<Document, String> {
     contained(|| Document::load(bytes))
 }
 
-/// A new note. Its layer is what tells `same_history` that every later copy began here.
+/// A new note. Its layer is what tells `relation` that every later copy began here.
 pub(super) fn empty_v1() -> Canvas {
     let mut doc = Document::new();
     doc.add_layer();
@@ -97,17 +100,19 @@ pub(super) fn apply(canvas: &mut Canvas, bytes: &[u8]) -> Result<bool, String> {
     }
 }
 
+pub(super) const UNREADABLE: &str = "The document data is damaged";
+
 fn apply_legacy(doc: &Doc, bytes: &[u8]) -> Result<bool, String> {
     let pending = pending_state(doc);
     let changed = Arc::new(AtomicBool::new(false));
     let observed = changed.clone();
     let _subscription = doc
         .observe_update_v1(move |_, _| observed.store(true, Ordering::Relaxed))
-        .map_err(|_| "Yjs update observer unavailable")?;
+        .map_err(|_| "Document update observer unavailable")?;
     if !bytes.is_empty() {
         doc.transact_mut()
-            .apply_update(Update::decode_v1(bytes).map_err(|_| "Invalid Yjs document update")?)
-            .map_err(|_| "Could not apply Yjs document update")?;
+            .apply_update(Update::decode_v1(bytes).map_err(|_| UNREADABLE)?)
+            .map_err(|_| UNREADABLE)?;
     }
     Ok(changed.load(Ordering::Relaxed) || pending != pending_state(doc))
 }
@@ -148,7 +153,7 @@ pub(super) fn diff(canvas: &Canvas, vector: Option<&[u8]>) -> Result<(Vec<u8>, V
         }
     };
     let vector = match vector {
-        Some(bytes) => StateVector::decode_v1(bytes).map_err(|_| "Invalid Yjs state vector")?,
+        Some(bytes) => StateVector::decode_v1(bytes).map_err(|_| "Invalid document state")?,
         None => StateVector::default(),
     };
     let txn = doc.transact();
@@ -158,40 +163,50 @@ pub(super) fn diff(canvas: &Canvas, vector: Option<&[u8]>) -> Result<(Vec<u8>, V
     ))
 }
 
-/// Whether both began as one document, so that merging them keeps one copy of what they share.
-/// Legacy documents always did: nothing but conversion makes a second one of the same note.
-pub(super) fn same_history(a: &Canvas, b: &Canvas) -> bool {
-    let clients = |canvas: &Canvas| match canvas {
+/// `None` for a legacy document.
+pub(super) fn lineage(canvas: &Canvas) -> Option<Lineage> {
+    match canvas {
+        Canvas::V1(doc) => Some(doc.lineage()),
         Canvas::Legacy(_) => None,
-        Canvas::V1(doc) => StateVector::decode_v1(&doc.state_vector())
-            .ok()
-            .map(|state| {
-                state
-                    .iter()
-                    .map(|(client, _)| *client)
-                    .collect::<HashSet<_>>()
-            }),
-    };
-    match (clients(a), clients(b)) {
-        (Some(a), Some(b)) => a.is_empty() || b.is_empty() || !a.is_disjoint(&b),
-        _ => true,
     }
 }
 
+/// What `a` is to `b`. Legacy documents are always the same: nothing but conversion makes a second
+/// one of the same note.
+pub(super) fn relation(a: &Canvas, b: &Canvas) -> Relation {
+    match (lineage(a), lineage(b)) {
+        (Some(a), Some(b)) => a.relation(&b),
+        _ => Relation::Same,
+    }
+}
+
+/// Makes `canvas` take the place of `current` on every device, instead of merging with it. `current`
+/// is `None` when it cannot be read.
+pub(super) fn restore_over(canvas: &mut Canvas, current: Option<&Canvas>) -> Result<(), String> {
+    let Canvas::V1(doc) = canvas else {
+        return Ok(());
+    };
+    let current = current.and_then(lineage).unwrap_or_default();
+    contained(|| doc.restore_over(&current))
+}
+
+/// The document `local` makes of `remote`, and whether it took its place, as a restored one does.
 /// Either side may be empty, meaning there is no such file yet.
-pub(super) fn merge(remote: &[u8], local: &[u8]) -> Result<Canvas, String> {
+pub(super) fn merge(remote: &[u8], local: &[u8]) -> Result<(Canvas, bool), String> {
     if remote.is_empty() {
-        return decode(local);
+        return Ok((decode(local)?, false));
     }
     let mut canvas = decode(remote)?;
-    if has_canvas_header(remote)
-        && has_canvas_header(local)
-        && !same_history(&canvas, &decode(local)?)
-    {
-        return Err(OTHER_HISTORY.into());
+    if has_canvas_header(remote) && has_canvas_header(local) {
+        let ours = decode(local)?;
+        match relation(&ours, &canvas) {
+            Relation::Same => {}
+            Relation::Newer => return Ok((ours, true)),
+            Relation::Older | Relation::Unrelated => return Err(OTHER_HISTORY.into()),
+        }
     }
     apply(&mut canvas, local)?;
-    Ok(canvas)
+    Ok((canvas, false))
 }
 
 /// Hashes of the media a stored file or update points at. An error means it could not be fully
