@@ -302,6 +302,8 @@ pub(crate) fn assemble(records: &HashMap<String, Vec<u8>>) -> Result<Manifest, S
             let node = parse_node(id, record["node"].take())?;
             let links = match record["links"].take() {
                 Value::Array(links) => links,
+                // The native app leaves links out: they derive from the document.
+                Value::Null => Vec::new(),
                 _ => return Err("Invalid stored note links".into()),
             };
             manifest.nodes.insert(id.into(), node);

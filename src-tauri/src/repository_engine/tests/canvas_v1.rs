@@ -781,3 +781,45 @@ async fn a_live_peer_with_an_unrelated_document_does_not_double_the_note() {
 
     assert_eq!(labels(&read(&engine, "note").await), ["ours"]);
 }
+
+#[tokio::test]
+async fn the_native_app_and_this_one_take_turns_on_a_converted_note() {
+    use myelin_core::repository::{FsStorage, Repository};
+    let text = |bytes: &[u8]| myelin_core::extract::search_text(&v1(bytes));
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "canvas", "mcanvas", legacy_note()).await;
+    engine.convert_local(run()).await.unwrap();
+    edit(&engine, "canvas", |doc| flag(doc, "from tauri")).await;
+    engine
+        .operate(RepositoryOperation::CheckpointDocument {
+            node_id: "canvas".into(),
+        })
+        .await
+        .unwrap();
+    drop(engine);
+
+    let mut native = Repository::open(FsStorage(directory.0.join("data"))).unwrap();
+    let node = native.manifest().node("canvas").unwrap();
+    assert_eq!(node.name, "canvas.mcanvas");
+    let (bytes, _) = native.read_document("canvas", &Default::default()).unwrap();
+    assert!(text(&bytes).contains("old words"));
+    assert_eq!(labels(&bytes), ["from tauri"]);
+    let mut doc = v1(&bytes);
+    let before = doc.state_vector();
+    flag(&mut doc, "from native");
+    native
+        .save_update("canvas", &doc.update_since(&before), &[], 5)
+        .unwrap();
+    let created = native
+        .create_document("Native note", None, &v1(&note(&["native only"])), 6)
+        .unwrap();
+    drop(native);
+    let engine = directory.engine(false);
+    edit(&engine, "canvas", |doc| flag(doc, "tauri again")).await;
+    let saved = read(&engine, "canvas").await;
+    assert_eq!(labels(&saved), ["from native", "from tauri", "tauri again"]);
+    assert!(text(&saved).contains("old words"));
+    let native_note = open(&engine, &created.id).await.unwrap();
+    assert_eq!(labels(&native_note.encode()), ["native only"]);
+}
