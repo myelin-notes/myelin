@@ -79,6 +79,9 @@ pub(super) fn decode_new(node: &Node, bytes: &[u8]) -> Result<Canvas, String> {
     if bytes.is_empty() && node.file_type.as_deref() == Some(CANVAS_FILE_TYPE) {
         return Ok(empty_v1());
     }
+    if node.file_type.as_deref() == Some(CANVAS_FILE_TYPE) && !has_canvas_header(bytes) {
+        return Err(FORMAT_MISMATCH.into());
+    }
     decode(bytes)
 }
 

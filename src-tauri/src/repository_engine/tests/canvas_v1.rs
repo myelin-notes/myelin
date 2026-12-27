@@ -722,6 +722,9 @@ async fn edits_an_old_device_made_after_the_conversion_become_a_note_of_their_ow
     send(&two, "canvas", edited).await.unwrap();
     convert(&one, &server).await;
     let published = state.lock().unwrap().files["canvas"].clone();
+    // Syncing in the background, before the person starts the conversion here.
+    sync(&two, &server).await;
+    assert_eq!(two.status().await.legacy_notes, 1);
 
     convert(&two, &server).await;
 
@@ -732,6 +735,8 @@ async fn edits_an_old_device_made_after_the_conversion_become_a_note_of_their_ow
     let text = myelin_core::extract::search_text(&v1(&copies[0]));
     assert!(text.contains("late words"));
     assert!(!pushes(&two, "canvas"));
+    let original = second.0.join("data/.before-version-1/canvas.myelin");
+    assert!(original.exists());
 }
 
 /// Two devices with one version 1 note, which the first then replaces by an unrelated document, as
@@ -829,76 +834,121 @@ async fn the_native_app_and_this_one_take_turns_on_a_converted_note() {
     assert_eq!(labels(&native_note.encode()), ["native only"]);
 }
 
-#[tokio::test]
-async fn another_device_finishes_a_conversion_that_stopped_half_uploaded_to_google_drive() {
-    let mut library = manifest_with("canvas", "mcanvas");
-    library["nodes"]["other"] = node("other", "mcanvas");
+fn legacy_picture(bytes: &[u8]) -> Vec<u8> {
+    let doc = yrs::Doc::with_client_id(1);
+    let elements = doc.get_or_insert_array("elements");
+    let fields = yrs::Any::from_json(
+        r#"{"type":2,"uuid":"6f0d1f6e-3a5c-4b1e-9a51-0c2f6f1b7d12","offsetX":10,"offsetY":20,
+        "scaleX":1,"scaleY":1,"naturalWidth":8,"naturalHeight":8,"cropX":0,"cropY":0,"cropW":8,
+        "cropH":8}"#,
+    );
+    let yrs::Any::Map(fields) = fields.unwrap() else {
+        unreachable!()
+    };
+    let mut txn = doc.transact_mut();
+    let element = elements.push_back(&mut txn, yrs::MapPrelim::default());
+    for (key, value) in fields.iter() {
+        element.insert(&mut txn, key.as_str(), value.clone());
+    }
+    element.insert(&mut txn, "imageData", yrs::Any::Buffer(bytes.into()));
+    txn.encode_state_as_update_v1(&yrs::StateVector::default())
+}
+
+/// Two devices with the notes "words" and "picture", of which the first is cut off after `uploads`
+/// files of its conversion. Then the devices in `order` convert. False when nothing was cut off.
+async fn interrupted_drive_conversion(uploads: usize, order: [usize; 2]) -> bool {
+    let picture = {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 90]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    };
+    let hash = super::media::hash(&picture);
+    let originals = [
+        ("words", legacy_note()),
+        ("picture", legacy_picture(&picture)),
+    ];
+    let mut library = manifest_with("words", "mcanvas");
+    library["nodes"]["picture"] = node("picture", "mcanvas");
     let mut remote = DriveFixture::new();
     remote.set_manifest(&library);
     remote.files.retain(|file| file.id != "canvas-entry");
-    for id in ["canvas", "other"] {
+    for (id, bytes) in &originals {
         remote.files.push(DriveFile {
             id: format!("{id}-entry"),
             parent: "files-folder".into(),
             name: format!("{id}.myelin"),
             revision: format!("{id}-r1"),
             app_properties: HashMap::new(),
-            bytes: legacy_note(),
+            bytes: bytes.clone(),
         });
     }
     let state = Arc::new(Mutex::new(remote));
-    let (drive, uploads) = (state.clone(), Arc::new(AtomicUsize::new(usize::MAX)));
-    let left = uploads.clone();
+    let (drive, left) = (state.clone(), Arc::new(AtomicUsize::new(usize::MAX)));
+    let budget = left.clone();
     let server = TestServer::new(move |request| {
-        if request.method == "PATCH" && left.fetch_sub(1, Ordering::SeqCst) == 0 {
+        if request.method == "PATCH" && budget.fetch_sub(1, Ordering::SeqCst) == 0 {
             return (500, b"interrupted upload".to_vec());
         }
         drive.lock().unwrap().handle(request)
     })
     .await;
-    let note = |id: &str| {
-        let remote = state.lock().unwrap();
-        let file = remote
-            .files
-            .iter()
-            .find(|file| file.id == format!("{id}-entry"));
-        file.unwrap().bytes.clone()
-    };
-    let (first, second) = (TestDirectory::new(), TestDirectory::new());
-    let (one, two) = (first.engine(true), second.engine(true));
-    for engine in [&one, &two] {
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let engines = directories
+        .each_ref()
+        .map(|directory| directory.engine(true));
+    for engine in &engines {
         engine
             .cycle(drive_source(), &server.endpoints)
             .await
             .unwrap();
     }
-
-    uploads.store(1, Ordering::SeqCst);
-    let interrupted = one
+    left.store(uploads, Ordering::SeqCst);
+    let interrupted = engines[0]
         .cycle_converting(drive_source(), &server.endpoints, Some(run()))
-        .await;
-    assert!(interrupted.is_err());
-    uploads.store(usize::MAX, Ordering::SeqCst);
-    let is_v1 = |id: &str| Document::load(&note(id)).is_ok();
-    let done = if is_v1("canvas") { "canvas" } else { "other" };
-    assert!(is_v1("canvas") != is_v1("other"));
-    let published = note(done);
+        .await
+        .is_err();
+    left.store(usize::MAX, Ordering::SeqCst);
 
-    two.cycle_converting(drive_source(), &server.endpoints, Some(run()))
-        .await
-        .unwrap();
-    assert_eq!(note(done), published);
-    one.cycle_converting(drive_source(), &server.endpoints, Some(run()))
-        .await
-        .unwrap();
-    for id in ["canvas", "other"] {
-        v1(&note(id));
-        for device in [&first, &second] {
-            assert_eq!(stored_file(device, &format!("{id}.myelin")), note(id));
+    for device in order {
+        engines[device]
+            .cycle_converting(drive_source(), &server.endpoints, Some(run()))
+            .await
+            .unwrap();
+    }
+    for (directory, engine) in directories.iter().zip(&engines) {
+        engine
+            .cycle(drive_source(), &server.endpoints)
+            .await
+            .unwrap();
+        for (id, original) in &originals {
+            let stored = stored_file(directory, &format!("{id}.myelin"));
+            v1(&stored);
+            let remote = state.lock().unwrap();
+            let published = remote
+                .files
+                .iter()
+                .find(|file| file.id == format!("{id}-entry"));
+            assert_eq!(published.unwrap().bytes, stored);
+            assert_eq!(remote.manifest()["nodes"][id]["fileType"], "myelin");
+            let kept = directory
+                .0
+                .join(format!("data/.before-version-1/{id}.myelin"));
+            assert_eq!(&fs::read(kept).unwrap(), original);
         }
-        assert_eq!(
-            state.lock().unwrap().manifest()["nodes"][id]["fileType"],
-            "myelin"
-        );
+        assert_eq!(stored_file(directory, &format!("{hash}.media")), picture);
+    }
+    interrupted
+}
+
+#[tokio::test]
+async fn a_conversion_interrupted_at_any_upload_to_google_drive_loses_nothing() {
+    for order in [[0, 1], [1, 0]] {
+        let mut uploads = 0;
+        while interrupted_drive_conversion(uploads, order).await {
+            uploads += 1;
+        }
+        assert!(uploads > 4);
     }
 }

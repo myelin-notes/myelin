@@ -601,11 +601,23 @@ fn add_media(
         };
         if remote.manifest.node(&hash).is_none() {
             let bytes = file.read()?.into_owned();
-            let media_node = media::node(&hash, bytes.len());
-            additions.insert(format!("files/{}", file_name(&media_node)?), bytes.clone());
-            restore_media_node(&mut remote.manifest, &hash, media_node);
-            remote.files.insert(hash, SnapshotFile::Loaded(bytes));
+            publish_media(remote, additions, hash, bytes)?;
         }
+    }
+    Ok(())
+}
+
+fn publish_media(
+    remote: &mut Snapshot,
+    additions: &mut HashMap<String, Vec<u8>>,
+    hash: String,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    if remote.manifest.node(&hash).is_none() {
+        let media_node = media::node(&hash, bytes.len());
+        additions.insert(format!("files/{}", file_name(&media_node)?), bytes.clone());
+        restore_media_node(&mut remote.manifest, &hash, media_node);
+        remote.files.insert(hash, SnapshotFile::Loaded(bytes));
     }
     Ok(())
 }
@@ -661,18 +673,41 @@ fn convert_snapshot(
         run.step(done, ids.len())?;
         let base = (remote.files.get(id)).map(SnapshotFile::read).transpose()?;
         let mut node = remote.manifest.nodes[id].clone();
-        // Left by an upload that was interrupted between a file and its record.
-        if (base.as_deref()).is_some_and(|bytes| document::load_v1(bytes).is_ok()) {
-            conversion::mark_converted(&mut node, &base.unwrap());
-            remote.manifest.nodes.insert(id.clone(), node);
-            continue;
-        }
         let media = conversion::MediaReader(|hash: &str| {
             match remote.files.get(hash).or(captured.snapshot.files.get(hash)) {
                 Some(file) => file.read().ok().map(Cow::into_owned),
                 None => std::fs::read(captured.media.join(format!("{hash}.media"))).ok(),
             }
         });
+        // Left by an upload that was interrupted between a file and its record.
+        if (base.as_deref()).is_some_and(|bytes| document::load_v1(bytes).is_ok()) {
+            let base = base.unwrap().into_owned();
+            let unlisted: HashSet<String> = (document::media_references(&base)?.into_iter())
+                .filter(|hash| remote.manifest.node(hash).is_none())
+                .collect();
+            // The interrupted run took this media out of the old document, which is still here.
+            let ours = captured
+                .snapshot
+                .files
+                .get(id)
+                .filter(|_| !unlisted.is_empty());
+            let inline = match ours.map(SnapshotFile::read).transpose()? {
+                Some(ours) if !document::has_canvas_header(&ours) => {
+                    conversion::convert(Some(&ours), &[], &media)
+                        .map_or_else(|_| Vec::new(), |converted| converted.media)
+                }
+                _ => Vec::new(),
+            };
+            add_media(captured, remote, additions, &base)?;
+            for (hash, bytes) in inline {
+                if unlisted.contains(&hash) {
+                    publish_media(remote, additions, hash, bytes)?;
+                }
+            }
+            conversion::mark_converted(&mut node, &base);
+            remote.manifest.nodes.insert(id.clone(), node);
+            continue;
+        }
         let converted = match conversion::convert(base.as_deref(), &[], &media) {
             Ok(converted) => converted,
             Err(reason) => {
@@ -681,12 +716,7 @@ fn convert_snapshot(
             }
         };
         for (hash, bytes) in converted.media {
-            if remote.manifest.node(&hash).is_none() {
-                let media_node = media::node(&hash, bytes.len());
-                additions.insert(format!("files/{}", file_name(&media_node)?), bytes.clone());
-                restore_media_node(&mut remote.manifest, &hash, media_node);
-                remote.files.insert(hash, SnapshotFile::Loaded(bytes));
-            }
+            publish_media(remote, additions, hash, bytes)?;
         }
         conversion::mark_converted(&mut node, &converted.bytes);
         if node.system.is_none() {
@@ -1225,7 +1255,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             changes.changed.push(id.clone());
             if node.is_canvas() {
                 if canvas_replaced {
-                    if captured.converted.contains(id) {
+                    if !document::has_canvas_header(&current) {
                         store.keep_original(id)?;
                     }
                     store.converted.insert(id.clone());
@@ -1254,6 +1284,14 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             if store.documents.contains_key(id) {
                 store.documents.insert(id.clone(), doc);
             }
+        }
+    }
+    // Their file here still has the old format, whatever the other device's record says.
+    for id in skipped.keys() {
+        let ours = previous.node(id).filter(|node| conversion::is_legacy(node));
+        if let (Some(ours), Some(node)) = (ours, plan.snapshot.manifest.nodes.get_mut(id)) {
+            node.file_type = ours.file_type.clone();
+            node.system = ours.system.clone();
         }
     }
     for (id, links) in canvas_links {
@@ -2065,6 +2103,32 @@ fn drive_deletions_path(cache_dir: &Path, folder: &str) -> std::path::PathBuf {
     ))
 }
 
+async fn drive_records(
+    client: &RemoteClient,
+    endpoints: &RemoteEndpoints,
+    files_folder: &str,
+    additions: &HashMap<String, Vec<u8>>,
+    sync: &mut SyncState,
+    mut paths: Vec<String>,
+) -> Result<(), String> {
+    paths.sort();
+    for path in paths {
+        let name = path.strip_prefix("files/").unwrap();
+        let existing = find_drive(client, endpoints, files_folder, name, false).await?;
+        let bytes = &additions[&path];
+        let entry = if sync.sidecars && existing.as_ref() != sync.metadata_entries.get(&path) {
+            if !drive_bytes_match(client, endpoints, existing.as_ref(), bytes).await? {
+                return Err("Google Drive node metadata changed during sync; retrying".into());
+            }
+            existing.unwrap()
+        } else {
+            drive_metadata_write(client, endpoints, files_folder, name, existing, bytes).await?
+        };
+        sync.metadata_entries.insert(path, entry);
+    }
+    Ok(())
+}
+
 async fn drive_push(
     cache_dir: &Path,
     client: &RemoteClient,
@@ -2113,9 +2177,37 @@ async fn drive_push(
         Some(entry) => entry.id,
         None => client.json("Google Drive folder creation failed", Method::POST, endpoint(&endpoints.drive, &["files"])?, Some(json!({"name": "files", "mimeType": "application/vnd.google-apps.folder", "parents": [folder]}))).await?["id"].as_str().ok_or("Google Drive folder ID unavailable")?.to_owned(),
     };
-    for (path, bytes) in &plan.additions {
-        if !path.starts_with("files/") || metadata::is_metadata_path(path) {
-            continue;
+    let nodes = &plan.snapshot.manifest.nodes;
+    let media_names: HashSet<String> = (nodes.values().filter(|node| node.is_media()))
+        .map(file_name)
+        .collect::<Result<_, _>>()?;
+    let is_media = |path: &str| media_names.contains(path.trim_start_matches("files/"));
+    let media_records: HashSet<String> = (nodes.iter().filter(|(_, node)| node.is_media()))
+        .map(|(id, _)| format!("files/{id}{}", metadata::SUFFIX))
+        .collect();
+    let (media_records, records): (Vec<_>, Vec<_>) = (plan.additions.keys().cloned())
+        .filter(|path| metadata::is_metadata_path(path))
+        .partition(|path| media_records.contains(path));
+    let mut contents: Vec<_> = (plan.additions.iter())
+        .filter(|(path, _)| path.starts_with("files/") && !metadata::is_metadata_path(path))
+        .collect();
+    contents.sort_by_key(|(path, _)| (!is_media(path), *path));
+    // Media and its records go first: after an interruption no note may refer to media that nothing lists.
+    let mut unlisted = Some(media_records);
+    for (path, bytes) in contents {
+        if !is_media(path) {
+            if let Some(paths) = unlisted.take() {
+                let sync = &mut plan.snapshot.sync;
+                drive_records(
+                    client,
+                    endpoints,
+                    &files_folder,
+                    &plan.additions,
+                    sync,
+                    paths,
+                )
+                .await?;
+            }
         }
         let name = path
             .strip_prefix("files/")
@@ -2173,7 +2265,9 @@ async fn drive_push(
                     .await
                     .map_err(|_| "Google Drive download unreadable")?;
                     reuse = remote_bytes.as_ref() == bytes;
+                    // Media is named by its content, so another device's unfinished upload is safe to replace.
                     if !reuse
+                        && !is_media(path)
                         && !owned.is_some_and(|upload| {
                             super::store::revision(&remote_bytes) == upload.content_revision
                                 || (upload.revision.is_none() && remote_bytes.is_empty())
@@ -2271,36 +2365,17 @@ async fn drive_push(
     if find_drive(client, endpoints, folder, head_name, false).await? != head {
         return Err("Google Drive metadata changed during sync; retrying".into());
     }
-    let mut metadata_paths: Vec<_> = plan
-        .additions
-        .keys()
-        .filter(|path| metadata::is_metadata_path(path))
-        .collect();
-    metadata_paths.sort();
-    for path in metadata_paths {
-        let name = path.strip_prefix("files/").unwrap();
-        let existing = find_drive(client, endpoints, &files_folder, name, false).await?;
-        let bytes = &plan.additions[path];
-        if plan.snapshot.sync.sidecars
-            && existing.as_ref() != plan.snapshot.sync.metadata_entries.get(path)
-        {
-            if !drive_bytes_match(client, endpoints, existing.as_ref(), bytes).await? {
-                return Err("Google Drive node metadata changed during sync; retrying".into());
-            }
-            plan.snapshot
-                .sync
-                .metadata_entries
-                .insert(path.clone(), existing.unwrap());
-        } else {
-            let entry =
-                drive_metadata_write(client, endpoints, &files_folder, name, existing, bytes)
-                    .await?;
-            plan.snapshot
-                .sync
-                .metadata_entries
-                .insert(path.clone(), entry);
-        }
-    }
+    let paths = unlisted.unwrap_or_default().into_iter().chain(records);
+    let sync = &mut plan.snapshot.sync;
+    drive_records(
+        client,
+        endpoints,
+        &files_folder,
+        &plan.additions,
+        sync,
+        paths.collect(),
+    )
+    .await?;
     if find_drive(client, endpoints, folder, head_name, false).await? != head {
         return Err("Google Drive metadata changed during sync; retrying".into());
     }
