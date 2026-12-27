@@ -1779,6 +1779,7 @@ export class McpToolService {
     let session: NoteSession | null = null;
     try {
       session = await this.options.repository.openSession(noteId);
+      await session.canvas.media.loaded();
       const result = await edit(session.document);
       await session.save();
       return result;

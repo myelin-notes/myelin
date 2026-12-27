@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { runShutdownTasks } from '@/lib/shutdown-tasks';
 import {
   canvasWith,
   nativeCanvasTarget,
@@ -69,5 +70,25 @@ describe('NoteSession', () => {
     expect(native.target.persistDocumentUpdate).toHaveBeenCalledOnce();
     expect(session.hasUnsyncedChanges()).toBe(false);
     expect(native.target.flushDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it('saves an edit whose media is still being stored when the app quits', async () => {
+    const native = nativeCanvasTarget();
+    let stored!: () => void;
+    const storeMedia = () =>
+      new Promise<string>((done) => {
+        stored = () => done('');
+      });
+    const session = await NoteSession.open('note', {
+      ...native.target,
+      storeMedia,
+    });
+    session.canvas.media.put(new Uint8Array([1, 2, 3]));
+    writeFormula(session.document, 'with media');
+    const quitting = runShutdownTasks();
+    setTimeout(stored, 20);
+    await quitting;
+    expect(native.formulas()).toEqual(['with media']);
+    await session.close();
   });
 });

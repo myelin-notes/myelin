@@ -5,6 +5,7 @@ import {
 } from '@myelin/editor/sync/live/transport';
 import type { NoteSessionStatus, VFSNodeId } from '@myelin/editor/sync/types';
 import { Logger } from '@myelin/shared/logger';
+import { registerShutdownTask } from '@/lib/shutdown-tasks';
 import { createEphemeralPeerId, getOrCreatePeerId } from './identity';
 import { type PeerSnapshot, PeerState } from './live/peer-state';
 import {
@@ -57,6 +58,7 @@ export class NoteSession {
   private nativeSaving: Promise<void> | null = null;
   private unsubscribeNative: (() => Promise<void>) | null = null;
   private readonly unsubscribeData: () => void;
+  private readonly unregisterShutdownTask: () => void;
 
   private constructor(
     public readonly id: VFSNodeId,
@@ -97,6 +99,10 @@ export class NoteSession {
           logger.error('Could not look for missing media', error);
         });
       }
+    });
+    // An edit waits for its media to be stored, which a large file can still be doing at quit.
+    this.unregisterShutdownTask = registerShutdownTask(async () => {
+      await this.save();
     });
   }
 
@@ -362,6 +368,7 @@ export class NoteSession {
     await this.unsubscribeNative?.();
     this.unsubscribeNative = null;
     this.unsubscribeData();
+    this.unregisterShutdownTask();
     this.stopHeartbeat();
     this.closed = true;
     this.document.close();
