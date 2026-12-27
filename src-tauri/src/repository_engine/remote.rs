@@ -70,7 +70,8 @@ struct Captured {
     conversion: Option<Arc<Conversion>>,
     /// Notes that this cycle converts, with whatever was pending for them.
     converted: HashSet<String>,
-    /// Pending edits to notes that another device has converted. They become notes of their own.
+    /// Pending edits to notes that another device has converted or replaced. They become notes of
+    /// their own.
     late: Vec<Value>,
     /// Canvases that could not be converted, with the reason, by ID.
     unconverted: BTreeMap<String, String>,
@@ -576,6 +577,7 @@ fn merge_canvases(
                 };
                 merged.insert(id.to_owned(), canvas);
             }
+            Err(error) if error == document::OTHER_HISTORY => captured.late.push(op.clone()),
             Err(error) => {
                 captured.skipped.insert(id.to_owned(), error);
             }
@@ -586,16 +588,33 @@ fn merge_canvases(
     Ok(merged)
 }
 
-/// Converts every canvas `remote` still has in the old format, which is what gets published next.
-/// Only the first device to publish does: the others then find no such canvas any more.
-fn convert_snapshot(
-    captured: &mut Captured,
+/// Adds the media `canvas` refers to that only this device has.
+fn add_media(
+    captured: &Captured,
+    remote: &mut Snapshot,
+    additions: &mut HashMap<String, Vec<u8>>,
+    canvas: &[u8],
+) -> Result<(), String> {
+    for hash in document::media_references(canvas).unwrap_or_default() {
+        let Some(file) = captured.snapshot.files.get(&hash) else {
+            continue;
+        };
+        if remote.manifest.node(&hash).is_none() {
+            let bytes = file.read()?.into_owned();
+            let media_node = media::node(&hash, bytes.len());
+            additions.insert(format!("files/{}", file_name(&media_node)?), bytes.clone());
+            restore_media_node(&mut remote.manifest, &hash, media_node);
+            remote.files.insert(hash, SnapshotFile::Loaded(bytes));
+        }
+    }
+    Ok(())
+}
+
+fn recover_late_edits(
+    captured: &Captured,
     remote: &mut Snapshot,
     additions: &mut HashMap<String, Vec<u8>>,
 ) -> Result<(), String> {
-    let Some(run) = captured.conversion.clone() else {
-        return Ok(());
-    };
     for op in &captured.late {
         let source = op["nodeId"].as_str().ok_or("Invalid cached note ID")?;
         let revision = op["queueRevision"]
@@ -609,11 +628,30 @@ fn convert_snapshot(
             node.parent_id = None;
         }
         let bytes = captured.snapshot.files[source].read()?.into_owned();
+        add_media(captured, remote, additions, &bytes)?;
+        if node.system.is_none() {
+            let links = document::links(&document::decode(&bytes)?);
+            remote.manifest.set_links(&node.id, links);
+        }
+        additions.insert(format!("files/{}", file_name(&node)?), bytes.clone());
         remote
             .files
             .insert(node.id.clone(), SnapshotFile::Loaded(bytes));
         remote.manifest.nodes.insert(node.id.clone(), node);
     }
+    Ok(())
+}
+
+/// Converts every canvas `remote` still has in the old format, which is what gets published next.
+/// Only the first device to publish does: the others then find no such canvas any more.
+fn convert_snapshot(
+    captured: &mut Captured,
+    remote: &mut Snapshot,
+    additions: &mut HashMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    let Some(run) = captured.conversion.clone() else {
+        return Ok(());
+    };
     let ids: Vec<String> = (remote.manifest.nodes.iter())
         .filter(|(_, node)| conversion::is_legacy(node))
         .map(|(id, _)| id.clone())
@@ -723,7 +761,8 @@ fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
             .get(&id)
             .map(SnapshotFile::read)
             .transpose()?
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_owned();
         // Named by content, so the local bytes are right whatever the remote holds.
         let replacement = recovered || op["replaceFile"] == true || node.is_media();
         let mut new_media = Vec::new();
@@ -739,18 +778,7 @@ fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
             } else {
                 canvas.bytes
             };
-            for hash in document::media_references(&merged).unwrap_or_default() {
-                let Some(file) = captured.snapshot.files.get(&hash) else {
-                    continue;
-                };
-                if remote.manifest.node(&hash).is_none() {
-                    let bytes = file.read()?.into_owned();
-                    let media_node = media::node(&hash, bytes.len());
-                    additions.insert(format!("files/{}", file_name(&media_node)?), bytes.clone());
-                    restore_media_node(&mut remote.manifest, &hash, media_node);
-                    new_media.push((hash, bytes));
-                }
-            }
+            add_media(captured, &mut remote, &mut additions, &merged)?;
             let extracted = media::extract(&merged);
             for (hash, bytes) in &extracted.media {
                 if remote.manifest.node(hash).is_none() {
@@ -827,6 +855,7 @@ fn plan(captured: &mut Captured, mut remote: Snapshot) -> Result<Plan, String> {
             }
         }
     }
+    recover_late_edits(captured, &mut remote, &mut additions)?;
     convert_snapshot(captured, &mut remote, &mut additions)?;
     let mut deletions = Vec::new();
     for (id, node) in &previous.nodes {
@@ -913,6 +942,17 @@ fn pull_canvas(
     if take_remote {
         canvas = document::decode(downloaded)?;
     } else if !keep_local {
+        let theirs = document::decode(downloaded)?;
+        if !document::same_history(&canvas, &theirs) {
+            if pending {
+                return Err(document::OTHER_HISTORY.into());
+            }
+            return Ok(PulledCanvas {
+                update: document::bytes(&theirs),
+                canvas: theirs,
+                replaced: true,
+            });
+        }
         document::apply(&mut canvas, downloaded)?;
     }
     Ok(PulledCanvas {
@@ -1417,6 +1457,11 @@ impl RepositoryEngine {
             outcome
         }
         .await;
+        let result = match result {
+            // Asked for, so not a failure to show.
+            Err(error) if error == conversion::CANCELLED => Ok(Changes::default()),
+            result => result,
+        };
         if result.is_err() && !trace.fields().contains_key("last_failed_stage") {
             trace.record_failure();
         }
@@ -1442,6 +1487,7 @@ impl RepositoryEngine {
                             &id,
                             &notification.node_id,
                             notification.bytes,
+                            notification.replacement,
                         )
                         .await;
                     });

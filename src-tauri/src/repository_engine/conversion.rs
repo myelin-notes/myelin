@@ -7,13 +7,18 @@ use super::{
 use crate::repository_metadata::{Node, CANVAS_FILE_TYPE};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use migrate::{output, Legacy, Media, Refused};
+use serde::Serialize;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
     io,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
 };
+use tauri::{AppHandle, Emitter};
 
 pub(super) const CANCELLED: &str = "Conversion cancelled";
 
@@ -83,14 +88,32 @@ pub(super) fn convert(
 /// One run over a library, which its caller can follow and cancel.
 pub(super) struct Conversion {
     cancelled: AtomicBool,
-    progress: Box<dyn Fn(usize, usize) + Send + Sync>,
+    completed: AtomicUsize,
+    total: AtomicUsize,
+    changed: Box<dyn Fn() + Send + Sync>,
+}
+
+#[derive(Clone, Serialize)]
+pub(super) struct Progress {
+    completed: usize,
+    total: usize,
 }
 
 impl Conversion {
-    pub fn new(progress: impl Fn(usize, usize) + Send + Sync + 'static) -> Self {
+    /// `changed` runs whenever `progress` has something new.
+    pub fn new(changed: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             cancelled: AtomicBool::new(false),
-            progress: Box::new(progress),
+            completed: AtomicUsize::new(0),
+            total: AtomicUsize::new(0),
+            changed: Box::new(changed),
+        }
+    }
+
+    pub fn progress(&self) -> Progress {
+        Progress {
+            completed: self.completed.load(Ordering::Relaxed),
+            total: self.total.load(Ordering::Relaxed),
         }
     }
 
@@ -108,7 +131,9 @@ impl Conversion {
     /// Before each document. The error means the run was cancelled.
     pub fn step(&self, done: usize, total: usize) -> Result<(), String> {
         self.check()?;
-        (self.progress)(done, total);
+        self.completed.store(done, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+        (self.changed)();
         Ok(())
     }
 }
@@ -208,12 +233,65 @@ fn finish(
 }
 
 impl super::RepositoryEngine {
+    /// Converts the whole library. One that syncs is converted as part of a sync, so that every
+    /// device ends up with the same documents.
+    pub(super) async fn convert_library(self: &Arc<Self>, app: &AppHandle) -> Result<(), String> {
+        let (engine, status) = (Arc::downgrade(self), app.clone());
+        let run = Arc::new(Conversion::new(move || {
+            let (engine, app) = (engine.clone(), status.clone());
+            tauri::async_runtime::spawn(async move {
+                if let Some(engine) = engine.upgrade() {
+                    let _ = app.emit("repository-status", engine.status().await);
+                }
+            });
+        }));
+        {
+            let mut current = self.conversion.lock().unwrap();
+            if current.is_some() {
+                return Err("The library is already being converted".into());
+            }
+            *current = Some(run.clone());
+        }
+        let result = if self.with_store(|store| Ok(store.remote)).await? {
+            self.convert_synced(app, &run).await
+        } else {
+            match self.convert_local(run).await {
+                Ok(changes) => {
+                    self.emit_changes(app, changes).await;
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        };
+        *self.conversion.lock().unwrap() = None;
+        let _ = app.emit("repository-status", self.status().await);
+        result
+    }
+
+    async fn convert_synced(&self, app: &AppHandle, run: &Arc<Conversion>) -> Result<(), String> {
+        if self.source.lock().await.is_none() {
+            return Err("The repository is not connected".into());
+        }
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            match self.synchronize(app, true, Some(run.clone())).await {
+                // Another device published first: start again from what it left.
+                Err(error) if attempts < 3 && error.ends_with("retrying") => {}
+                result => return result,
+            }
+        }
+    }
+
+    pub(super) fn cancel_conversion(&self) {
+        if let Some(run) = &*self.conversion.lock().unwrap() {
+            run.cancel();
+        }
+    }
+
     /// Converts a library that is only on this device, one note at a time, so an interrupted run
     /// leaves every note whole and the next run goes on from there.
-    pub(super) async fn convert_local(
-        &self,
-        run: std::sync::Arc<Conversion>,
-    ) -> Result<Changes, String> {
+    pub(super) async fn convert_local(&self, run: Arc<Conversion>) -> Result<Changes, String> {
         let _network = self.network_lock.lock().await;
         let ids: Vec<String> = self
             .with_store(|store| {
@@ -226,7 +304,10 @@ impl super::RepositoryEngine {
             .await?;
         let mut changes = Changes::default();
         for (done, id) in ids.iter().enumerate() {
-            run.step(done, ids.len())?;
+            // What is converted stays so.
+            if run.step(done, ids.len()).is_err() {
+                return Ok(changes);
+            }
             let note = id.clone();
             let Some(source) = self.with_store(move |store| pending(store, &note)).await? else {
                 continue;
@@ -251,7 +332,7 @@ impl super::RepositoryEngine {
             changes.changed.extend(found.changed);
             changes.documents.extend(found.documents);
         }
-        run.step(ids.len(), ids.len())?;
+        let _ = run.step(ids.len(), ids.len());
         Ok(changes)
     }
 
@@ -273,6 +354,14 @@ impl super::RepositoryEngine {
         })
         .await
     }
+}
+
+/// Canvases that wait for a conversion, those it already refused left out.
+pub(super) fn legacy_notes(store: &Store) -> usize {
+    let nodes = store.manifest.nodes.iter();
+    nodes
+        .filter(|(id, node)| is_legacy(node) && !store.sync.unconverted.contains_key(*id))
+        .count()
 }
 
 /// Notes the last conversion had to leave as they were, with the reason. Versions count as their note's.

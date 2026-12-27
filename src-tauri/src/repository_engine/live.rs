@@ -7,14 +7,20 @@ const LEGACY_DOCUMENT: u8 = 1;
 const DOCUMENT: u8 = 4;
 const MEDIA_REQUEST: u8 = 5;
 const MEDIA: u8 = 6;
+/// A complete version 1 document rather than an edit.
+const WHOLE_DOCUMENT: u8 = 7;
 
 fn message(tag: u8, payload: &[u8]) -> Vec<u8> {
     [&[tag], payload].concat()
 }
 
-pub(crate) fn document_message(update: &[u8]) -> Vec<u8> {
-    let v1 = document::has_canvas_header(update);
-    message(if v1 { DOCUMENT } else { LEGACY_DOCUMENT }, update)
+pub(crate) fn document_message(update: &[u8], whole: bool) -> Vec<u8> {
+    let tag = match (document::has_canvas_header(update), whole) {
+        (false, _) => LEGACY_DOCUMENT,
+        (true, false) => DOCUMENT,
+        (true, true) => WHOLE_DOCUMENT,
+    };
+    message(tag, update)
 }
 
 fn cited(store: &mut Store, node_id: &str) -> Result<Vec<String>, String> {
@@ -42,14 +48,27 @@ impl RepositoryEngine {
         };
         let id = node_id.to_owned();
         match tag {
-            LEGACY_DOCUMENT | DOCUMENT => {
-                let v1 = tag == DOCUMENT;
+            LEGACY_DOCUMENT | DOCUMENT | WHOLE_DOCUMENT => {
+                let v1 = tag != LEGACY_DOCUMENT;
                 let same_format = self
                     .with_store(move |store| Ok(matches!(store.doc(&id)?, Canvas::V1(_)) == v1))
                     .await?;
                 // A device without version 1 keeps sending its own copy of a converted note.
                 if !same_format || document::has_canvas_header(payload) != v1 {
                     return Ok(Some((Changes::default(), Vec::new())));
+                }
+                if tag == WHOLE_DOCUMENT {
+                    let theirs = document::decode(payload)?;
+                    let ours = node_id.to_owned();
+                    let mergeable = self
+                        .with_store(move |store| {
+                            Ok(document::same_history(store.doc(&ours)?, &theirs))
+                        })
+                        .await?;
+                    // Which of the two stays is settled by syncing.
+                    if !mergeable {
+                        return Ok(Some((Changes::default(), Vec::new())));
+                    }
                 }
                 let (_, changes) = self
                     .operate(RepositoryOperation::UpdateDocument {
@@ -108,7 +127,7 @@ impl RepositoryEngine {
 
     pub(super) async fn state_message(&self, node_id: &str) -> Result<Vec<u8>, String> {
         let id = node_id.to_owned();
-        self.with_store(move |store| Ok(document_message(&document::bytes(store.doc(&id)?))))
+        self.with_store(move |store| Ok(document_message(&document::bytes(store.doc(&id)?), true)))
             .await
     }
 }

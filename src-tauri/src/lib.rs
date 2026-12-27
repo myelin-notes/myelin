@@ -111,6 +111,8 @@ pub fn run() {
             repository_engine::repository_store_media,
             repository_engine::repository_load_media,
             repository_engine::repository_convert_canvas,
+            repository_engine::repository_convert_library,
+            repository_engine::repository_cancel_conversion,
             repository_engine::repository_auth_response,
             note_text_index::index_note_text,
             note_text_index::list_note_flags,

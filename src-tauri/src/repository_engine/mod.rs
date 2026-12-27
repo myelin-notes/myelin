@@ -21,6 +21,7 @@ use crate::import_files::FileImportSource;
 use crate::repository_bootstrap::{download::RepositorySource, CachePaths};
 use crate::repository_metadata::{Node, CANVAS_FILE_TYPE};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use conversion::Conversion;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -64,7 +65,7 @@ pub(crate) struct RepositoryEngine {
     // Millis of the last sync that confirmed the remote, including no-op checks; 0 = none yet.
     last_checked_at: AtomicU64,
     error: Mutex<Option<String>>,
-    media_migration: Mutex<Option<MediaMigration>>,
+    conversion: Mutex<Option<Arc<Conversion>>>,
     // Last error reported per background task, so a retry loop reports each failure once.
     reported_errors: Mutex<HashMap<&'static str, String>>,
     cache_dir: PathBuf,
@@ -115,20 +116,6 @@ pub struct OpenRepositoryRequest {
     source: Option<RepositorySource>,
 }
 
-// How much one sync may have to hold in memory while existing documents migrate.
-const MEDIA_BATCH_BYTES: usize = if cfg!(test) {
-    8 * 1024
-} else {
-    64 * 1024 * 1024
-};
-
-// A `total` of 0 means the documents to migrate are still being counted.
-#[derive(Clone, Serialize)]
-struct MediaMigration {
-    completed: usize,
-    total: usize,
-}
-
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeStatus {
@@ -139,7 +126,11 @@ struct NativeStatus {
     last_error: Option<String>,
     data_version: u64,
     syncing: bool,
-    media_migration: Option<MediaMigration>,
+    /// Canvases from before version 1 that a conversion would take.
+    legacy_notes: usize,
+    conversion: Option<conversion::Progress>,
+    /// Why the last conversion left each of these notes as it was, by ID.
+    unconverted_notes: std::collections::BTreeMap<String, String>,
     /// Why each note that could not be synced was left out, by ID.
     skipped_notes: std::collections::BTreeMap<String, String>,
 }
@@ -359,7 +350,7 @@ impl RepositoryEngine {
 
     async fn status(&self) -> NativeStatus {
         let state = self.store.clone();
-        let (pending, last, recovery, version, skipped) =
+        let (pending, last, recovery, version, skipped, legacy, unconverted) =
             tauri::async_runtime::spawn_blocking(move || {
                 let store = state.lock().unwrap();
                 (
@@ -371,6 +362,8 @@ impl RepositoryEngine {
                         .or_else(|| store.recovery_error.clone()),
                     store.data_version,
                     store.sync.skipped.clone(),
+                    conversion::legacy_notes(&store),
+                    conversion::unconverted_notes(&store),
                 )
             })
             .await
@@ -385,7 +378,14 @@ impl RepositoryEngine {
             last_error: recovery.or_else(|| self.error.lock().unwrap().clone()),
             data_version: version,
             syncing: self.syncing.load(Ordering::Relaxed),
-            media_migration: self.media_migration.lock().unwrap().clone(),
+            legacy_notes: legacy,
+            conversion: self
+                .conversion
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|run| run.progress()),
+            unconverted_notes: unconverted,
             skipped_notes: skipped,
         }
     }
@@ -407,6 +407,7 @@ impl RepositoryEngine {
                         &id,
                         &notification.node_id,
                         notification.bytes,
+                        notification.replacement,
                     )
                     .await;
                 });
@@ -465,118 +466,6 @@ impl RepositoryEngine {
             Ok(_) => {
                 reported.remove(message);
             }
-        }
-    }
-
-    async fn set_media_migration(&self, app: Option<&AppHandle>, progress: Option<MediaMigration>) {
-        *self.media_migration.lock().unwrap() = progress;
-        if let Some(app) = app {
-            let _ = app.emit("repository-status", self.status().await);
-        }
-    }
-
-    // Documents written before media storage keep their bytes until something rewrites them. A sync
-    // holds every queued document in memory with its media restored, so this uploads what it has
-    // rewritten before rewriting more. That also keeps a device that cannot sync from queueing the
-    // whole repository. Taking the store once per document keeps it available in between.
-    async fn migrate_media(
-        engine: std::sync::Weak<Self>,
-        app: Option<AppHandle>,
-    ) -> Result<(), String> {
-        let result = Self::migrate_media_documents(&engine, app.as_ref()).await;
-        if let Some(owner) = engine.upgrade() {
-            owner.set_media_migration(app.as_ref(), None).await;
-        }
-        result
-    }
-
-    async fn migrate_media_documents(
-        engine: &std::sync::Weak<Self>,
-        app: Option<&AppHandle>,
-    ) -> Result<(), String> {
-        let Some(owner) = engine.upgrade() else {
-            return Ok(());
-        };
-        let candidates = owner
-            .with_store(|state| state.documents_large_enough_for_media())
-            .await?;
-        drop(owner);
-        let mut documents = Vec::new();
-        for (id, path) in candidates {
-            let holds_media = tauri::async_runtime::spawn_blocking(move || {
-                std::fs::read(path).is_ok_and(|stored| media::has_inline_media(&stored))
-            })
-            .await
-            .map_err(|error| error.to_string())?;
-            if !holds_media {
-                continue;
-            }
-            let Some(owner) = engine.upgrade() else {
-                return Ok(());
-            };
-            // Shown as soon as there is work, before the total is known.
-            if documents.is_empty() {
-                let progress = MediaMigration {
-                    completed: 0,
-                    total: 0,
-                };
-                owner.set_media_migration(app, Some(progress)).await;
-            }
-            documents.push(id);
-        }
-        if documents.is_empty() {
-            return Ok(());
-        }
-        let total = documents.len();
-        let mut queued = 0;
-        for (index, id) in documents.into_iter().enumerate() {
-            let Some(owner) = engine.upgrade() else {
-                return Ok(());
-            };
-            let progress = MediaMigration {
-                completed: index,
-                total,
-            };
-            owner.set_media_migration(app, Some(progress)).await;
-            queued += owner
-                .with_store(move |state| state.extract_document_media(&id))
-                .await?;
-            drop(owner);
-            if queued >= MEDIA_BATCH_BYTES {
-                Self::wait_for_upload(engine).await?;
-                queued = 0;
-            }
-        }
-        if let Some(owner) = engine.upgrade() {
-            let progress = MediaMigration {
-                completed: total,
-                total,
-            };
-            owner.set_media_migration(app, Some(progress)).await;
-        }
-        Self::wait_for_upload(engine).await
-    }
-
-    // Retries are the scheduler's: it syncs every 30 seconds whatever this is waiting for.
-    async fn wait_for_upload(engine: &std::sync::Weak<Self>) -> Result<(), String> {
-        let mut woken = false;
-        loop {
-            let Some(owner) = engine.upgrade() else {
-                return Ok(());
-            };
-            if owner.references.load(Ordering::SeqCst) == 0
-                || owner
-                    .with_store(|state| Ok(state.outbox.is_empty()))
-                    .await?
-            {
-                return Ok(());
-            }
-            if !woken {
-                owner.wake.notify_one();
-                woken = true;
-            }
-            drop(owner);
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
     }
 
@@ -1146,7 +1035,7 @@ pub async fn repository_open(
             syncing: AtomicBool::new(false),
             last_checked_at: AtomicU64::new(0),
             error: Mutex::new(None),
-            media_migration: Mutex::new(None),
+            conversion: Mutex::new(None),
             reported_errors: Mutex::new(HashMap::new()),
             cache_dir: app
                 .path()
@@ -1157,7 +1046,7 @@ pub async fn repository_open(
         engines.insert(id, engine.clone());
         engine
     };
-    let first_handle = engine.references.fetch_add(1, Ordering::SeqCst) == 0;
+    engine.references.fetch_add(1, Ordering::SeqCst);
     drop(engines);
     let handle_id = uuid::Uuid::new_v4().to_string();
     manager.handles.lock().await.insert(
@@ -1186,20 +1075,6 @@ pub async fn repository_open(
     RepositoryEngine::schedule(&engine, &app);
     if has_local_state {
         engine.wake.notify_one();
-    }
-    if first_handle {
-        let weak = Arc::downgrade(&engine);
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(error) = RepositoryEngine::migrate_media(weak, Some(app.clone())).await {
-                crate::error_report::report_error(
-                    &app,
-                    "RepositoryEngine",
-                    "Media migration failed",
-                    error,
-                );
-            }
-        });
     }
     Ok(json!({"handle": handle_id, "status": engine.status().await}))
 }
@@ -1331,7 +1206,9 @@ pub async fn repository_release(
                 }
             }
         }
-        handle.engine.references.fetch_sub(1, Ordering::SeqCst);
+        if handle.engine.references.fetch_sub(1, Ordering::SeqCst) == 1 {
+            handle.engine.cancel_conversion();
+        }
         handle.engine.wake.notify_one();
         let checkpoint = handle.engine.checkpoint_pending().await;
         if let Ok(changes) = checkpoint.as_ref() {
@@ -1425,6 +1302,26 @@ pub async fn repository_store_media(
         .await?;
     let _ = app.emit("repository-status", engine.status().await);
     Ok(hash)
+}
+
+/// Turns every canvas from before version 1 into a version 1 canvas, on the remote too. Ends without
+/// an error when it was cancelled; progress and what is left are in the status.
+#[tauri::command]
+pub async fn repository_convert_library(
+    app: AppHandle,
+    manager: tauri::State<'_, RepositoryManager>,
+    handle: String,
+) -> Result<(), String> {
+    manager.engine(&handle).await?.convert_library(&app).await
+}
+
+#[tauri::command]
+pub async fn repository_cancel_conversion(
+    manager: tauri::State<'_, RepositoryManager>,
+    handle: String,
+) -> Result<(), String> {
+    manager.engine(&handle).await?.cancel_conversion();
+    Ok(())
 }
 
 /// Turns the raw request body, a canvas from before version 1, into a version 1 canvas. The media it

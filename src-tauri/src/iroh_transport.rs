@@ -499,6 +499,7 @@ pub(crate) async fn broadcast_document(
     repository_id: &str,
     note_id: &str,
     update: Vec<u8>,
+    whole: bool,
 ) {
     let state = app.state::<IrohState>();
     let sender = {
@@ -510,7 +511,7 @@ pub(crate) async fn broadcast_document(
             .map(|topic| topic.sender.clone())
     };
     if let Some(sender) = sender {
-        let data = crate::repository_engine::document_message(&update);
+        let data = crate::repository_engine::document_message(&update, whole);
         if let Err(error) = broadcast(&sender, data).await {
             crate::error_report::report_error(
                 app,

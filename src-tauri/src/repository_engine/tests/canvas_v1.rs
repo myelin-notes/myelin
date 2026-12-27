@@ -4,6 +4,7 @@ use myelin_core::{
     doc::Document,
     node::{InlineObject, Kind, NodeData, Pos},
 };
+use yrs::updates::decoder::Decode;
 
 const FROM_NEWER_VERSION: &[u8] = b"MYELIN\x02\x01\0\0";
 
@@ -526,7 +527,7 @@ async fn live_peers_exchange_edits_and_the_media_they_bring() {
     })
     .await;
 
-    let update = document_message(&changes.documents[0].bytes);
+    let update = document_message(&changes.documents[0].bytes, false);
     let (_, requests) = second.receive("note", &update).await.unwrap().unwrap();
     assert_eq!(requests.len(), 1);
     let (_, media) = first.receive("note", &requests[0]).await.unwrap().unwrap();
@@ -557,10 +558,10 @@ async fn a_live_peer_without_version_1_cannot_change_a_converted_note_or_the_rev
     seed(&engine, "old", "mcanvas", fixture_bytes("baseUpdate")).await;
     let old = read(&engine, "old").await;
 
-    let theirs = document_message(&fixture_bytes("localUpdate"));
+    let theirs = document_message(&fixture_bytes("localUpdate"), false);
     let (changes, _) = engine.receive("new", &theirs).await.unwrap().unwrap();
     assert!(changes.documents.is_empty());
-    let ours = document_message(&note(&["stray"]));
+    let ours = document_message(&note(&["stray"]), false);
     let (changes, _) = engine.receive("old", &ours).await.unwrap().unwrap();
     assert!(changes.documents.is_empty());
 
@@ -571,7 +572,7 @@ async fn a_live_peer_without_version_1_cannot_change_a_converted_note_or_the_rev
 }
 
 fn run() -> Arc<conversion::Conversion> {
-    Arc::new(conversion::Conversion::new(|_, _| {}))
+    Arc::new(conversion::Conversion::new(|| {}))
 }
 
 /// One text box, as Tauri stored it before version 1.
@@ -674,4 +675,109 @@ async fn a_cancelled_conversion_publishes_nothing() {
     assert_eq!(result.err().as_deref(), Some(conversion::CANCELLED));
     assert_eq!(state.lock().unwrap().files["canvas"], stored);
     assert_eq!(stored_file(&directory, "canvas.myelin"), before);
+}
+
+async fn convert(engine: &RepositoryEngine, server: &TestServer) {
+    engine
+        .cycle_converting(github_source(), &server.endpoints, Some(run()))
+        .await
+        .unwrap();
+}
+
+fn recovered(state: &Arc<Mutex<GitHubFixture>>) -> Vec<Vec<u8>> {
+    let remote = state.lock().unwrap();
+    let copies = remote.files.iter();
+    copies
+        .filter(|(id, _)| id.starts_with("conflict-"))
+        .map(|(_, bytes)| bytes.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn edits_an_old_device_made_after_the_conversion_become_a_note_of_their_own() {
+    let files = HashMap::from([("canvas".to_owned(), legacy_note())]);
+    let (state, server) = github(manifest_with("canvas", "mcanvas"), files).await;
+    let (first, second) = (TestDirectory::new(), TestDirectory::new());
+    let (one, two) = (first.engine(true), second.engine(true));
+    sync(&one, &server).await;
+    sync(&two, &server).await;
+    let edited = {
+        let doc = yrs::Doc::new();
+        let mut txn = doc.transact_mut();
+        let stored = stored_file(&second, "canvas.myelin");
+        txn.apply_update(yrs::Update::decode_v1(&stored).unwrap())
+            .unwrap();
+        let elements = txn.get_array("elements").unwrap();
+        let Some(Out::YMap(text)) = elements.get(&txn, 0) else {
+            panic!("no text box")
+        };
+        text.insert(&mut txn, "text", "late words");
+        txn.encode_state_as_update_v1(&yrs::StateVector::default())
+    };
+    send(&two, "canvas", edited).await.unwrap();
+    convert(&one, &server).await;
+    let published = state.lock().unwrap().files["canvas"].clone();
+
+    convert(&two, &server).await;
+
+    assert_eq!(state.lock().unwrap().files["canvas"], published);
+    assert_eq!(stored_file(&second, "canvas.myelin"), published);
+    let copies = recovered(&state);
+    assert_eq!(copies.len(), 1);
+    let text = myelin_core::extract::search_text(&v1(&copies[0]));
+    assert!(text.contains("late words"));
+    assert!(!pushes(&two, "canvas"));
+}
+
+/// Two devices with one version 1 note, which the first then replaces by an unrelated document, as
+/// when it restores a version that was converted separately.
+async fn replaced_note(edit_second: bool) -> (Arc<Mutex<GitHubFixture>>, TestDirectory) {
+    let files = HashMap::from([("canvas".to_owned(), note(&["before"]))]);
+    let (state, server) = github(manifest_with("canvas", "myelin"), files).await;
+    let (first, second) = (TestDirectory::new(), TestDirectory::new());
+    let (one, two) = (first.engine(true), second.engine(true));
+    sync(&one, &server).await;
+    sync(&two, &server).await;
+    one.operate(RepositoryOperation::WriteFile {
+        node: file("canvas", "myelin"),
+        bytes_base64: STANDARD.encode(note(&["restored"])),
+        replace: true,
+        overwrite_remote: true,
+    })
+    .await
+    .unwrap();
+    sync(&one, &server).await;
+    if edit_second {
+        edit(&two, "canvas", |doc| flag(doc, "mine")).await;
+    }
+    sync(&two, &server).await;
+    assert_eq!(labels(&read(&two, "canvas").await), ["restored"]);
+    assert_eq!(labels(&state.lock().unwrap().files["canvas"]), ["restored"]);
+    (state, second)
+}
+
+#[tokio::test]
+async fn a_note_replaced_elsewhere_is_followed_and_not_merged() {
+    let (state, _directory) = replaced_note(false).await;
+    assert!(recovered(&state).is_empty());
+}
+
+#[tokio::test]
+async fn edits_to_a_note_replaced_elsewhere_become_a_note_of_their_own() {
+    let (state, _directory) = replaced_note(true).await;
+    let copies = recovered(&state);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(labels(&copies[0]), ["before", "mine"]);
+}
+
+#[tokio::test]
+async fn a_live_peer_with_an_unrelated_document_does_not_double_the_note() {
+    let directory = TestDirectory::new();
+    let engine = directory.engine(false);
+    seed(&engine, "note", "myelin", note(&["ours"])).await;
+
+    let theirs = document_message(&note(&["theirs"]), true);
+    engine.receive("note", &theirs).await.unwrap().unwrap();
+
+    assert_eq!(labels(&read(&engine, "note").await), ["ours"]);
 }

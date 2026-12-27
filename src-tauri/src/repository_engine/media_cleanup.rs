@@ -1,6 +1,6 @@
 use super::{
     document,
-    store::{atomic_write, file_name},
+    store::{atomic_write, file_name, ORIGINALS},
     FileWrite, Store,
 };
 use crate::repository_bootstrap::reject_symlink;
@@ -41,6 +41,10 @@ fn referenced(root: &Path) -> Result<HashSet<String>, String> {
         Ok(())
     };
     list(&root.join("files"), "myelin")?;
+    let originals = root.join(ORIGINALS);
+    if originals.exists() {
+        list(&originals, "myelin")?;
+    }
     let updates = root.join(".native-updates");
     if updates.exists() {
         reject_symlink(&updates)?;

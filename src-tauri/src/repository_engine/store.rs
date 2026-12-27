@@ -43,7 +43,7 @@ pub(super) struct SyncState {
 }
 
 /// Where conversion puts the canvases it replaced.
-const ORIGINALS: &str = ".before-version-1";
+pub(super) const ORIGINALS: &str = ".before-version-1";
 
 /// Bump when `document::links` changes, so stored links are rebuilt on the next open.
 const LINK_INDEX_VERSION: u32 = 1;
@@ -669,46 +669,6 @@ impl Store {
             file.bytes = Some(STANDARD.encode(&extracted.document));
         }
         Ok(())
-    }
-
-    /// Documents big enough to hold inline media, with where each is stored.
-    pub fn documents_large_enough_for_media(&self) -> Result<Vec<(String, PathBuf)>, String> {
-        let mut documents = Vec::new();
-        for (id, node) in &self.manifest.nodes {
-            if node.is_file() && node.is_canvas() {
-                let path = self.root.join("files").join(file_name(node)?);
-                if fs::metadata(&path).is_ok_and(|file| file.len() as usize >= media::MIN_BYTES) {
-                    documents.push((id.clone(), path));
-                }
-            }
-        }
-        Ok(documents)
-    }
-
-    /// Rewrites a document stored with inline media and queues it for upload. Returns the size of the
-    /// complete document, which is what a sync has to hold in memory to upload it.
-    pub fn extract_document_media(&mut self, id: &str) -> Result<usize, String> {
-        let Some(node) = self
-            .manifest
-            .node(id)
-            .filter(|node| node.is_canvas())
-            .cloned()
-        else {
-            return Ok(0);
-        };
-        let name = file_name(&node)?;
-        let path = self.root.join("files").join(&name);
-        reject_symlink(&path)?;
-        if !fs::read(path).is_ok_and(|stored| media::has_inline_media(&stored)) {
-            return Ok(0);
-        }
-        let bytes = self.read_file(&node)?;
-        self.queue("push-note", Some(id), json!({}));
-        self.commit(vec![FileWrite {
-            name,
-            bytes: Some(STANDARD.encode(&bytes)),
-        }])?;
-        Ok(bytes.len())
     }
 
     pub fn doc(&mut self, id: &str) -> Result<&Canvas, String> {

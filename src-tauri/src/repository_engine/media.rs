@@ -85,14 +85,6 @@ pub(super) fn references(update: &[u8]) -> Result<Vec<String>, Error> {
     Ok(found)
 }
 
-/// Whether `extract` would change this update, without hashing anything.
-pub(super) fn has_inline_media(update: &[u8]) -> bool {
-    update.len() >= MIN_BYTES
-        && !has_canvas_header(update)
-        && rewrite(update, |bytes| (bytes.len() >= MIN_BYTES).then(Vec::new))
-            .is_ok_and(|document| matches!(document, Cow::Owned(_)))
-}
-
 /// A hidden node for a media file. Its fixed timestamps keep the sidecar identical on every device,
 /// so two devices adding the same bytes never conflict.
 pub(super) fn node(hash: &str, byte_length: usize) -> Node {
@@ -281,8 +273,6 @@ mod tests {
         assert_eq!(media.len(), 1);
         assert_eq!(extracted.media.len(), 2);
         assert!(extracted.document.len() < original.len() - 2048);
-        assert!(!has_inline_media(&extracted.document));
-        assert!(has_inline_media(&original));
 
         let restored = inline(&extracted.document, |hash| media.get(hash).cloned());
         assert_eq!(restored.as_ref(), original.as_slice());

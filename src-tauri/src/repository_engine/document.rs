@@ -1,6 +1,7 @@
 use crate::repository_metadata::{Node, CANVAS_FILE_TYPE};
 use myelin_core::{doc::Document, extract};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -16,6 +17,8 @@ pub(crate) const FORMAT_MISMATCH: &str =
     "This note is stored in another format than this change to it";
 pub(crate) const FORMAT_UNKNOWN: &str =
     "This note was written by a newer version of Myelin, or its file is damaged";
+/// Merging such documents would show everything twice, as when each was converted on its own.
+pub(crate) const OTHER_HISTORY: &str = "This note was replaced by one that does not continue it";
 pub(crate) const FILE_MISSING: &str = "This note's file is missing from this device";
 
 /// Every version 1 payload carries the version 1 header, single updates included, so it can never
@@ -42,8 +45,11 @@ pub(crate) fn load_v1(bytes: &[u8]) -> Result<Document, String> {
     contained(|| Document::load(bytes))
 }
 
+/// A new note. Its layer is what tells `same_history` that every later copy began here.
 pub(super) fn empty_v1() -> Canvas {
-    Canvas::V1(Box::new(Document::new()))
+    let mut doc = Document::new();
+    doc.add_layer();
+    Canvas::V1(Box::new(doc))
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Canvas, String> {
@@ -149,12 +155,38 @@ pub(super) fn diff(canvas: &Canvas, vector: Option<&[u8]>) -> Result<(Vec<u8>, V
     ))
 }
 
+/// Whether both began as one document, so that merging them keeps one copy of what they share.
+/// Legacy documents always did: nothing but conversion makes a second one of the same note.
+pub(super) fn same_history(a: &Canvas, b: &Canvas) -> bool {
+    let clients = |canvas: &Canvas| match canvas {
+        Canvas::Legacy(_) => None,
+        Canvas::V1(doc) => StateVector::decode_v1(&doc.state_vector())
+            .ok()
+            .map(|state| {
+                state
+                    .iter()
+                    .map(|(client, _)| *client)
+                    .collect::<HashSet<_>>()
+            }),
+    };
+    match (clients(a), clients(b)) {
+        (Some(a), Some(b)) => a.is_empty() || b.is_empty() || !a.is_disjoint(&b),
+        _ => true,
+    }
+}
+
 /// Either side may be empty, meaning there is no such file yet.
 pub(super) fn merge(remote: &[u8], local: &[u8]) -> Result<Canvas, String> {
     if remote.is_empty() {
         return decode(local);
     }
     let mut canvas = decode(remote)?;
+    if has_canvas_header(remote)
+        && has_canvas_header(local)
+        && !same_history(&canvas, &decode(local)?)
+    {
+        return Err(OTHER_HISTORY.into());
+    }
     apply(&mut canvas, local)?;
     Ok(canvas)
 }
