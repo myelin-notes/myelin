@@ -85,6 +85,20 @@ pub(super) fn convert(
     .unwrap_or(Err(FAILED))
 }
 
+/// `convert` for a document this app has just built from another program's file, which therefore
+/// has no original to compare the result with. `None` when it cannot be stored.
+pub(super) fn convert_import(document: &[u8]) -> Option<Converted> {
+    let convert = || {
+        let legacy = Legacy::open(Some(document), &[] as &[Vec<u8>]).ok()?;
+        let converted = migrate::convert(&legacy, &MediaReader(|_: &str| None)).ok()?;
+        Some(Converted {
+            bytes: converted.bytes,
+            media: converted.media,
+        })
+    };
+    with_large_stack(convert).ok()?
+}
+
 /// One run over a library, which its caller can follow and cancel.
 pub(super) struct Conversion {
     cancelled: AtomicBool,

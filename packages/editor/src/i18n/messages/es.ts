@@ -169,6 +169,7 @@ const es: typeof en = {
       grid: 'Cuadrícula',
     },
     fileTypes: {
+      myelin: 'Lienzo',
       mcanvas: 'Lienzo',
     },
     createNew: {

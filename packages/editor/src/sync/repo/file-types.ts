@@ -172,6 +172,7 @@ export const VideoFileTypes = fileTypesForCategory('video');
 export const ImportableFileTypes = FileTypes.filter(isImportableFileType);
 
 const FILE_TYPE_SET = new Set<string>(FileTypes);
+const CANVAS_FILE_TYPES = new Set<string>(fileTypesForCategory('canvas'));
 
 export function isSupportedFileType(value: string): value is FileType {
   return FILE_TYPE_SET.has(value);
@@ -187,8 +188,9 @@ export function getFileTypeDescriptor(fileType: FileType): FileTypeDescriptor {
   return descriptor;
 }
 
-export function isCanvasFileType(fileType: FileType): boolean {
-  return getFileTypeDescriptor(fileType).category === 'canvas';
+/** Safe for types without a descriptor, such as the `media` files that canvases refer to. */
+export function isCanvasFileType(fileType: string): boolean {
+  return CANVAS_FILE_TYPES.has(fileType);
 }
 
 export function isImageFileType(fileType: FileType): boolean {

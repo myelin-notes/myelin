@@ -166,6 +166,7 @@ const tr: typeof en = {
       grid: 'Izgara',
     },
     fileTypes: {
+      myelin: 'Tuval',
       mcanvas: 'Tuval',
     },
     createNew: {

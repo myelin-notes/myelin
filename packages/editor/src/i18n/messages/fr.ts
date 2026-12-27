@@ -171,6 +171,7 @@ const fr: typeof en = {
       grid: 'Grille',
     },
     fileTypes: {
+      myelin: 'Canevas',
       mcanvas: 'Canevas',
     },
     createNew: {

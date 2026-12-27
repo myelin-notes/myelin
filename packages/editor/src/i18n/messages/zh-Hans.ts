@@ -159,6 +159,7 @@ const zhHans: typeof en = {
       grid: '网格',
     },
     fileTypes: {
+      myelin: '画布',
       mcanvas: '画布',
     },
     createNew: {

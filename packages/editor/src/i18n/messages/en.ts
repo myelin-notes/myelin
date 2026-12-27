@@ -165,6 +165,7 @@ const en = {
       grid: 'Grid',
     },
     fileTypes: {
+      myelin: 'Canvas',
       mcanvas: 'Canvas',
     },
     createNew: {

@@ -2578,7 +2578,6 @@ async fn onenote_import_persists_canvas_content_and_unique_titles_without_js() {
     use crate::onenote_import::{
         ImportedElement, ImportedNotebook, ImportedPage, ImportedSection, ImportedStroke,
     };
-    use yrs::types::ToJson;
 
     let directory = TestDirectory::new();
     let engine = directory.engine(true);
@@ -2701,84 +2700,44 @@ async fn onenote_import_persists_canvas_content_and_unique_titles_without_js() {
     let nodes = manifest["nodes"].as_object().unwrap();
     let mut names = nodes
         .values()
-        .filter(|node| node["type"] == "file")
+        .filter(|node| node["fileType"] == "myelin")
         .map(|node| node["name"].as_str().unwrap())
         .collect::<Vec<_>>();
     names.sort();
     assert_eq!(names, vec!["Page", "Page 1", "Untitled 3"]);
     assert!(nodes
         .values()
-        .filter(|node| node["type"] == "file")
+        .filter(|node| node["fileType"] == "myelin")
         .all(|node| node["parentId"] == result["rootFolderId"]));
     let id = nodes.values().find(|node| node["name"] == "Page").unwrap()["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let doc = reopened.doc(&id).unwrap();
-    let txn = doc.transact();
-    let elements = txn.get_array("elements").unwrap();
-    assert_eq!(elements.len(&txn), 5);
-    let maps = elements
-        .iter(&txn)
-        .map(|value| match value {
-            Out::YMap(map) => map,
-            _ => panic!("element must be a Y.Map"),
-        })
-        .collect::<Vec<_>>();
-    let text = maps[0].to_json(&txn);
-    assert_eq!(text, Any::from_json(&json!({
-        "type": 1, "uuid": maps[0].get(&txn, "uuid").unwrap().to_json(&txn),
-        "offsetX": 170, "offsetY": 100, "scaleX": 1, "scaleY": 1,
-        "text": "Hello", "color": "#123456", "fontSize": 16, "fontFamily": "sans-serif", "boxWidth": 400, "boxHeight": 0
-    }).to_string()).unwrap());
-    assert_eq!(
-        maps[1].get(&txn, "points"),
-        Some(Out::Any(Any::from(vec![
-            161.0, 82.0, 0.0, 163.0, 84.0, 0.0
-        ])))
-    );
-    assert_eq!(
-        maps[1].get(&txn, "hasPressure"),
-        Some(Out::Any(Any::Bool(false)))
-    );
-    assert_eq!(maps[1].get(&txn, "simulatePressure"), None);
-    assert_eq!(
-        maps[3].get(&txn, "simulatePressure"),
-        Some(Out::Any(Any::Bool(false)))
-    );
-    assert_eq!(
-        maps[3].get(&txn, "color"),
-        Some(Out::Any(Any::from("rgba(255,255,0,0.3)")))
-    );
-    assert_eq!(
-        maps[4].get(&txn, "color"),
-        Some(Out::Any(Any::from("#000000")))
-    );
-    assert_eq!(
-        maps[2].get(&txn, "imageData"),
-        Some(Out::Any(Any::Buffer(png.into())))
-    );
-    for (key, expected) in [
-        ("naturalWidth", 2.0),
-        ("naturalHeight", 1.0),
-        ("scaleX", 5.0),
-        ("scaleY", 1.0),
-        ("offsetX", 165.0),
-        ("offsetY", 86.0),
-        ("cropW", 2.0),
-        ("cropH", 1.0),
-    ] {
-        assert_eq!(
-            maps[2].get(&txn, key),
-            Some(Out::Any(Any::Number(expected)))
-        );
-    }
-    drop(txn);
+    let document::Canvas::V1(doc) = reopened.doc(&id).unwrap() else {
+        panic!("not a version 1 canvas")
+    };
+    assert!(myelin_core::extract::search_text(doc).contains("Hello"));
+    let strokes: usize = doc
+        .layers()
+        .iter()
+        .map(|layer| layer.strokes() as usize)
+        .sum();
+    assert_eq!(strokes, 3);
+    let images: Vec<_> = doc
+        .layers()
+        .iter()
+        .flat_map(|layer| doc.blocks(layer.id))
+        .filter(|block| matches!(block.kind, myelin_core::block::BlockKind::Image(_)))
+        .map(|block| block.rect)
+        .collect();
+    assert_eq!(images, [[165.0, 86.0, 10.0, 1.0]]);
+    let png_hash = super::media::hash(&png);
+    assert_eq!(reopened.read_media(&png_hash), Some(png));
     assert_eq!(
         reopened
             .outbox
             .iter()
-            .filter(|op| op["kind"] == "push-note")
+            .filter(|op| op["kind"] == "push-note" && op["nodeId"] != png_hash.as_str())
             .count(),
         3
     );

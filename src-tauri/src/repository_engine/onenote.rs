@@ -1,6 +1,6 @@
-use super::{document, store, Changes, Store};
+use super::{conversion, document, store, Changes, Store};
 use crate::onenote_import::{ImportedElement, ImportedNotebook, ImportedPage};
-use crate::repository_metadata::{Node, NodeKind};
+use crate::repository_metadata::{Node, NodeKind, CANVAS_FILE_TYPE};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tauri::ipc::Channel;
@@ -36,6 +36,7 @@ fn image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
         .ok()
 }
 
+/// The page as a canvas from before version 1, which conversion knows how to store.
 fn page_document(page: ImportedPage) -> Doc {
     let doc = Doc::new();
     let elements = doc.get_or_insert_array("elements");
@@ -146,7 +147,7 @@ fn add_node(
         } else {
             NodeKind::Folder
         },
-        file_type: file.then(|| "mcanvas".into()),
+        file_type: file.then(|| CANVAS_FILE_TYPE.into()),
         parent_id,
         tags: Vec::new(),
         created_at: now.into(),
@@ -193,6 +194,7 @@ pub(super) fn import(
     let mut folders = HashMap::new();
     let mut written = Vec::new();
     let mut imported = 0;
+    let mut skipped = 0;
     for section in notebook.sections {
         let mut parent = root_id.clone();
         if !flat {
@@ -239,7 +241,14 @@ pub(super) fn import(
                 name = format!("{title} {suffix}");
                 suffix += 1;
             }
-            let doc = page_document(page);
+            let doc = document::Canvas::Legacy(page_document(page));
+            let Some(converted) = conversion::convert_import(&document::bytes(&doc)) else {
+                skipped += 1;
+                continue;
+            };
+            for (hash, bytes) in &converted.media {
+                state.stage_media(hash, bytes)?;
+            }
             let id = add_node(state, name, Some(parent.clone()), true, &mut changes);
             // Skips the journal, which would base64 the whole notebook into one JSON file and write
             // it twice. These IDs are new, so a file is unreachable until the commit below adds its
@@ -248,9 +257,7 @@ pub(super) fn import(
                 .root
                 .join("files")
                 .join(store::file_name(&state.manifest.nodes[&id])?);
-            if let Err(error) =
-                store::atomic_write(&path, &document::bytes(&document::Canvas::Legacy(doc)))
-            {
+            if let Err(error) = store::atomic_write(&path, &converted.bytes) {
                 for path in written {
                     let _ = std::fs::remove_file(path);
                 }
@@ -267,7 +274,7 @@ pub(super) fn import(
     }
     state.commit(Vec::new())?;
     Ok((
-        json!({"rootFolderId": root_id, "pagesImported": imported, "skippedPages": 0}),
+        json!({"rootFolderId": root_id, "pagesImported": imported, "skippedPages": skipped}),
         changes,
     ))
 }

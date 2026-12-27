@@ -202,6 +202,8 @@ function nativeBoundary() {
           revision: 'file-revision',
         };
       }
+      case 'paths':
+        return {};
       case 'delete-file':
         files.delete(op.nodeId as string);
         return null;
@@ -324,6 +326,28 @@ it('uses native factories, imports bytes before publishing a batch, and replays 
   ).toBe(true);
   await repository.dispose();
   expect(listeners.size).toBe(0);
+});
+
+it('indexes the notes of a library that also holds media', async () => {
+  const { manifest } = nativeBoundary();
+  const file = { type: 'file', parentId: null, tags: [], name: '' };
+  Object.assign(manifest().nodes, {
+    note: { ...file, id: 'note', fileType: 'myelin' },
+    media: {
+      ...file,
+      id: 'media',
+      fileType: 'media',
+      system: { kind: 'media' },
+    },
+  });
+  const repository = createRepository({ kind: 'local' }) as NativeRepository;
+
+  await repository.listNoteIndexItems();
+
+  expect(vi.mocked(invoke)).toHaveBeenLastCalledWith('repository_operation', {
+    handle: 'native-handle',
+    operation: { kind: 'paths', nodeIds: ['note'] },
+  });
 });
 
 it('reports diagnostics from a sync that finishes while the repository is being released', async () => {
