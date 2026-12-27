@@ -12,7 +12,7 @@ fn framed(update: Vec<u8>) -> Vec<u8> {
     [Document::FORMAT.as_slice(), &update].concat()
 }
 
-fn v1(bytes: &[u8]) -> Document {
+pub(super) fn v1(bytes: &[u8]) -> Document {
     Document::load(bytes).unwrap()
 }
 
@@ -40,18 +40,18 @@ fn add_picture(doc: &mut Document, bytes: &[u8]) {
         .unwrap();
 }
 
-fn flag(doc: &mut Document, label: &str) {
+pub(super) fn flag(doc: &mut Document, label: &str) {
     add_flag(doc, label);
 }
 
-fn labels(bytes: &[u8]) -> Vec<String> {
+pub(super) fn labels(bytes: &[u8]) -> Vec<String> {
     let doc = v1(bytes);
     let mut labels: Vec<_> = doc.flag_blocks().map(|flag| flag.2.to_owned()).collect();
     labels.sort();
     labels
 }
 
-fn note(labels: &[&str]) -> Vec<u8> {
+pub(super) fn note(labels: &[&str]) -> Vec<u8> {
     let mut doc = Document::new();
     for label in labels {
         add_flag(&mut doc, label);
@@ -59,7 +59,7 @@ fn note(labels: &[&str]) -> Vec<u8> {
     doc.encode()
 }
 
-async fn open(engine: &RepositoryEngine, id: &str) -> Result<Document, String> {
+pub(super) async fn open(engine: &RepositoryEngine, id: &str) -> Result<Document, String> {
     let (opened, _) = engine
         .operate(RepositoryOperation::Document {
             node_id: id.into(),
@@ -89,7 +89,11 @@ async fn send(
 }
 
 /// One edit made by an open editor.
-async fn edit(engine: &RepositoryEngine, id: &str, change: impl FnOnce(&mut Document)) -> Changes {
+pub(super) async fn edit(
+    engine: &RepositoryEngine,
+    id: &str,
+    change: impl FnOnce(&mut Document),
+) -> Changes {
     let mut doc = open(engine, id).await.unwrap();
     let before = doc.state_vector();
     change(&mut doc);
@@ -99,7 +103,7 @@ async fn edit(engine: &RepositoryEngine, id: &str, change: impl FnOnce(&mut Docu
     changes
 }
 
-async fn sync(engine: &RepositoryEngine, server: &TestServer) -> Changes {
+pub(super) async fn sync(engine: &RepositoryEngine, server: &TestServer) -> Changes {
     engine
         .cycle(github_source(), &server.endpoints)
         .await
@@ -571,12 +575,12 @@ async fn a_live_peer_without_version_1_cannot_change_a_converted_note_or_the_rev
     assert!(engine.receive("new", b"\x02{}").await.unwrap().is_none());
 }
 
-fn run() -> Arc<conversion::Conversion> {
+pub(super) fn run() -> Arc<conversion::Conversion> {
     Arc::new(conversion::Conversion::new(|| {}))
 }
 
 /// One text box, as Tauri stored it before version 1.
-fn legacy_note() -> Vec<u8> {
+pub(super) fn legacy_note() -> Vec<u8> {
     let doc = yrs::Doc::with_client_id(1);
     let elements = doc.get_or_insert_array("elements");
     let fields = yrs::Any::from_json(
@@ -677,7 +681,7 @@ async fn a_cancelled_conversion_publishes_nothing() {
     assert_eq!(stored_file(&directory, "canvas.myelin"), before);
 }
 
-async fn convert(engine: &RepositoryEngine, server: &TestServer) {
+pub(super) async fn convert(engine: &RepositoryEngine, server: &TestServer) {
     engine
         .cycle_converting(github_source(), &server.endpoints, Some(run()))
         .await

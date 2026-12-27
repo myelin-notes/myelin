@@ -6,6 +6,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use yrs::{Any, Array, GetString, Map, Out, ReadTxn, Text, Transact};
 
 mod canvas_v1;
+mod native_sync;
 
 struct TestDirectory(PathBuf);
 impl TestDirectory {
