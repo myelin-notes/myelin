@@ -4,6 +4,7 @@ use myelin_core::{
     doc::Document,
     node::{InlineObject, Kind, NodeData, Pos},
 };
+use std::sync::atomic::AtomicUsize;
 use yrs::updates::decoder::Decode;
 
 const FROM_NEWER_VERSION: &[u8] = b"MYELIN\x02\x01\0\0";
@@ -826,4 +827,78 @@ async fn the_native_app_and_this_one_take_turns_on_a_converted_note() {
     assert!(text(&saved).contains("old words"));
     let native_note = open(&engine, &created.id).await.unwrap();
     assert_eq!(labels(&native_note.encode()), ["native only"]);
+}
+
+#[tokio::test]
+async fn another_device_finishes_a_conversion_that_stopped_half_uploaded_to_google_drive() {
+    let mut library = manifest_with("canvas", "mcanvas");
+    library["nodes"]["other"] = node("other", "mcanvas");
+    let mut remote = DriveFixture::new();
+    remote.set_manifest(&library);
+    remote.files.retain(|file| file.id != "canvas-entry");
+    for id in ["canvas", "other"] {
+        remote.files.push(DriveFile {
+            id: format!("{id}-entry"),
+            parent: "files-folder".into(),
+            name: format!("{id}.myelin"),
+            revision: format!("{id}-r1"),
+            app_properties: HashMap::new(),
+            bytes: legacy_note(),
+        });
+    }
+    let state = Arc::new(Mutex::new(remote));
+    let (drive, uploads) = (state.clone(), Arc::new(AtomicUsize::new(usize::MAX)));
+    let left = uploads.clone();
+    let server = TestServer::new(move |request| {
+        if request.method == "PATCH" && left.fetch_sub(1, Ordering::SeqCst) == 0 {
+            return (500, b"interrupted upload".to_vec());
+        }
+        drive.lock().unwrap().handle(request)
+    })
+    .await;
+    let note = |id: &str| {
+        let remote = state.lock().unwrap();
+        let file = remote
+            .files
+            .iter()
+            .find(|file| file.id == format!("{id}-entry"));
+        file.unwrap().bytes.clone()
+    };
+    let (first, second) = (TestDirectory::new(), TestDirectory::new());
+    let (one, two) = (first.engine(true), second.engine(true));
+    for engine in [&one, &two] {
+        engine
+            .cycle(drive_source(), &server.endpoints)
+            .await
+            .unwrap();
+    }
+
+    uploads.store(1, Ordering::SeqCst);
+    let interrupted = one
+        .cycle_converting(drive_source(), &server.endpoints, Some(run()))
+        .await;
+    assert!(interrupted.is_err());
+    uploads.store(usize::MAX, Ordering::SeqCst);
+    let is_v1 = |id: &str| Document::load(&note(id)).is_ok();
+    let done = if is_v1("canvas") { "canvas" } else { "other" };
+    assert!(is_v1("canvas") != is_v1("other"));
+    let published = note(done);
+
+    two.cycle_converting(drive_source(), &server.endpoints, Some(run()))
+        .await
+        .unwrap();
+    assert_eq!(note(done), published);
+    one.cycle_converting(drive_source(), &server.endpoints, Some(run()))
+        .await
+        .unwrap();
+    for id in ["canvas", "other"] {
+        v1(&note(id));
+        for device in [&first, &second] {
+            assert_eq!(stored_file(device, &format!("{id}.myelin")), note(id));
+        }
+        assert_eq!(
+            state.lock().unwrap().manifest()["nodes"][id]["fileType"],
+            "myelin"
+        );
+    }
 }
