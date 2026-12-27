@@ -38,53 +38,90 @@ impl Outline {
     }
 
     // Every polygon turns the same way, so overlaps add up under the nonzero rule and never cancel into
-    // a hole. A step whose inner edge runs backwards would turn the other way, so it is a capsule of its own.
+    // a hole. Where the line bends tighter than its own width, the inner edge would run backwards and turn
+    // the other way. It waits at its last point instead, while the disc of the pen covers that point. Closer to
+    // the centre than half the radius, what the polygon leaves out would show.
     fn run(&mut self, run: &[Sample], tolerance: f32) {
         let knots = knots(run, tolerance);
-        let last = knots.len() - 1;
-        let mut start = 0;
-        for i in 0..last {
-            let (a, b) = (&knots[i], &knots[i + 1]);
-            let folds = [1.0, -1.0]
-                .iter()
-                .any(|&s| dot(sub(b.side(s), a.side(s)), sub(b.at, a.at)) < 0.0);
+        let mut edges = [-1.0, 1.0].map(|sign| vec![knots[0].side(sign)]);
+        let mut head = knots.first().copied();
+        let mut waiting = false;
+        for step in knots.windows(2) {
+            let (a, b) = (&step[0], &step[1]);
+            let way = unit(sub(b.at, a.at), b.tangent);
+            let sides = [-1.0, 1.0].map(|sign| b.side(sign));
+            let [right, left] = [0, 1].map(|i| edges[i][edges[i].len() - 1]);
+            let waits = [(0, right), (1, left)].map(|(i, end)| dot(sub(sides[i], end), way) < 0.0);
+            let next = [
+                if waits[0] { right } else { sides[0] },
+                if waits[1] { left } else { sides[1] },
+            ];
+            let covered = |end: V| {
+                let reach = length(sub(end, b.at));
+                reach <= b.r + tolerance && reach >= b.r * 0.5
+            };
             // A line that turns straight back swaps its sides.
-            if folds || dot(a.tangent, b.tangent) <= 0.0 {
-                self.strip(&knots[start..=i], start == 0, false, tolerance);
-                self.strip(
-                    &[*a, *b].map(|k| Knot {
-                        tangent: unit(sub(b.at, a.at), k.tangent),
-                        ..k
-                    }),
-                    true,
-                    true,
-                    tolerance,
-                );
-                start = i + 1;
+            let breaks = dot(a.tangent, b.tangent) <= 0.0
+                || waits[0] && (waits[1] || !covered(right))
+                || waits[1] && !covered(left)
+                || cross(sub(next[0], right), sub(next[1], right)) < 0.0
+                || cross(sub(next[1], right), sub(left, right)) < 0.0;
+            if breaks {
+                self.polygon(&edges, head, Some(a), tolerance);
+                let turned = Knot { tangent: way, ..*a };
+                edges = [-1.0, 1.0]
+                    .map(|sign| vec![turned.side(sign), Knot { tangent: way, ..*b }.side(sign)]);
+                head = Some(turned);
+                waiting = false;
+                continue;
             }
+            for i in 0..2 {
+                if waits[1 - i] {
+                    bend(&mut edges[i], a, b, [-1.0, 1.0][i], tolerance);
+                }
+                if !waits[i] {
+                    edges[i].push(sides[i]);
+                }
+            }
+            waiting = waits[0] || waits[1];
         }
-        self.strip(&knots[start..], start == 0, true, tolerance);
+        let last = &knots[knots.len() - 1];
+        if waiting {
+            self.polygon(&edges, head, None, tolerance);
+            self.capsule(last, last, tolerance);
+        } else {
+            self.polygon(&edges, head, Some(last), tolerance);
+        }
     }
 
-    fn strip(&mut self, knots: &[Knot], head: bool, tail: bool, tolerance: f32) {
-        let (Some(first), Some(last)) = (knots.first(), knots.last()) else {
-            return;
-        };
-        if knots.len() == 1 && !(head || tail) {
+    fn capsule(&mut self, a: &Knot, b: &Knot, tolerance: f32) {
+        let [a, b] = [a, b].map(|k| Knot {
+            tangent: unit(sub(b.at, a.at), k.tangent),
+            ..*k
+        });
+        let edges = [-1.0, 1.0].map(|sign| vec![a.side(sign), b.side(sign)]);
+        self.polygon(&edges, Some(a), Some(&b), tolerance);
+    }
+
+    fn polygon(
+        &mut self,
+        edges: &[Vec<V>; 2],
+        head: Option<Knot>,
+        tail: Option<&Knot>,
+        tolerance: f32,
+    ) {
+        if edges[0].len() + edges[1].len() < 3 && head.is_none() && tail.is_none() {
             return;
         }
         self.starts.push(self.points.len() as u32 / 2);
-        for k in knots {
-            self.points.extend(k.side(-1.0));
+        let [there, back] = edges.each_ref().map(|edge| simplified(edge, tolerance));
+        self.points.extend(there.iter().flatten());
+        if let Some(tail) = tail {
+            self.cap(tail, -1.0, tolerance);
         }
-        if tail {
-            self.cap(last, -1.0, tolerance);
-        }
-        for k in knots.iter().rev() {
-            self.points.extend(k.side(1.0));
-        }
-        if head {
-            self.cap(first, 1.0, tolerance);
+        self.points.extend(back.iter().rev().flatten());
+        if let Some(head) = head {
+            self.cap(&head, 1.0, tolerance);
         }
     }
 
@@ -100,6 +137,45 @@ impl Outline {
                 k.at[1] + (ny * cos + ty * sin) * k.r,
             ]);
         }
+    }
+}
+
+/// `line` without the points that lie within `tolerance` of the chord drawn past them.
+fn simplified(line: &[V], tolerance: f32) -> Vec<V> {
+    let mut kept = vec![line[0]];
+    let mut from = 0;
+    for to in 2..line.len() {
+        let (a, chord) = (line[from], sub(line[to], line[from]));
+        let along = dot(chord, chord);
+        let strays = |p: &V| {
+            let t = if along > 0.0 {
+                (dot(sub(*p, a), chord) / along).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            length(sub(*p, add(a, chord.map(|v| v * t)))) > tolerance
+        };
+        // Long flat stretches are cut as well, which keeps this linear.
+        if to - from > 24 || line[from + 1..to].iter().any(strays) {
+            from = to - 1;
+            kept.push(line[from]);
+        }
+    }
+    if line.len() > 1 {
+        kept.push(line[line.len() - 1]);
+    }
+    kept
+}
+
+/// Rounds the outer edge of a turn from `a` to `b`, which a straight step would cut.
+fn bend(edge: &mut Vec<V>, a: &Knot, b: &Knot, sign: f32, tolerance: f32) {
+    let turn = cross(a.tangent, b.tangent).atan2(dot(a.tangent, b.tangent));
+    let steps = (turn.abs() / arc_step(b.r, tolerance)).ceil() as u32;
+    for i in 0..steps {
+        let (sin, cos) = (turn * i as f32 / steps as f32).sin_cos();
+        let [x, y] = a.tangent;
+        let tangent = [x * cos - y * sin, x * sin + y * cos];
+        edge.push(Knot { tangent, ..*b }.side(sign));
     }
 }
 
@@ -210,6 +286,10 @@ fn dot(a: V, b: V) -> f32 {
     a[0] * b[0] + a[1] * b[1]
 }
 
+fn cross(a: V, b: V) -> f32 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
 fn length(v: V) -> f32 {
     v[0].hypot(v[1])
 }
@@ -251,7 +331,7 @@ mod tests {
 
     /// Fills exactly what core says the stroke covers, up to `slack` at the edge.
     fn check(width: f32, dashed: bool, path: impl Fn(f32) -> V) {
-        let slack = 0.6;
+        let slack = 0.3;
         let pen = Pen {
             width,
             pressure: true,
@@ -296,6 +376,14 @@ mod tests {
                 });
                 check(width, dashed, |t| [100.0 * (t * 30.0).sin(), t * 60.0]);
                 check(width, dashed, |t| [150.0 * (0.5 - (t - 0.5).abs()), 0.0]);
+                // Handwriting: cusps and loops tighter than the pen is wide.
+                check(width, dashed, |t| {
+                    let t = t * 40.0;
+                    [
+                        t * 3.0 + 6.0 * (t * 1.7).sin(),
+                        9.0 * (t + 0.6 * (t * 0.31).sin()).cos(),
+                    ]
+                });
             }
         }
     }

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cwd = path.join(root, 'src-tauri');
+const targetDir = path.resolve(cwd, process.env.CARGO_TARGET_DIR ?? 'target');
 const target = 'wasm32-unknown-unknown';
 const cargo = (...args) =>
   execFileSync('cargo', [...args], { cwd, stdio: 'inherit' });
@@ -20,6 +21,6 @@ cargo(
   '--bin',
   'canvas-bindgen',
   '--',
-  path.join('target', target, 'canvas-wasm', 'canvas_wasm.wasm'),
+  path.join(targetDir, target, 'canvas-wasm', 'canvas_wasm.wasm'),
   path.join(root, 'packages/editor/src/canvas-core/generated'),
 );
