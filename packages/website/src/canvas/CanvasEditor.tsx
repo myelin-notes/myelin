@@ -28,7 +28,6 @@ import { PageFrameDomLayer } from '@myelin/editor/page-frame/dom-layer';
 import { startDrawableCanvasAnimationLoop } from '@myelin/editor/render-loop';
 import { TOOL_ACTIONS } from '@myelin/editor/tools/tool-keybinds';
 import { UserPrefs } from '@myelin/editor/user-prefs';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
 import { CanvasToolbar } from '@/components/canvas-toolbar';
 import { SelectionToolbar } from '@/components/selection-toolbar';
 import { SiteCopyProvider } from '@/content/copy-context';
@@ -36,8 +35,9 @@ import { useToolState } from '@/hooks/use-tool-state';
 import { CustomColorsProvider } from '@/lib/custom-colors';
 import type { Locale } from '@/lib/locale';
 import {
-  persistTryCanvas,
+  openTryCanvas,
   persistTryCanvasView,
+  type TryCanvas,
 } from '@/lib/try-canvas-storage';
 import { initWebPlatform } from '@/lib/web-platform';
 
@@ -249,7 +249,7 @@ function handleShapeEnter(canvas: DrawableCanvas, event: KeyboardEvent): void {
 
 /**
  * The try-it page: the real Myelin canvas engine with the app's tool rail, on
- * a Y.Doc kept in IndexedDB.
+ * a canvas kept in IndexedDB.
  */
 export default function CanvasEditor({ locale }: { locale: Locale }) {
   // The locale is pinned from the URL: the site prerenders one page per
@@ -278,6 +278,7 @@ function CanvasEditorInner() {
     null,
   );
   const [insertOpen, setInsertOpen] = useState(false);
+  const [saved, setSaved] = useState<TryCanvas | null>(null);
   const strings = useMessages();
 
   const { canvasTools, setSelectedToolIndex, hideOptions } = toolState;
@@ -287,18 +288,37 @@ function CanvasEditorInner() {
   }, [canvas, strings]);
 
   useEffect(() => {
+    initWebPlatform();
+    let opened: TryCanvas | null = null;
+    let left = false;
+    openTryCanvas().then(
+      (canvas) => {
+        if (left) {
+          canvas.close();
+          return;
+        }
+        opened = canvas;
+        setSaved(canvas);
+      },
+      (error) => console.error('Could not open the try-it canvas', error),
+    );
+    return () => {
+      left = true;
+      setSaved(null);
+      opened?.close();
+    };
+  }, []);
+
+  useEffect(() => {
     const fg = fgRef.current;
     const bg = bgRef.current;
     const overlay = overlayRef.current;
     const domHost = domHostRef.current;
-    if (!fg || !bg || !overlay || !domHost) {
+    if (!saved || !fg || !bg || !overlay || !domHost) {
       return;
     }
 
-    initWebPlatform();
-    const ydoc = new YDocManager();
-    const stopPersisting = persistTryCanvas(ydoc.doc);
-    const canvas = new DrawableCanvas(fg, ydoc, canvasTools);
+    const canvas = new DrawableCanvas(fg, saved.document, canvasTools);
     const stopPersistingView = persistTryCanvasView(canvas.viewport);
     canvas.setBackgroundCanvas(bg);
     canvas.setOverlayCanvas(overlay);
@@ -331,14 +351,13 @@ function CanvasEditorInner() {
       unbindClipboard();
       unbindFileDrop();
       stopLoop();
-      stopPersisting();
       stopPersistingView();
       canvas.destroy();
       drawableCanvasRef.current = null;
       setCanvas(null);
       setEditingElement(null);
     };
-  }, [canvasTools, setSelectedToolIndex, hideOptions]);
+  }, [saved, canvasTools, setSelectedToolIndex, hideOptions]);
 
   return (
     <div

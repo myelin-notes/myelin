@@ -1,12 +1,23 @@
-import * as Y from 'yjs';
+import {
+  CanvasDocument,
+  loadCanvasCore,
+  type MediaSource,
+  mediaDigest,
+} from '@myelin/editor/canvas-core';
 import type { CanvasViewport } from '@myelin/editor/canvas-viewport';
+import {
+  loadFormulaFonts,
+  measureFormula,
+} from '@myelin/editor/elements/latex/measure';
 
-const DB_NAME = 'myelin-try';
+// `myelin-try` still holds canvases in the format from before version 1.
+const DB_NAME = 'myelin-try-canvas';
+/** The whole canvas under `SNAPSHOT`, and the updates since then under the keys after it. */
 const UPDATES_STORE = 'updates';
+const SNAPSHOT = 0;
+const MEDIA_STORE = 'media';
 const VIEW_STORAGE_KEY = 'myelin:try-canvas-view';
 const SAVE_DELAY_MS = 300;
-// Updates that are already saved: loaded from storage, or sent by the tab that saved them.
-const SAVED_ORIGIN = Symbol('try-canvas-saved');
 
 // Throttled, not debounced, so continuous edits still save.
 function throttledSave(key: string, serialize: () => string) {
@@ -38,6 +49,7 @@ function openDatabase(): Promise<IDBDatabase> {
     const request = indexedDB.open(DB_NAME, 1);
     request.onupgradeneeded = () => {
       request.result.createObjectStore(UPDATES_STORE, { autoIncrement: true });
+      request.result.createObjectStore(MEDIA_STORE);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -52,71 +64,149 @@ function settle(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-// One transaction, so an update another tab appends meanwhile is either merged here or kept after.
-async function loadAndCompact(db: IDBDatabase): Promise<Uint8Array | null> {
+class TryCanvasMedia implements MediaSource {
+  private readonly known = new Map<string, Uint8Array>();
+  private readonly unstored = new Map<string, Uint8Array>();
+
+  public constructor(private readonly db: IDBDatabase | null) {}
+
+  public get(digest: string): Uint8Array | undefined {
+    return this.known.get(digest);
+  }
+
+  public put(bytes: Uint8Array): string {
+    const digest = mediaDigest(bytes);
+    if (!this.known.has(digest)) {
+      this.known.set(digest, bytes);
+      this.unstored.set(digest, bytes);
+    }
+    return digest;
+  }
+
+  public async load(digest: string): Promise<Uint8Array | null> {
+    const known = this.known.get(digest);
+    if (known || !this.db) {
+      return known ?? null;
+    }
+    const transaction = this.db.transaction(MEDIA_STORE);
+    const request = transaction.objectStore(MEDIA_STORE).get(digest);
+    await settle(transaction);
+    const bytes = request.result as Uint8Array | undefined;
+    if (bytes) {
+      this.known.set(digest, bytes);
+    }
+    return bytes ?? null;
+  }
+
+  // Media is stored with the update that uses it, so nothing arrives later.
+  public onArrival(): void {}
+
+  /** Adds what the canvas got since the last call to `transaction`. */
+  public store(transaction: IDBTransaction): void {
+    for (const [digest, bytes] of this.unstored) {
+      transaction.objectStore(MEDIA_STORE).put(bytes, digest);
+    }
+    this.unstored.clear();
+  }
+}
+
+// One transaction, so an update another tab appends meanwhile is either merged here or kept after,
+// and two new tabs start from the same canvas.
+async function loadAndCompact(
+  db: IDBDatabase,
+  open: (bytes: Uint8Array | null) => CanvasDocument,
+): Promise<CanvasDocument> {
   const transaction = db.transaction(UPDATES_STORE, 'readwrite');
   const store = transaction.objectStore(UPDATES_STORE);
   const request = store.getAll();
-  let merged: Uint8Array | null = null;
+  let document: CanvasDocument | null = null;
   request.onsuccess = () => {
-    const updates = request.result as Uint8Array[];
-    if (updates.length > 0) {
-      merged = Y.mergeUpdates(updates);
+    const [snapshot, ...updates] = request.result as Uint8Array[];
+    document = open(snapshot ?? null);
+    for (const update of updates) {
+      document.applyRemote(update);
+    }
+    if (!snapshot || updates.length > 0) {
       store.clear();
-      store.add(merged);
+      store.put(document.encode(), SNAPSHOT);
     }
   };
   await settle(transaction);
-  return merged;
+  return document as unknown as CanvasDocument;
 }
 
-function append(db: IDBDatabase, update: Uint8Array): Promise<void> {
-  const transaction = db.transaction(UPDATES_STORE, 'readwrite');
-  transaction.objectStore(UPDATES_STORE).add(update);
-  return settle(transaction);
+export interface TryCanvas {
+  document: CanvasDocument;
+  close(): void;
 }
 
 /**
- * Loads the saved try-it canvas into `doc` once IndexedDB answers, and saves
- * every edit as its own record, so tabs never overwrite each other. Edits from
- * other open tabs are applied live.
+ * Opens the saved try-it canvas and saves every edit as its own record, so tabs never overwrite
+ * each other. Edits from other open tabs are applied live. Without storage the canvas starts blank
+ * and keeps working, unsaved.
  */
-export function persistTryCanvas(doc: Y.Doc): () => void {
-  const database = openDatabase();
-  database.then(loadAndCompact).then(
-    (saved) => {
-      if (saved) {
-        Y.applyUpdate(doc, saved, SAVED_ORIGIN);
-      }
-    },
-    (error) => console.warn('Could not restore the try-it canvas', error),
-  );
-
+export async function openTryCanvas(): Promise<TryCanvas> {
+  await Promise.all([loadCanvasCore(), loadFormulaFonts()]);
   const channel = new BroadcastChannel(DB_NAME);
+  let document: CanvasDocument | null = null;
+  const early: Uint8Array[] = [];
   channel.onmessage = (event: MessageEvent<Uint8Array>) => {
-    Y.applyUpdate(doc, event.data, SAVED_ORIGIN);
+    if (document) {
+      document.applyRemote(event.data);
+    } else {
+      early.push(event.data);
+    }
   };
-  const handleUpdate = (update: Uint8Array, origin: unknown) => {
-    if (origin === SAVED_ORIGIN) {
+
+  let db: IDBDatabase | null = null;
+  let media = new TryCanvasMedia(null);
+  const open = (bytes: Uint8Array | null) =>
+    new CanvasDocument(bytes, { device: 'try', media, measureFormula });
+  try {
+    db = await openDatabase();
+    media = new TryCanvasMedia(db);
+    document = await loadAndCompact(db, open);
+  } catch (error) {
+    console.warn('Could not restore the try-it canvas', error);
+    db?.close();
+    db = null;
+    media = new TryCanvasMedia(null);
+    document = open(null);
+  }
+  const canvas = document;
+  for (const update of early) {
+    canvas.applyRemote(update);
+  }
+  // A new canvas reports its first layer, which is in the snapshot already.
+  canvas.takeStored();
+  let saved: Promise<void> = Promise.resolve();
+  const save = (update: Uint8Array | undefined) => {
+    if (!update || !db) {
       return;
     }
-    channel.postMessage(update);
-    database
-      .then((db) => append(db, update))
-      .catch((error) =>
-        console.warn('Could not save the try-it canvas', error),
-      );
-  };
-
-  doc.on('update', handleUpdate);
-  return () => {
-    doc.off('update', handleUpdate);
-    channel.close();
-    // close() lets the appends queued above commit first.
-    database.then(
-      (db) => db.close(),
-      () => {},
+    const transaction = db.transaction(
+      [UPDATES_STORE, MEDIA_STORE],
+      'readwrite',
     );
+    transaction.objectStore(UPDATES_STORE).add(update);
+    media.store(transaction);
+    // Posted once it is stored: the other tabs look up its media there.
+    saved = settle(transaction).then(
+      () => channel.postMessage(update),
+      (error) => console.warn('Could not save the try-it canvas', error),
+    );
+  };
+  const stopSaving = canvas.onLocalEdit(() => save(canvas.takeStored()));
+  return {
+    document: canvas,
+    close: () => {
+      stopSaving();
+      save(canvas.takeUpdate());
+      canvas.close();
+      // Lets the transactions above commit first.
+      db?.close();
+      void saved.then(() => channel.close());
+    },
   };
 }
 
