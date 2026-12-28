@@ -68,3 +68,31 @@ it('exports ink where it is shown after it is moved, resized and turned', () => 
   expect(turned.boundingBox.height).toBeGreaterThan(200);
   expectBox(exportedBounds(turned), turned.boundingBox);
 });
+
+it('shows stretched ink as it will reopen', () => {
+  const { store, document } = testCanvas();
+  const pen = store.startStroke({
+    color: '#ff0000',
+    size: 4,
+    stabilization: 0,
+    pressure: false,
+    dashed: false,
+  });
+  for (let x = 0; x <= 80; x += 10) {
+    pen.add({ x, y: 0 }, 0.5, 1);
+  }
+  for (let y = 10; y <= 60; y += 10) {
+    pen.add({ x: 80, y }, 0.5, 1);
+  }
+  const ink = pen.finish() as InkElement;
+  store.endStep();
+  // Read before the gesture, as drawing it on screen does.
+  exportedBounds(ink);
+
+  ink.setScale(4, 1);
+  store.endStep();
+  const again = testCanvas(testDocument(document.encode())).store
+    .elements[0] as InkElement;
+  expectBox(exportedBounds(ink), exportedBounds(again));
+  expectBox(ink.boundingBox, again.boundingBox);
+});

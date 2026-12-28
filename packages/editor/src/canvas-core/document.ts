@@ -1163,6 +1163,7 @@ export class InkRecord extends StoredRecord {
   /** Left, top, right, bottom in local coordinates. */
   public bounds: CanvasStroke['bounds'];
   private outlineCache: ReadOutline | null = null;
+  private reposed = false;
   private colorCache: { palette: Palette; css: string } | null = null;
 
   public constructor(document: CanvasDocument, stroke: CanvasStroke) {
@@ -1302,12 +1303,49 @@ export class InkRecord extends StoredRecord {
   public takePoses(): number[] {
     const from = this.storedPose;
     this.storedPose = { ...this.pose };
+    this.reposed = true;
     return [from, this.storedPose].flatMap((pose) =>
       POSE_KEYS.map((key) => pose[key]),
     );
   }
 
+  /**
+   * Core moves the centreline and keeps the pen round, so a stretched outline shown during the
+   * gesture is not what was stored. The pose stays.
+   */
+  private reoutline(): string[] {
+    this.reposed = false;
+    this.outlineCache = null;
+    this.bounds = this.sampleBounds();
+    return ['outline'];
+  }
+
+  /** The stored line and its round pen, boxed along the local axes. */
+  private sampleBounds(): CanvasStroke['bounds'] {
+    const samples =
+      this.document.core.strokeSamples(this.id) ?? new Float32Array();
+    const toLocal = this.toLocal();
+    const [a, b, c, d] = toLocal;
+    transform(samples, 4, toLocal);
+    const [rx, ry] = [Math.hypot(a, c), Math.hypot(b, d)];
+    const bounds: CanvasStroke['bounds'] = [
+      Infinity,
+      Infinity,
+      -Infinity,
+      -Infinity,
+    ];
+    for (let i = 0; i < samples.length; i += 4) {
+      const [x, y, r] = [samples[i], samples[i + 1], samples[i + 2]];
+      bounds[0] = Math.min(bounds[0], x - r * rx);
+      bounds[1] = Math.min(bounds[1], y - r * ry);
+      bounds[2] = Math.max(bounds[2], x + r * rx);
+      bounds[3] = Math.max(bounds[3], y + r * ry);
+    }
+    return bounds;
+  }
+
   public reload(): string[] {
+    this.reposed = false;
     this.outlineCache = null;
     this.colorCache = null;
     this.bounds = this.storedBounds;
@@ -1337,7 +1375,7 @@ export class InkRecord extends StoredRecord {
     this.storedBounds = stroke.bounds;
     if (own) {
       this.matrix = matrix;
-      return anchored;
+      return this.reposed ? [...anchored, ...this.reoutline()] : anchored;
     }
     if (stroke.moved) {
       const shift = compose(invert(this.matrix), matrix);
