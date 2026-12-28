@@ -1462,3 +1462,69 @@ async fn a_restore_interrupted_at_any_upload_to_google_drive_keeps_what_it_repla
     }
     assert!(uploads > 3, "{uploads}");
 }
+
+#[tokio::test]
+async fn an_edit_google_drive_lost_to_a_concurrent_upload_is_sent_again() {
+    for deletes in [false, true] {
+        edit_lost_to_a_concurrent_upload(deletes).await;
+    }
+}
+
+async fn edit_lost_to_a_concurrent_upload(deletes: bool) {
+    let state = Arc::new(Mutex::new(DriveFixture::new()));
+    let remote = state.clone();
+    let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
+    let directories = [TestDirectory::new(), TestDirectory::new()];
+    let [a, b] = [directories[0].engine(true), directories[1].engine(true)];
+    let cycle = |engine: Arc<RepositoryEngine>| {
+        let endpoints = server.endpoints.clone();
+        async move { engine.cycle(drive_source(), &endpoints).await.unwrap() }
+    };
+    let uploads = || {
+        let requests = std::mem::take(&mut *server.requests.lock().unwrap());
+        let writes = requests.iter().filter(|request| request.method != "GET");
+        writes.count()
+    };
+    let published = || {
+        let remote = state.lock().unwrap();
+        let file = remote.files.iter().find(|file| file.name == "note.myelin");
+        labels(&file.unwrap().bytes)
+    };
+    cycle(a.clone()).await;
+    seed(&a, "note", "myelin", note(&["base"])).await;
+    cycle(a.clone()).await;
+    cycle(b.clone()).await;
+    edit(&a, "note", |doc| flag(doc, "a")).await;
+    let merged: &[&str] = if deletes { &["a"] } else { &["a", "b", "base"] };
+    edit(&b, "note", |doc| {
+        if deletes {
+            let base = doc.flag_blocks().next().unwrap().0;
+            doc.remove_block(base);
+        } else {
+            flag(doc, "b");
+        }
+    })
+    .await;
+
+    // Both pass Drive's revision check before either writes: A's upload replaces B's.
+    let before = state.lock().unwrap().files.clone();
+    cycle(b.clone()).await;
+    state.lock().unwrap().files = before;
+    cycle(a.clone()).await;
+    assert_eq!(published(), ["a", "base"]);
+    assert!(a.store.lock().unwrap().outbox.is_empty());
+    assert!(b.store.lock().unwrap().outbox.is_empty());
+
+    cycle(b.clone()).await;
+    cycle(b.clone()).await;
+    assert_eq!(published(), merged);
+    cycle(a.clone()).await;
+    assert_eq!(labels(&read(&a, "note").await), merged);
+
+    uploads();
+    for engine in [&a, &b, &a, &b] {
+        cycle(engine.clone()).await;
+        assert!(engine.store.lock().unwrap().outbox.is_empty());
+    }
+    assert_eq!(uploads(), 0);
+}

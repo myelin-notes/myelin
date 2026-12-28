@@ -1218,6 +1218,7 @@ async fn native_metadata_deletes_and_head_conflict_retry_preserve_remote_nodes_a
     assert!(engine.store.lock().unwrap().outbox.is_empty());
 }
 
+#[derive(Clone)]
 struct DriveFile {
     id: String,
     parent: String,

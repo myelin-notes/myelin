@@ -1147,6 +1147,13 @@ fn pull_canvas(
         match document::relation(&canvas, &theirs) {
             Relation::Same => {
                 document::apply(&mut canvas, downloaded)?;
+                // Google Drive lets one upload replace another, so the remote can lack what this
+                // device sent. A pending edit is uploaded anyway, and queuing it again would
+                // unmark it for `holds_edit`. Lineages do not show a missing deletion.
+                let mut theirs = theirs;
+                ahead = !pending
+                    && matches!(theirs, Canvas::V1(_))
+                    && document::apply(&mut theirs, current)?;
             }
             Relation::Newer => (ahead, unseen) = (true, true),
             _ if pending => return Err(document::OTHER_HISTORY.into()),
