@@ -78,12 +78,14 @@ class Note {
     this.binding = this.state.plugins[0].spec.view?.(this.view);
     this.frame.pmEditor = {
       view: this.view,
+      setEditable: () => {},
+      ensureFocused: () => {},
     } as unknown as PageFrameEditorState;
     this.frame.mountDOM(
       {} as HTMLDivElement,
       {
         offsetWidth: 640,
-        getBoundingClientRect: () => new DOMRect(0, 0, 640, 880),
+        getBoundingClientRect: () => new DOMRect(0, this.pan, 640, 880),
       } as HTMLDivElement,
     );
     this.document.endStep();
@@ -114,8 +116,11 @@ class Note {
     return this as unknown as EditorView;
   }
 
+  /** How far the page is scrolled on screen. */
+  public pan = 0;
   public composing = false;
   public hasFocus = () => false;
+  public focus = () => {};
 
   public dispatch = (tr: Transaction) => {
     const old = this.state;
@@ -166,11 +171,15 @@ class Note {
 
   public coordsAtPos(pos: number) {
     const index = this.state.doc.resolve(pos).index(0);
-    return { left: 48, top: this.layout().lines[index] };
+    // WebKit measures a figure without a caption as nothing.
+    return this.state.doc.maybeChild(index)?.type === schema.nodes.figure
+      ? { left: 0, top: 0 }
+      : { left: 48, top: this.layout().lines[index] + this.pan };
   }
 
   public nodeDOM(pos: number) {
-    const { top } = this.coordsAtPos(pos);
+    const index = this.state.doc.resolve(pos).index(0);
+    const top = this.layout().lines[index] + this.pan;
     return { getBoundingClientRect: () => new DOMRect(48, top, 544, LINE) };
   }
 
@@ -344,6 +353,66 @@ it.each([
   expect(here.state.doc.firstChild?.textContent).toContain(above);
   expect(here.state.doc.lastChild?.textContent).toBe('');
   expect(here.gaps.map((gap) => gap.block)).toEqual([1]);
+});
+
+it('gives a line below something that ends a page to whoever clicks there', () => {
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  const note = new Note(null);
+  note.write(p('one'));
+  const shape = note.shape(100, 200);
+  note.anchoring.attach(note.element(shape), note.frame);
+  note.document.endStep();
+  const here = new Note(note.document.encode());
+  const there = testDocument(note.document.encode());
+  there.edit((core) =>
+    core.editPage(PAGE, JSON.stringify([{ op: 'remove', node: 1 }])),
+  );
+  here.document.applyRemote(there.takeUpdate() as Uint8Array);
+  here.anchoring.refresh();
+  expect(here.state.doc.childCount).toBe(1);
+  expect(here.document.takeUpdate()).toBeUndefined();
+
+  const bottom = here.dom.getBoundingClientRect().bottom;
+  const canvas = {
+    viewport: {
+      screenToWorld: (point: { x: number; y: number }) => point,
+      animateViewToFitRect: () => {},
+    },
+  } as unknown as DrawableCanvas;
+  here.frame.enterEditMode(canvas, 100, bottom + 5);
+  here.anchoring.refresh();
+
+  expect(here.state.doc.childCount).toBe(2);
+  expect(here.state.selection.$from.index(0)).toBe(1);
+  expect(here.gaps.map((gap) => gap.block)).toEqual([1]);
+  const reopened = new Note(here.document.encode());
+  expect(reopened.state.doc.childCount).toBe(2);
+  expect(reopened.gaps.map((gap) => gap.block)).toEqual([1]);
+  vi.unstubAllGlobals();
+});
+
+it('keeps ink drawn on a figure with it through panning, moving, reflow and reopening', () => {
+  const note = new Note(null);
+  const figure = schema.nodes.figure.create({ src: 'a.png' });
+  note.write(p('one'), p('two'), figure, p('three'));
+  // On the figure, which spans 88 to 108.
+  const ink = note.draw(60, 98);
+  expect(note.element(ink).pageAnchor?.frameId).toBe(PAGE);
+  const top = note.top(ink);
+
+  note.pan = -300;
+  note.anchoring.refresh();
+  expect(note.top(ink)).toBeCloseTo(top);
+
+  note.insert(0, p('new'));
+  expect(note.top(ink)).toBeCloseTo(top + LINE);
+
+  note.frame.setOffset(10, 40);
+  note.document.endStep();
+  expect(note.top(ink)).toBeCloseTo(top + LINE + 40);
+
+  const reopened = new Note(note.document.encode());
+  expect(reopened.top(ink)).toBeCloseTo(top + LINE + 40);
 });
 
 it('leaves ink on an empty page where it was drawn when text is typed', () => {

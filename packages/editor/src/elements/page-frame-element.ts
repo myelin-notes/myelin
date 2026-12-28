@@ -30,6 +30,7 @@ import {
   harvestPageFramePdf,
   type PageFramePdfSource,
 } from '../page-frame/page-frame-harvest';
+import { addLineBelowGap } from '../page-frame/pm/anchoring';
 import { PageFrameEditorState } from '../page-frame/pm/editor-state';
 import {
   isStoredMedia,
@@ -517,10 +518,10 @@ export class PageFrameElement
       // container, which would invalidate the viewport coordinates.
       let pos: number | null = null;
       if (screenX != null && screenY != null) {
-        const coords = view.posAtCoords({ left: screenX, top: screenY });
-        if (coords) {
-          pos = coords.pos;
-        }
+        pos =
+          addLineBelowGap(view, screenY) ??
+          view.posAtCoords({ left: screenX, top: screenY })?.pos ??
+          null;
       }
       if (pos == null) {
         pos = view.state.doc.content.size - 1;

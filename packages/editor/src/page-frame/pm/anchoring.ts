@@ -34,6 +34,32 @@ export function setAnchorGaps(
   );
 }
 
+/**
+ * A removal from elsewhere can leave a gap as the last thing on a page, with no line to type on below
+ * it. Adds one for a click there, so that only the person who wants it writes it. Returns its position.
+ */
+export function addLineBelowGap(
+  view: EditorView,
+  clientY: number,
+): number | null {
+  const { doc, schema, tr } = view.state;
+  const gaps = anchorGapsKey.getState(view.state);
+  const end = doc.content.size;
+  if (
+    !gaps?.some((gap) => gap.pos === end) ||
+    clientY <= view.dom.getBoundingClientRect().bottom
+  ) {
+    return null;
+  }
+  view.dispatch(
+    tr
+      .insert(end, schema.nodes.paragraph.create())
+      // The gaps stay above the new line.
+      .setMeta(anchorGapsKey, gaps),
+  );
+  return end + 1;
+}
+
 export function anchorGapsPlugin(): Plugin {
   return new Plugin<readonly AnchorGap[]>({
     key: anchorGapsKey,
