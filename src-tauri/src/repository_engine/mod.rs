@@ -476,6 +476,34 @@ impl RepositoryEngine {
         .map_err(|error| error.to_string())?
     }
 
+    /// The media's bytes, empty when this device does not have them intact. Sync then fetches them.
+    async fn load_media(&self, hash: String) -> Result<Vec<u8>, String> {
+        let name = hash.clone();
+        let path = self
+            .with_store(move |store| Ok(store.media_path(&name)))
+            .await?;
+        let (bytes, hash) = tauri::async_runtime::spawn_blocking(move || {
+            let bytes = match path {
+                Some(path) => std::fs::read(path).map_err(|error| error.to_string())?,
+                None => Vec::new(),
+            };
+            let intact = media::hash(&bytes) == hash;
+            Ok::<_, String>((intact.then_some(bytes), hash))
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        if let Some(bytes) = bytes {
+            return Ok(bytes);
+        }
+        if self
+            .with_store(move |store| Ok(store.want_media(&hash)))
+            .await?
+        {
+            self.wake.notify_one();
+        }
+        Ok(Vec::new())
+    }
+
     async fn status(&self) -> NativeStatus {
         let state = self.store.clone();
         let (pending, last, recovery, version, skipped, legacy, unconverted) =
@@ -1485,16 +1513,7 @@ pub async fn repository_load_media(
     hash: String,
 ) -> Result<tauri::ipc::Response, String> {
     let engine = manager.engine(&handle).await?;
-    let path = engine
-        .with_store(move |store| Ok(store.media_path(&hash)))
-        .await?;
-    let bytes = match path {
-        Some(path) => tokio::fs::read(path)
-            .await
-            .map_err(|error| error.to_string())?,
-        None => Vec::new(),
-    };
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(tauri::ipc::Response::new(engine.load_media(hash).await?))
 }
 
 pub(crate) async fn repository_identity(app: &AppHandle, handle: &str) -> Result<String, String> {

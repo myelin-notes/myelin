@@ -29,7 +29,7 @@ fn add_flag(doc: &mut Document, label: &str) -> BlockId {
     doc.add_block(layer, [0.0, 0.0, 10.0, 10.0], kind).unwrap()
 }
 
-fn add_picture(doc: &mut Document, bytes: &[u8]) {
+pub(super) fn add_picture(doc: &mut Document, bytes: &[u8]) {
     let layer = doc.layers()[0].id;
     let image = ImageBlock {
         blob: doc.blobs.insert(bytes.to_vec().into()),

@@ -32,7 +32,7 @@ Version 1 canvases name their media by hash and never contain it. The web view l
 
 Old canvases hold small files inline. Values of 64 KiB or more are `\0myelin-media:` followed by the hash; `Store::read_file` puts the bytes back and `Store::commit` takes them out.
 
-Media that is missing, or does not match its hash, leaves the element broken and the reference in place. It appears once the media arrives. A `.myelin` file copied by hand out of the repository folder has no media with it; use an export instead.
+Media that is missing, or does not match its hash, leaves the element broken and the reference in place. It appears once the media arrives. Loading it asks the next sync for the remote's copy, once while the app runs. Where the two copies differ, the one that matches its name wins and is written to the other side, and media the remote has lost does not stop sync. A `.myelin` file copied by hand out of the repository folder has no media with it; use an export instead.
 
 ### Cleanup
 

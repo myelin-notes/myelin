@@ -91,6 +91,8 @@ struct Captured {
     converting: HashMap<String, String>,
     /// Canvases that could not be converted, with the reason, by ID.
     unconverted: BTreeMap<String, String>,
+    /// Media to compare with the remote's own copy, whatever the cache holds.
+    refetch: HashSet<String>,
 }
 struct Plan {
     snapshot: Snapshot,
@@ -129,7 +131,12 @@ impl Snapshot {
                 continue;
             }
             let name = file_name(node)?;
-            let file = SnapshotFile::Cached(root.join("files").join(&name));
+            let path = root.join("files").join(&name);
+            // The download leaves out media the remote has lost.
+            if node.is_media() && !path.exists() {
+                continue;
+            }
+            let file = SnapshotFile::Cached(path);
             let revision = if head.is_some() {
                 Some(match github_revisions.get(&name) {
                     Some(revision) => revision.clone(),
@@ -347,6 +354,14 @@ impl Snapshot {
                 let path = root.join("files").join(file_name(node)?);
                 match std::fs::metadata(&path) {
                     Ok(_) => {}
+                    // Lacking on the remote when this was saved, rather than lost from the cache.
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::NotFound
+                            && node.is_media()
+                            && !saved.file_revisions.contains_key(id) =>
+                    {
+                        continue
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                     Err(error) => return Err(error.to_string()),
                 };
@@ -389,6 +404,7 @@ fn capture(store: &mut Store, conversion: Option<Arc<Conversion>>) -> Result<Cap
     }
     let mut files = HashMap::new();
     let mut skipped = BTreeMap::new();
+    let mut damaged = HashSet::new();
     for op in &store.outbox {
         if op["kind"] != "push-note" {
             continue;
@@ -400,6 +416,9 @@ fn capture(store: &mut Store, conversion: Option<Arc<Conversion>>) -> Result<Cap
             continue;
         };
         match store.read_file(node) {
+            Ok(bytes) if node.is_media() && media::hash(&bytes) != id => {
+                damaged.insert(id.to_owned());
+            }
             Ok(bytes) => {
                 // Version 1 documents only name their media. Another device may have removed it as
                 // unused, in which case this one puts it back.
@@ -418,8 +437,24 @@ fn capture(store: &mut Store, conversion: Option<Arc<Conversion>>) -> Result<Cap
             Err(error) => return Err(error),
         }
     }
+    // Its name would promise other bytes. Putting the media again queues it again.
+    store
+        .outbox
+        .retain(|op| !(op["nodeId"].as_str()).is_some_and(|id| damaged.contains(id)));
+    for id in &damaged {
+        store.want_media(id);
+    }
     let mut operations = store.outbox.clone();
     leave_out(&mut operations, &skipped);
+    let pending_media = operations.iter().filter_map(|op| {
+        let id = op["nodeId"].as_str()?;
+        let node = store.manifest.file(id)?;
+        (op["kind"] == "push-note" && node.is_media()).then(|| id.to_owned())
+    });
+    let wanted = store.repair_media.iter().filter(|(_, wanted)| **wanted);
+    let refetch = pending_media
+        .chain(wanted.map(|(id, _)| id.clone()))
+        .collect();
     let retry_skipped = std::mem::take(&mut store.retry_skipped) && !store.sync.skipped.is_empty();
     Ok(Captured {
         snapshot: Snapshot {
@@ -441,6 +476,7 @@ fn capture(store: &mut Store, conversion: Option<Arc<Conversion>>) -> Result<Cap
         folded: Vec::new(),
         converting: HashMap::new(),
         unconverted: store.sync.unconverted.clone(),
+        refetch,
     })
 }
 
@@ -694,6 +730,9 @@ fn add_media(
         };
         if remote.manifest.node(&hash).is_none() {
             let bytes = file.read()?.into_owned();
+            if media::hash(&bytes) != hash {
+                continue;
+            }
             publish_media(remote, additions, hash, bytes)?;
         }
     }
@@ -1047,8 +1086,10 @@ fn plan(captured: &mut Captured, mut remote: Snapshot, stage: &Path) -> Result<P
     let mut deletions = Vec::new();
     for (id, node) in &previous.nodes {
         if node.is_file() && remote.manifest.node(id).is_none() {
-            deletions.push(format!("files/{}", file_name(node)?));
-            remote.files.remove(id);
+            // Media the remote has already lost cannot be deleted again.
+            if remote.files.remove(id).is_some() || !node.is_media() {
+                deletions.push(format!("files/{}", file_name(node)?));
+            }
         }
     }
     let mut records = previous_records.clone();
@@ -1325,6 +1366,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             && store.sync.file_revisions.get(id) == plan.snapshot.sync.file_revisions.get(id)
             && store.sync.file_ids.get(id) == plan.snapshot.sync.file_ids.get(id)
             && !remaining.contains(id)
+            && !captured.refetch.contains(id)
             && !(captured.operations.iter())
                 .any(|op| op["kind"] == "push-note" && op["nodeId"] == *id)
         {
@@ -1384,6 +1426,29 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
             // As above, and a library's media may not fit in memory together.
             super::store::install_download(&store.root.join("files").join(file_name(node)?), path)?;
             changes.changed.push(id.clone());
+            continue;
+        }
+        if node.is_media() {
+            let current = store.read_file(node)?;
+            let theirs = (plan.snapshot.files.get(id))
+                .map(SnapshotFile::read)
+                .transpose()?;
+            if theirs.as_deref() == Some(current.as_slice()) {
+                continue;
+            }
+            // The name says which of the two copies is right.
+            match theirs.filter(|theirs| media::hash(theirs) == *id) {
+                Some(theirs) => {
+                    writes.push(FileWrite {
+                        name: file_name(node)?,
+                        bytes: Some(STANDARD.encode(theirs)),
+                    });
+                    changes.changed.push(id.clone());
+                    store.repair_media.remove(id);
+                }
+                None if media::hash(&current) == *id => ahead.push(id.clone()),
+                None => {}
+            }
             continue;
         }
         let current = match previous.file(id) {
@@ -1586,6 +1651,11 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
     store.sync.incomplete = incomplete;
     store.sync.last_remote_sync_at = Some(now());
     store.commit(writes)?;
+    for id in &captured.refetch {
+        if let Some(wanted) = store.repair_media.get_mut(id) {
+            *wanted = false;
+        }
+    }
     changes.wake_remote |= media_cleanup::settle_removed(store, removed_media)?;
     Ok(changes)
 }
@@ -1863,6 +1933,7 @@ impl RepositoryEngine {
                 && unchanged_head
                 && captured.snapshot.sync.sidecars
                 && !captured.retry_skipped
+                && captured.refetch.is_empty()
                 && run.is_none()
             {
                 return Ok(Changes::default());
@@ -1878,6 +1949,7 @@ impl RepositoryEngine {
                 && !pending_drive_deletions
                 && captured.snapshot.sync.sidecars
                 && !captured.retry_skipped
+                && captured.refetch.is_empty()
                 && run.is_none()
             {
                 return Ok(Changes::default());
@@ -1900,15 +1972,21 @@ impl RepositoryEngine {
                 tauri::async_runtime::spawn_blocking(move || Snapshot::read_basis(&cache, &sync))
                     .await
                     .map_err(|error| error.to_string())??;
-            let cached = basis
+            let mut cached = basis
                 .as_ref()
                 .map(|basis| basis.cached_files(&self.basis_dir()))
                 .transpose()?
                 .unwrap_or_default();
             drop(basis_read);
-            trace.set("basis_reused", basis.as_ref().is_some_and(|basis| unchanged_head && basis.sync.sidecars));
+            // The cached copy of damaged media may be damaged the same way, as a hard link is.
+            let mut stale = false;
+            for id in &captured.refetch {
+                stale |= cached.remove(&format!("{id}.media")).is_some();
+            }
+            let basis = basis.filter(|basis| unchanged_head && !stale && basis.sync.sidecars);
+            trace.set("basis_reused", basis.is_some());
             let mut remote = match basis {
-                Some(basis) if unchanged_head && basis.sync.sidecars => basis,
+                Some(basis) => basis,
                 _ => {
                     let download_phase = trace.phase("download");
                     let (files, bytes) = download::download_repository_cached(
@@ -2796,6 +2874,13 @@ async fn drive_unchanged(
         }
         let name = file_name(node)?;
         let Some(entry) = entries.iter().find(|entry| entry.name == name) else {
+            // Lost from the remote at the last sync, and no device has put it back.
+            if node.is_media()
+                && !snapshot.files.contains_key(id)
+                && !snapshot.sync.file_revisions.contains_key(id)
+            {
+                continue;
+            }
             return Ok(false);
         };
         if Some(&entry.id) != snapshot.sync.file_ids.get(id)

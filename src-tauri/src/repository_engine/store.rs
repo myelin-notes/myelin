@@ -104,6 +104,9 @@ pub(super) struct Store {
     /// Media each open note has pointed at since it was opened, by note id, deleted or not: undo in
     /// its editor can bring any of it back.
     pub open_media: HashMap<String, HashSet<String>>,
+    /// Media that was not here or not what its name says when it was read. `true` until a sync has
+    /// looked at the remote's copy, which happens once while the app runs.
+    pub repair_media: HashMap<String, bool>,
     pub sync: SyncState,
     pub recovery_error: Option<String>,
     pub data_version: u64,
@@ -446,6 +449,7 @@ impl Store {
             sync,
             documents: HashMap::new(),
             open_media: HashMap::new(),
+            repair_media: HashMap::new(),
             recovery_error,
             data_version: 0,
             remote,
@@ -636,14 +640,30 @@ impl Store {
         let hash = media::hash(bytes);
         media_cleanup::restart_clock(&self.root, &hash)?;
         let stored = self.read_media(&hash).is_some_and(|stored| stored == bytes);
-        if stored && self.manifest.node(&hash).is_some() {
+        let listed = self.manifest.node(&hash).is_some();
+        if stored && listed {
             return Ok(hash);
         }
         self.transaction_active = true;
         self.stage_media(&hash, bytes)?;
+        if listed {
+            // Sync uploads it only if the remote's copy differs.
+            self.queue("push-note", Some(&hash), json!({"baseFileRevision": null}));
+        }
         self.sync.incomplete = conversion::still_incomplete(self, |hash| self.read_media(hash));
         self.commit(Vec::new())?;
         Ok(hash)
+    }
+
+    /// Has the next sync fetch the remote's copy of listed media. False if that would be nothing new.
+    pub fn want_media(&mut self, hash: &str) -> bool {
+        let wanted = self.remote
+            && self.manifest.file(hash).is_some_and(Node::is_media)
+            && !self.repair_media.contains_key(hash);
+        if wanted {
+            self.repair_media.insert(hash.into(), true);
+        }
+        wanted
     }
 
     pub(super) fn stage_media(&mut self, hash: &str, bytes: &[u8]) -> Result<(), String> {

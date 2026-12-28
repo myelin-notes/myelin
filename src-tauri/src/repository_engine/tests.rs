@@ -8,6 +8,7 @@ use yrs::{Any, Array, GetString, Map, Out, ReadTxn, Text, Transact};
 mod bulk_edits;
 mod canvas_v1;
 mod conversion_recovery;
+mod media_repair;
 mod native_sync;
 mod page_reload;
 

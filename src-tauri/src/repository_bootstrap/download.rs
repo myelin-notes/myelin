@@ -232,6 +232,12 @@ pub(crate) fn endpoint(base: &str, segments: &[&str]) -> Result<Url, String> {
     Ok(url)
 }
 
+/// Media is named by its content, so a device that still has it can upload it again. Sync goes on
+/// without it rather than stopping for every device.
+fn may_be_lost(name: &str) -> bool {
+    name.ends_with(".media")
+}
+
 pub(crate) fn manifest_files(manifest: &metadata::Manifest) -> Result<Vec<String>, String> {
     let mut files = Vec::new();
     for (key, node) in &manifest.nodes {
@@ -649,7 +655,8 @@ async fn write_github_snapshot(
         }
     }
     let manifest = metadata::load(stage)?.manifest;
-    let files = manifest_files(&manifest)?;
+    let mut files = manifest_files(&manifest)?;
+    files.retain(|name| entries.contains_key(&format!("files/{name}")) || !may_be_lost(name));
     let mut size = 0;
     for name in &files {
         let sha = blob_revision(&format!("files/{name}"))?;
@@ -784,7 +791,7 @@ fn extract_archive(stage: &Path) -> Result<(usize, u64), String> {
         size += std::io::copy(&mut entry, &mut file).map_err(io_error)?;
         file.sync_all().map_err(io_error)?;
     }
-    if !remaining.is_empty() {
+    if remaining.values().any(|name| !may_be_lost(name)) {
         return Err("GitHub archive is missing a repository file".into());
     }
     Ok((files.len(), size))
@@ -972,10 +979,11 @@ async fn download_drive(
     for batch in files.chunks(8) {
         let mut tasks = tokio::task::JoinSet::new();
         for name in batch {
-            let entry = entries
-                .get(name)
-                .ok_or("Google Drive is missing a repository file")?
-                .clone();
+            let entry = match entries.get(name) {
+                Some(entry) => entry.clone(),
+                None if may_be_lost(name) => continue,
+                None => return Err("Google Drive is missing a repository file".into()),
+            };
             let destination = stage.join("files").join(name);
             if entry.head_revision_id.as_deref().is_some_and(|revision| {
                 cached
