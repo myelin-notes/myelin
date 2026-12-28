@@ -403,6 +403,7 @@ fn forget(handle: RepositoryHandle) -> (Arc<RepositoryEngine>, bool) {
 
 /// A window's page has started to load, which is before it can ask for anything.
 pub(crate) fn page_started(app: &AppHandle, window: &str) {
+    crate::iroh_transport::page_started(app, window);
     let page = app.state::<RepositoryManager>().next_page(window);
     let (app, window) = (app.clone(), window.to_owned());
     tauri::async_runtime::spawn(async move {

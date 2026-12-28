@@ -25,6 +25,8 @@ pub struct IrohState {
     // Host/join calls waiting on `online()` without the lock; leave must not shut the runtime
     // down under them. Only changed while holding `runtime`.
     connecting: AtomicUsize,
+    // Page loads each window has started.
+    loads: std::sync::Mutex<HashMap<String, u64>>,
 }
 
 impl IrohState {
@@ -32,6 +34,48 @@ impl IrohState {
         Self {
             runtime: Mutex::new(None),
             connecting: AtomicUsize::new(0),
+            loads: Default::default(),
+        }
+    }
+
+    fn page(&self, window: &str) -> Page {
+        let load = self.loads.lock().unwrap().get(window).copied();
+        (window.to_owned(), load.unwrap_or(0))
+    }
+
+    fn next_page(&self, window: &str) {
+        *self.loads.lock().unwrap().entry(window.into()).or_default() += 1;
+    }
+
+    fn is_current(&self, page: &Page) -> bool {
+        self.page(&page.0) == *page
+    }
+
+    /// Leaves the topics of pages that have been reloaded, which nothing else would ever leave.
+    async fn leave_reloaded(&self) {
+        let mut runtime = self.runtime.lock().await;
+        if let Some(active) = runtime.as_mut() {
+            let reloaded: Vec<String> = (active.owners.iter())
+                .filter(|(_, page)| !self.is_current(page))
+                .map(|(note_id, _)| note_id.clone())
+                .collect();
+            for note_id in reloaded {
+                active.leave_note(&note_id);
+            }
+        }
+        self.shut_down_if_idle(&mut runtime).await;
+    }
+
+    // An idle endpoint still pings its relay every 15s and re-probes the network every ~20s, which
+    // keeps a mobile radio awake. Host and join start a fresh one on demand.
+    async fn shut_down_if_idle(&self, runtime: &mut Option<IrohRuntime>) {
+        let idle = runtime
+            .as_ref()
+            .is_some_and(|active| active.topics.is_empty());
+        if idle && self.connecting.load(Ordering::SeqCst) == 0 {
+            if let Some(idle) = runtime.take() {
+                idle.shutdown().await;
+            }
         }
     }
 
@@ -56,12 +100,17 @@ impl IrohState {
     }
 }
 
+/// A window and which of its page loads.
+type Page = (String, u64);
+
 struct IrohRuntime {
     endpoint: Endpoint,
     router: Router,
     gossip: Gossip,
     memory_lookup: MemoryLookup,
     topics: HashMap<String, ActiveTopic>,
+    // The page each topic was attached for, by note ID.
+    owners: HashMap<String, Page>,
 }
 
 struct ActiveTopic {
@@ -123,6 +172,7 @@ impl IrohRuntime {
             gossip,
             memory_lookup,
             topics: HashMap::new(),
+            owners: HashMap::new(),
         })
     }
 
@@ -346,6 +396,7 @@ impl IrohRuntime {
     }
 
     fn leave_note(&mut self, note_id: &str) {
+        self.owners.remove(note_id);
         if let Some(mut topic) = self.topics.remove(note_id) {
             drop(topic.sender);
             if let Some(cancel) = topic.cancel.take() {
@@ -436,15 +487,29 @@ fn emit_error(
     )
 }
 
+/// A window's page has started to load, so what the one before it joined is left.
+pub(crate) fn page_started(app: &AppHandle, window: &str) {
+    app.state::<IrohState>().next_page(window);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        app.state::<IrohState>().leave_reloaded().await;
+    });
+}
+
+const RELOADED: &str = "The page that opened live sync was reloaded";
+
 #[tauri::command]
 pub async fn iroh_host(
-    app: AppHandle,
+    webview: tauri::Webview,
     state: tauri::State<'_, IrohState>,
     note_id: String,
     live_secret: String,
     transport_id: String,
     repository_handle: Option<String>,
 ) -> Result<String, String> {
+    // Before anything is awaited, during which the page may be reloaded.
+    let page = state.page(webview.label());
+    let app = webview.app_handle().clone();
     let repository = match repository_handle {
         Some(handle) => {
             let id = crate::repository_engine::repository_identity(&app, &handle).await?;
@@ -452,18 +517,22 @@ pub async fn iroh_host(
         }
         None => None,
     };
-    state
-        .lock_online()
-        .await?
-        .as_mut()
-        .expect("runtime initialized")
+    let mut runtime = state.lock_online().await?;
+    if !state.is_current(&page) {
+        state.shut_down_if_idle(&mut runtime).await;
+        return Err(RELOADED.into());
+    }
+    let active = runtime.as_mut().expect("runtime initialized");
+    let ticket = active
         .host(&app, &note_id, &live_secret, &transport_id, repository)
-        .await
+        .await?;
+    active.owners.insert(note_id, page);
+    Ok(ticket)
 }
 
 #[tauri::command]
 pub async fn iroh_join(
-    app: AppHandle,
+    webview: tauri::Webview,
     state: tauri::State<'_, IrohState>,
     note_id: String,
     live_secret: String,
@@ -471,6 +540,8 @@ pub async fn iroh_join(
     ticket: String,
     repository_handle: Option<String>,
 ) -> Result<(), String> {
+    let page = state.page(webview.label());
+    let app = webview.app_handle().clone();
     let repository = match repository_handle {
         Some(handle) => {
             let id = crate::repository_engine::repository_identity(&app, &handle).await?;
@@ -478,11 +549,13 @@ pub async fn iroh_join(
         }
         None => None,
     };
-    state
-        .lock_online()
-        .await?
-        .as_mut()
-        .expect("runtime initialized")
+    let mut runtime = state.lock_online().await?;
+    if !state.is_current(&page) {
+        state.shut_down_if_idle(&mut runtime).await;
+        return Err(RELOADED.into());
+    }
+    let active = runtime.as_mut().expect("runtime initialized");
+    active
         .join(
             &app,
             &note_id,
@@ -491,7 +564,9 @@ pub async fn iroh_join(
             &ticket,
             repository,
         )
-        .await
+        .await?;
+    active.owners.insert(note_id, page);
+    Ok(())
 }
 
 pub(crate) async fn broadcast_document(
@@ -562,19 +637,75 @@ pub async fn iroh_leave(
         return Ok(());
     };
     active.leave(&note_id, &transport_id);
-    // An idle endpoint still pings its relay every 15s and re-probes the network every ~20s, which
-    // keeps a mobile radio awake. Host and join start a fresh one on demand.
-    if active.topics.is_empty() && state.connecting.load(Ordering::SeqCst) == 0 {
-        if let Some(idle) = runtime.take() {
-            idle.shutdown().await;
-        }
-    }
+    state.shut_down_if_idle(&mut runtime).await;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::note_topic_id;
+    use super::*;
+
+    /// A runtime that reaches no relay and publishes its address nowhere.
+    async fn offline() -> IrohRuntime {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        IrohRuntime {
+            router: Router::builder(endpoint.clone()).spawn(),
+            endpoint,
+            gossip,
+            memory_lookup: MemoryLookup::new(),
+            topics: HashMap::new(),
+            owners: HashMap::new(),
+        }
+    }
+
+    async fn attach(state: &IrohState, note_id: &str, window: &str) {
+        let page = state.page(window);
+        let mut runtime = state.runtime.lock().await;
+        let active = runtime.as_mut().unwrap();
+        let topic = active
+            .gossip
+            .subscribe(note_topic_id("secret", note_id), vec![])
+            .await
+            .unwrap();
+        let topic = ActiveTopic {
+            transport_id: note_id.into(),
+            repository_id: None,
+            sender: topic.split().0,
+            cancel: None,
+        };
+        active.topics.insert(note_id.into(), topic);
+        active.owners.insert(note_id.into(), page);
+    }
+
+    #[tokio::test]
+    async fn a_reload_leaves_what_the_old_page_joined_and_nothing_else() {
+        let state = IrohState::new();
+        *state.runtime.lock().await = Some(offline().await);
+        attach(&state, "old", "main").await;
+        attach(&state, "other-window", "other").await;
+
+        state.next_page("main");
+        attach(&state, "new", "main").await;
+        state.leave_reloaded().await;
+
+        let mut left: Vec<String> = (state.runtime.lock().await.as_ref().unwrap())
+            .topics
+            .keys()
+            .cloned()
+            .collect();
+        left.sort();
+        assert_eq!(left, ["new", "other-window"]);
+
+        state.next_page("main");
+        state.next_page("other");
+        state.leave_reloaded().await;
+        assert!(state.runtime.lock().await.is_none());
+    }
 
     #[test]
     fn topic_depends_on_secret() {
