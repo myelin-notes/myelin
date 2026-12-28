@@ -144,9 +144,20 @@ export function RepositoryConversionGate() {
         {step === 'ask' && (
           <>
             {error && (
-              <p className="wrap-anywhere rounded-lg bg-destructive/5 px-4 py-2.5 text-destructive text-xs">
-                {error}
-              </p>
+              <div className="wrap-anywhere grid gap-1 rounded-lg bg-destructive/5 px-4 py-2.5 text-xs">
+                {status.config.kind !== 'local' && (
+                  <p className="text-destructive">{copy.needsConnection}</p>
+                )}
+                <p
+                  className={
+                    status.config.kind === 'local'
+                      ? 'text-destructive'
+                      : 'text-text-muted'
+                  }
+                >
+                  {error}
+                </p>
+              </div>
             )}
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setDismissed(true)}>

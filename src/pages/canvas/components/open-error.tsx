@@ -15,7 +15,8 @@ interface OpenErrorProps {
 export function OpenError({ noteId, error, onRetry }: OpenErrorProps) {
   const copy = useMessages().conversion;
   const repository = useRepository();
-  const problem = useRepositoryStatus().unconvertedNotes[noteId];
+  const { config, unconvertedNotes } = useRepositoryStatus();
+  const problem = unconvertedNotes[noteId];
   const [legacy, setLegacy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -34,7 +35,12 @@ export function OpenError({ noteId, error, onRetry }: OpenErrorProps) {
   const convert = (retry = false) => {
     setFailure(null);
     repository.convertLibrary(retry).then(onRetry, (cause: unknown) => {
-      setFailure(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setFailure(
+        config.kind === 'local'
+          ? message
+          : `${copy.needsConnection} ${message}`,
+      );
     });
   };
 
@@ -67,7 +73,7 @@ export function OpenError({ noteId, error, onRetry }: OpenErrorProps) {
           ) : (
             <Button
               variant="outline"
-              onClick={reason === 'crashed' ? () => convert(true) : onRetry}
+              onClick={reason ? () => convert(true) : onRetry}
             >
               {copy.retry}
             </Button>

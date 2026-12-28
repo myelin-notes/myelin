@@ -1541,6 +1541,8 @@ const en = {
     doneDescription:
       'Your library is ready, apart from these notes. A note that could not be converted was left exactly as it was.',
     done: 'Continue',
+    needsConnection:
+      'Converting a synced library needs a connection to GitHub or Google Drive. Your notes are safe. Check your connection and try again.',
     notConverted:
       'This note is in an older format. Convert your library to open it.',
     cannotOpen: 'This note can’t be opened',

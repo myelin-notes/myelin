@@ -1537,6 +1537,8 @@ const tr: typeof en = {
     doneDescription:
       'Bu notlar dışında kitaplığınız hazır. Dönüştürülemeyen notlar olduğu gibi bırakıldı.',
     done: 'Devam et',
+    needsConnection:
+      'Eşitlenen bir kitaplığı dönüştürmek için GitHub veya Google Drive bağlantısı gerekir. Notlarınız güvende. Bağlantınızı denetleyip yeniden deneyin.',
     notConverted:
       'Bu not eski bir biçimde. Açmak için kitaplığınızı dönüştürün.',
     cannotOpen: 'Bu not açılamıyor',

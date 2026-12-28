@@ -1485,6 +1485,8 @@ const zhHans: typeof en = {
     doneTitle: '部分笔记需要留意',
     doneDescription: '除以下笔记外，资料库已就绪。无法转换的笔记保持原样。',
     done: '继续',
+    needsConnection:
+      '转换已同步的资料库需要连接 GitHub 或 Google Drive。你的笔记是安全的。请检查网络连接后重试。',
     notConverted: '此笔记使用旧格式。请转换资料库后再打开。',
     cannotOpen: '无法打开此笔记',
     skippedSummary: '部分笔记无法同步。',

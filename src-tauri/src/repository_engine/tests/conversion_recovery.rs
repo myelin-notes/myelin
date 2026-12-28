@@ -687,3 +687,38 @@ async fn a_cancel_or_a_quit_in_the_middle_of_a_note_blames_none() {
         assert_eq!(engine.status().await.legacy_notes, 0);
     }
 }
+
+#[tokio::test]
+async fn a_refused_note_converts_once_its_file_is_put_right() {
+    for synced in [false, true] {
+        let (manifest, files) = legacy_library(&["note"]);
+        let (state, server) = github(manifest, files).await;
+        let directory = TestDirectory::new();
+        let engine = directory.engine(synced);
+        if synced {
+            sync(&engine, &server).await;
+        } else {
+            seed(&engine, "note", "mcanvas", legacy_note()).await;
+        }
+        // Damaged where the conversion reads it: the remote of a library that syncs.
+        let path = directory.0.join("data/files/note.myelin");
+        let replace = |bytes: &[u8], head: &str| {
+            if synced {
+                let mut remote = state.lock().unwrap();
+                remote.files.insert("note".into(), bytes.to_vec());
+                remote.head = head.repeat(40);
+            } else {
+                fs::write(&path, bytes).unwrap();
+            }
+        };
+        replace(b"not a canvas", "d");
+        assert!(attempt(&engine, &server, run()).await);
+        assert_eq!(problems(&engine), problem("note", "damaged"), "{synced}");
+
+        replace(&legacy_note(), "f");
+        assert!(attempt(&engine, &server, run()).await);
+
+        v1(&stored_file(&directory, "note.myelin"));
+        assert_eq!(problems(&engine), [], "{synced}");
+    }
+}

@@ -245,8 +245,8 @@ export function RepositorySetup({
             )}
           />
           {Object.values(repositoryStatus.unconvertedNotes).some(
-            // A version the app died on is listed as its note's `version`.
-            (reason) => reason === 'crashed' || reason === 'version',
+            // A note that only misses media is converted already.
+            (reason) => reason !== 'missing-media',
           ) && (
             <Button
               variant="outline"

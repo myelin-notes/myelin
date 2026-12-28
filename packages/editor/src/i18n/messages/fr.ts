@@ -1567,6 +1567,8 @@ const fr: typeof en = {
     doneDescription:
       'Votre bibliothèque est prête, à l’exception de ces notes. Une note qui n’a pas pu être convertie a été laissée telle quelle.',
     done: 'Continuer',
+    needsConnection:
+      'La conversion d’une bibliothèque synchronisée nécessite une connexion à GitHub ou Google Drive. Vos notes sont en sécurité. Vérifiez votre connexion et réessayez.',
     notConverted:
       'Cette note est dans un ancien format. Convertissez votre bibliothèque pour l’ouvrir.',
     cannotOpen: 'Impossible d’ouvrir cette note',

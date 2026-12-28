@@ -1555,6 +1555,8 @@ const es: typeof en = {
     doneDescription:
       'Tu biblioteca está lista, salvo estas notas. Las notas que no se pudieron convertir se dejaron tal como estaban.',
     done: 'Continuar',
+    needsConnection:
+      'Para convertir una biblioteca sincronizada se necesita conexión con GitHub o Google Drive. Tus notas están a salvo. Comprueba la conexión y vuelve a intentarlo.',
     notConverted:
       'Esta nota está en un formato anterior. Convierte tu biblioteca para abrirla.',
     cannotOpen: 'No se puede abrir esta nota',
