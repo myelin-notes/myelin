@@ -1564,7 +1564,7 @@ export class McpToolService {
       ? await this.options.repository.getBacklinks(nodeId)
       : undefined;
 
-    await this.options.repository.renameNode(nodeId, newName);
+    // First, because an unreadable note stops the whole rename.
     const referenceUpdates = shouldUpdateReferences
       ? await renameNoteReferences(
           this.options.repository,
@@ -1573,6 +1573,7 @@ export class McpToolService {
           backlinks,
         )
       : null;
+    await this.options.repository.renameNode(nodeId, newName);
 
     return {
       node: await nodeListItem(

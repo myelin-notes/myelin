@@ -20,7 +20,6 @@ import { cn } from '@myelin/editor/utils';
 import { Logger } from '@myelin/shared/logger';
 import { errorDescription } from '@/components/command-palette/utils';
 import { useFlagTypeActions } from '@/components/flag-type-options';
-import { warnSkippedNotes } from '@/components/skipped-notes-toast';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,6 +37,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { warnUnreadableNotes } from '@/components/unreadable-notes-toast';
 import { openNote } from '@/lib/note/navigation';
 import { useRepository, useRepositoryStatus } from '@/lib/sync';
 import { isTemplatesRoot } from '@/lib/sync/repo/shared';
@@ -193,16 +193,17 @@ export function FlagsPage() {
       );
     }
     repository.editFlags(targets, edit).then(
-      (skippedNotes) => {
-        warnSkippedNotes(skippedNotes);
+      () => {
         select(targets.map(flagKey), false);
         setReloadKey((key) => key + 1);
       },
       (error) => {
-        logger.error('Failed to edit flags', error, { action: edit.action });
-        toast.error(labels.editFailed, {
-          description: errorDescription(error),
-        });
+        if (!warnUnreadableNotes(error)) {
+          logger.error('Failed to edit flags', error, { action: edit.action });
+          toast.error(labels.editFailed, {
+            description: errorDescription(error),
+          });
+        }
         setReloadKey((key) => key + 1);
       },
     );

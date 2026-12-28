@@ -1587,10 +1587,10 @@ const fr: typeof en = {
         'Des images ou des fichiers de cette note, ou de ses versions enregistrées, sont manquants ou endommagés.',
     },
   },
-  skippedNotes: {
-    title: 'Certaines notes ont été ignorées',
+  unreadableNotes: {
+    title: 'Aucun lien ni drapeau n’a été modifié',
     description: (names: string) =>
-      `Ces notes n’ont pas pu être lues et n’ont pas été modifiées : ${names}`,
+      `Ces notes sont illisibles : ${names}. Restaurez une version antérieure ou supprimez-les, puis réessayez.`,
   },
   shutdown: {
     title: 'Enregistrement des modifications…',

@@ -95,6 +95,7 @@ import type {
   VFSNode,
   VFSNodeId,
 } from './types';
+import { UnreadableNotesError } from './unreadable-notes';
 
 export interface MetadataTargets {
   nodes?: string[];
@@ -601,10 +602,18 @@ export class NativeRepository implements Repository {
     return this.operation({ kind: 'import-one-note', ...request });
   }
 
-  renameReferences(
+  /** Changes every note or, with an `UnreadableNotesError`, none. */
+  async renameReferences(
     request: RenameReferencesRequest,
   ): Promise<RenameReferencesResult> {
-    return this.operation({ kind: 'rename-references', ...request });
+    const result = await this.operation({
+      kind: 'rename-references',
+      ...request,
+    });
+    if ('unreadableNotes' in result) {
+      throw new UnreadableNotesError(result.unreadableNotes);
+    }
+    return result;
   }
   createFileVersionIfDue(
     nodeId: VFSNodeId,
@@ -1130,17 +1139,19 @@ export class NativeRepository implements Repository {
     return { flags, unreadNotes };
   }
 
-  /** Returns the names of the notes it could not read and left as they are. */
+  /** Changes every note or, with an `UnreadableNotesError`, none. */
   async editFlags(
     flags: readonly Pick<NoteFlag, 'noteId' | 'id'>[],
     edit: FlagEdit,
-  ): Promise<string[]> {
+  ): Promise<void> {
     const flagIds: Record<VFSNodeId, string[]> = {};
     for (const flag of flags) {
       (flagIds[flag.noteId] ??= []).push(flag.id);
     }
     const result = await this.operation({ kind: 'edit-flags', flagIds, edit });
-    return result?.skippedNotes ?? [];
+    if (result) {
+      throw new UnreadableNotesError(result.unreadableNotes);
+    }
   }
 
   async getNoteGraph(): Promise<RepositoryNoteGraph> {

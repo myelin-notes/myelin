@@ -1500,9 +1500,10 @@ const zhHans: typeof en = {
       'missing-media': '此笔记或其历史版本中的部分图片或文件缺失或损坏。',
     },
   },
-  skippedNotes: {
-    title: '部分笔记被跳过',
-    description: (names: string) => `以下笔记无法读取，未作更改：${names}`,
+  unreadableNotes: {
+    title: '未更改任何链接或旗标',
+    description: (names: string) =>
+      `以下笔记无法读取：${names}。请恢复其早期版本或将其删除，然后重试。`,
   },
   shutdown: {
     title: '正在保存更改…',

@@ -3,6 +3,7 @@ import { ElementType } from '@myelin/editor/elements/element-type';
 import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import { buildCanvas } from '@/lib/sync/open-canvas';
+import { UnreadableNotesError } from '@/lib/sync/repo/unreadable-notes';
 import { TestRepository } from '@/test/test-repository';
 import { McpToolService } from './tools';
 import type { McpNoteReadModel, McpPageFrameContent } from './types';
@@ -272,6 +273,14 @@ describe('MCP tool service', () => {
       newName: 'Renamed MCP Target',
       referenceKind: 'note',
     });
+
+    renameReferences.mockRejectedValue(new UnreadableNotesError(['Broken']));
+    await expect(
+      service.callTool('rename_node', { nodeId: targetId, newName: 'Again' }),
+    ).rejects.toThrow('Broken');
+    expect((await repository.getNode(targetId))?.name).toBe(
+      'Renamed MCP Target',
+    );
   });
 
   it('blocks write tools unless direct writes are allowed', async () => {

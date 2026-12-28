@@ -1556,10 +1556,10 @@ const tr: typeof en = {
         'Notta veya kayıtlı sürümlerinde bazı resimler veya dosyalar eksik ya da hasarlı.',
     },
   },
-  skippedNotes: {
-    title: 'Bazı notlar atlandı',
+  unreadableNotes: {
+    title: 'Hiçbir bağlantı veya bayrak değiştirilmedi',
     description: (names: string) =>
-      `Şu notlar okunamadığı için değiştirilmedi: ${names}`,
+      `Şu notlar okunamıyor: ${names}. Önceki bir sürümünü geri yükleyin veya silin, sonra yeniden deneyin.`,
   },
   shutdown: {
     title: 'Değişiklikler kaydediliyor…',

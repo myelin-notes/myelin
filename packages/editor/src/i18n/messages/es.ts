@@ -1574,10 +1574,10 @@ const es: typeof en = {
         'Faltan o están dañados algunas imágenes o archivos de la nota o de sus versiones guardadas.',
     },
   },
-  skippedNotes: {
-    title: 'Se omitieron algunas notas',
+  unreadableNotes: {
+    title: 'No se cambió ningún enlace ni bandera',
     description: (names: string) =>
-      `No se pudieron leer estas notas, así que no se han cambiado: ${names}`,
+      `No se pueden leer estas notas: ${names}. Restaura una versión anterior o elimínalas y vuelve a intentarlo.`,
   },
   shutdown: {
     title: 'Guardando cambios…',

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { FlagType } from '@myelin/editor/sync/repo/types';
 import type { NoteFlag } from '@/lib/sync/repo/types';
+import { UnreadableNotesError } from '@/lib/sync/repo/unreadable-notes';
 import { useFlagTypeActions } from './flag-type-options';
 
 const types: FlagType[] = [
@@ -89,23 +90,22 @@ it('keeps a flag type while a note that could not be read may use it, and names 
       flags: used,
       unreadNotes: ['Damaged'],
     });
-    mocks.repository.editFlags.mockResolvedValue([]);
     await removeReview();
   }
-  expect(mocks.repository.editFlags).toHaveBeenCalledExactlyOnceWith([flag], {
-    action: 'remove',
-  });
+  expect(mocks.repository.editFlags).not.toHaveBeenCalled();
   expect(mocks.setTypes).not.toHaveBeenCalled();
   expect(mocks.warning).toHaveBeenCalledTimes(2);
   expect(mocks.warning.mock.calls[0][1].description).toContain('Damaged');
 });
 
-it('keeps a flag type when removing its flags leaves a note out', async () => {
+it('keeps a flag type when an unreadable note stops removing its flags', async () => {
   mocks.repository.listFlags.mockResolvedValue({
     flags: [flag],
     unreadNotes: [],
   });
-  mocks.repository.editFlags.mockResolvedValue(['Damaged']);
+  mocks.repository.editFlags.mockRejectedValue(
+    new UnreadableNotesError(['Damaged']),
+  );
   await removeReview();
   expect(mocks.setTypes).not.toHaveBeenCalled();
 });

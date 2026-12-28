@@ -21,6 +21,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { warnUnreadableNotes } from '@/components/unreadable-notes-toast';
 import { useRepository } from '@/lib/sync';
 import type { NoteFlag } from '@/lib/sync/repo/types';
 
@@ -38,7 +39,6 @@ export function useFlagTypeActions(onFlagsRemoved?: () => void) {
   const [pendingRemoval, setPendingRemoval] = useState<{
     type: FlagType;
     flags: NoteFlag[];
-    unreadNotes: string[];
   } | null>(null);
 
   const save = (next: FlagType[]) => {
@@ -63,27 +63,26 @@ export function useFlagTypeActions(onFlagsRemoved?: () => void) {
     save([...types, { id, name: labels.newFlag, color }]);
     return id;
   };
-  // A note that could not be read may still use the type, so the type then stays.
-  const removeType = (type: FlagType, unreadNotes: readonly string[]) => {
-    if (unreadNotes.length === 0) {
-      save(types.filter((candidate) => candidate.id !== type.id));
-      return;
-    }
-    toast.warning(labels.kept, {
-      description: labels.keptDescription(unreadNotes.join(', ')),
-    });
-  };
+  const removeType = (type: FlagType) =>
+    save(types.filter((candidate) => candidate.id !== type.id));
   // Flags of a deleted type would silently resolve to the first remaining type, so they go too.
   const remove = (type: FlagType) => {
     repository.listFlags().then(
       ({ flags, unreadNotes }) => {
+        // A note that could not be read may still use the type.
+        if (unreadNotes.length > 0) {
+          toast.warning(labels.kept, {
+            description: labels.keptDescription(unreadNotes.join(', ')),
+          });
+          return;
+        }
         const used = flags.filter(
           (flag) => resolveFlagType(types, flag.flagTypeId)?.id === type.id,
         );
         if (used.length === 0) {
-          removeType(type, unreadNotes);
+          removeType(type);
         } else {
-          setPendingRemoval({ type, flags: used, unreadNotes });
+          setPendingRemoval({ type, flags: used });
         }
       },
       (error) => {
@@ -95,14 +94,17 @@ export function useFlagTypeActions(onFlagsRemoved?: () => void) {
     if (!pendingRemoval) {
       return;
     }
-    const { type, flags, unreadNotes } = pendingRemoval;
+    const { type, flags } = pendingRemoval;
     setPendingRemoval(null);
     repository.editFlags(flags, { action: 'remove' }).then(
-      (skippedNotes) => {
-        removeType(type, [...new Set([...unreadNotes, ...skippedNotes])]);
+      () => {
+        removeType(type);
         onFlagsRemoved?.();
       },
       (error) => {
+        if (warnUnreadableNotes(error)) {
+          return;
+        }
         logger.error('Failed to delete flags of a removed type', error);
         toast.error(strings.flagsPage.editFailed, {
           description: errorDescription(error),

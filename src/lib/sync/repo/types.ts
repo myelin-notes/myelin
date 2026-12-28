@@ -38,8 +38,6 @@ export interface RenameReferencesRequest {
 export interface RenameReferencesResult {
   sourceCount: number;
   linkCount: number;
-  /** Names of notes that could not be read and so keep the old title. */
-  skippedNotes?: string[];
 }
 
 export interface FlagListing {

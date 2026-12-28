@@ -4,7 +4,6 @@ import type { NoteBacklink, VFSNodeId } from './types';
 export interface RenamePageFrameReferencesResult {
   sourceCount: number;
   linkCount: number;
-  skippedNotes?: string[];
 }
 
 /**

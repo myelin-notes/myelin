@@ -1,5 +1,6 @@
 use super::{
     document::{self, Canvas},
+    references,
     store::{file_name, FileWrite, Store},
     Changes, DocumentNotification,
 };
@@ -80,16 +81,15 @@ pub(super) fn edit(
 ) -> Result<(Value, Changes), String> {
     let mut changes = Changes::default();
     let mut files = Vec::new();
-    let mut skipped = Vec::new();
+    let unreadable = references::unreadable(state, flag_ids.keys());
+    if !unreadable.is_empty() {
+        return Ok((json!({"unreadableNotes": unreadable}), changes));
+    }
     for (id, ids) in flag_ids {
         if !state.manifest.node(&id).is_some_and(Node::is_canvas) {
             continue;
         }
-        let Ok(doc) = state.doc(&id) else {
-            skipped.push(state.manifest.nodes[&id].name.clone());
-            continue;
-        };
-        let before = document::vector(doc);
+        let before = document::vector(state.doc(&id)?);
         state.transaction_active = true;
         if apply(state.doc_mut(&id)?, &ids, &edit) == 0 {
             continue;
@@ -125,11 +125,5 @@ pub(super) fn edit(
         state.commit(files)?;
     }
     changes.wake_remote = !changes.changed.is_empty() && state.remote;
-    let result = if skipped.is_empty() {
-        Value::Null
-    } else {
-        skipped.sort();
-        json!({"skippedNotes": skipped})
-    };
-    Ok((result, changes))
+    Ok((Value::Null, changes))
 }

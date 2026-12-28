@@ -47,7 +47,7 @@ async fn with_damaged_note(
 }
 
 #[tokio::test]
-async fn a_rename_leaves_out_an_unreadable_note_names_it_and_renames_the_rest() {
+async fn a_rename_changes_nothing_while_a_linking_note_is_unreadable_and_names_it() {
     let directory = TestDirectory::new();
     let notes = [
         ("first", linking_note()),
@@ -66,23 +66,20 @@ async fn a_rename_leaves_out_an_unreadable_note_names_it_and_renames_the_rest() 
         .await
         .unwrap();
 
-    assert_eq!(
-        result,
-        json!({"sourceCount": 2, "linkCount": 2, "skippedNotes": ["damaged.myelin"]})
-    );
-    assert_eq!(changes.changed, ["first", "last"]);
+    assert_eq!(result, json!({"unreadableNotes": ["damaged.myelin"]}));
+    assert!(changes.changed.is_empty());
     drop(engine);
     let engine = directory.engine(false);
     for id in ["first", "last"] {
         let links = document::links(&document::decode(&read(&engine, id).await).unwrap());
-        assert_eq!(links[0]["title"], "New");
+        assert_eq!(links[0]["title"], "Old");
     }
     let damaged = fs::read(directory.0.join("data/files/damaged.myelin")).unwrap();
     assert_eq!(damaged, DAMAGED);
 }
 
 #[tokio::test]
-async fn a_flag_edit_leaves_out_an_unreadable_note_names_it_and_edits_the_rest() {
+async fn a_flag_edit_changes_nothing_while_one_of_the_notes_is_unreadable_and_names_it() {
     let directory = TestDirectory::new();
     let notes = [
         ("first", note(&["a"])),
@@ -106,11 +103,11 @@ async fn a_flag_edit_leaves_out_an_unreadable_note_names_it_and_edits_the_rest()
         .await
         .unwrap();
 
-    assert_eq!(result, json!({"skippedNotes": ["damaged.myelin"]}));
+    assert_eq!(result, json!({"unreadableNotes": ["damaged.myelin"]}));
     drop(engine);
     let engine = directory.engine(false);
     for id in ["first", "last"] {
-        assert!(labels(&read(&engine, id).await).is_empty());
+        assert_eq!(labels(&read(&engine, id).await).len(), 1);
     }
     let damaged = fs::read(directory.0.join("data/files/damaged.myelin")).unwrap();
     assert_eq!(damaged, DAMAGED);

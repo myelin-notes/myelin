@@ -1560,10 +1560,10 @@ const en = {
         'Some pictures or files in it, or in its stored versions, are missing or damaged.',
     },
   },
-  skippedNotes: {
-    title: 'Some notes were left out',
+  unreadableNotes: {
+    title: 'No links or flags were changed',
     description: (names: string) =>
-      `These notes couldn’t be read and were not changed: ${names}`,
+      `These notes can’t be read: ${names}. Restore an earlier version of them or delete them, then try again.`,
   },
   shutdown: {
     title: 'Saving changes…',
