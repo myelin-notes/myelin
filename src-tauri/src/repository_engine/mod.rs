@@ -424,6 +424,23 @@ pub(crate) fn app_exiting(app: &AppHandle) {
     }
 }
 
+/// Reads the store back from disk after a failed write, and blocks it if that fails too.
+fn reopen(state: &mut Store) -> Result<(), String> {
+    match Store::open(state.root.clone(), state.remote) {
+        Ok(mut restored) => {
+            restored.open_media = std::mem::take(&mut state.open_media);
+            restored.data_version = state.data_version + 1;
+            *state = restored;
+            Ok(())
+        }
+        Err(error) => {
+            let error = format!("Repository durability requires recovery: {error}");
+            state.blocked = Some(error.clone());
+            Err(error)
+        }
+    }
+}
+
 impl RepositoryEngine {
     async fn with_store<T: Send + 'static>(
         &self,
@@ -435,25 +452,14 @@ impl RepositoryEngine {
             let mut state = store
                 .lock()
                 .map_err(|_| "Repository storage lock unavailable")?;
-            if let Some(error) = &state.blocked {
-                return Err(error.clone());
+            // What blocked it may have passed, such as a full disk, and quitting instead would lose
+            // the edits still waiting in the page.
+            if state.blocked.is_some() {
+                reopen(&mut state)?;
             }
             let result = action(&mut state);
             if result.is_err() && state.transaction_active {
-                let root = state.root.clone();
-                let remote = state.remote;
-                let version = state.data_version;
-                match Store::open(root, remote) {
-                    Ok(mut restored) => {
-                        restored.open_media = std::mem::take(&mut state.open_media);
-                        restored.data_version = version + 1;
-                        *state = restored;
-                    }
-                    Err(error) => {
-                        state.blocked =
-                            Some(format!("Repository durability requires recovery: {error}"));
-                    }
-                }
+                let _ = reopen(&mut state);
             }
             let notes = open_notes.lock().unwrap();
             let Store {

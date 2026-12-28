@@ -800,6 +800,11 @@ async fn failed_durability_blocks_more_writes_then_replays_the_delta_on_reopen()
         .unwrap()
         .contains("durability requires recovery"));
     fs::remove_dir(temporary).unwrap();
+    engine
+        .operate(RepositoryOperation::Manifest)
+        .await
+        .expect("saving works again once the cause is gone, without a restart");
+    assert!(!directory.0.join("data/.native-journal.json").exists());
     drop(engine);
     let reopened = directory.engine(true);
     update(&reopened, "remoteUpdate", "peer").await;
