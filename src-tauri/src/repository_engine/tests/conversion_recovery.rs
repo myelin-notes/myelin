@@ -722,3 +722,51 @@ async fn a_refused_note_converts_once_its_file_is_put_right() {
         assert_eq!(problems(&engine), [], "{synced}");
     }
 }
+
+#[tokio::test]
+async fn a_damaged_old_note_deleted_elsewhere_holds_up_nothing() {
+    for (pending_update, converting) in [(false, false), (false, true), (true, false), (true, true)]
+    {
+        let case = format!("pending update: {pending_update}, converting: {converting}");
+        let (manifest, files) = legacy_library(&["good", "hurt"]);
+        let (_state, server) = github(manifest, files).await;
+        let (first, second) = (TestDirectory::new(), TestDirectory::new());
+        let (one, mut two) = (first.engine(true), second.engine(true));
+        sync(&one, &server).await;
+        sync(&two, &server).await;
+        reword(&two, &second, "hurt", "unsent words").await;
+        let updates = second.0.join("data/.native-updates/hurt");
+        let hurt = if pending_update {
+            let update = fs::read_dir(&updates).unwrap().next().unwrap();
+            update.unwrap().path()
+        } else {
+            // Reopening folds the edit into the file.
+            drop(two);
+            two = second.engine(true);
+            second.0.join("data/files/hurt.myelin")
+        };
+        let intact = fs::read(&hurt).unwrap();
+        let damaged = intact[..intact.len() / 2].to_vec();
+        // A new file, because the cached remote copy is a hard link to the old one.
+        fs::remove_file(&hurt).unwrap();
+        fs::write(&hurt, &damaged).unwrap();
+        drop(two);
+        let two = second.engine(true);
+        delete_node(&one, "hurt").await;
+        sync(&one, &server).await;
+
+        for _ in 0..2 {
+            let conversion = converting.then(run);
+            let result = two
+                .cycle_converting(github_source(), &server.endpoints, conversion)
+                .await;
+            assert!(result.is_ok(), "{case}: {:?}", result.err());
+            assert_eq!(fs::read(&hurt).unwrap(), damaged, "{case}");
+            let skipped = two.status().await.skipped_notes;
+            assert!(skipped.contains_key("hurt"), "{case}: {skipped:?}");
+        }
+        if converting {
+            v1(&stored_file(&second, "good.myelin"));
+        }
+    }
+}

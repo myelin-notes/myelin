@@ -61,7 +61,7 @@ function open(bytes: Uint8Array | null, device: string) {
 /** The binding in an editor without a DOM: the state, and the plugin's view called as ProseMirror does. */
 class Editor {
   public state: EditorState;
-  public readonly composing = false;
+  public composing = false;
   private readonly views;
 
   public constructor(
@@ -708,4 +708,37 @@ it('leaves the card behind when a code block is cut out of a table cell', () => 
 
   expect(codeIds(editor)[0]).not.toBe(id);
   expect(link(editor)).toEqual([PAGE, id]);
+});
+
+it('holds remote changes on a page while an input method composes, then keeps the caret', () => {
+  vi.useFakeTimers();
+  const [a, b] = pair(p('a😀 e'));
+  const { handleDOMEvents } = a.state.plugins[0].props;
+  const compose = (name: 'compositionstart' | 'compositionend') =>
+    handleDOMEvents?.[name]?.call(
+      a.state.plugins[0],
+      a as unknown as EditorView,
+      {} as CompositionEvent,
+    );
+  a.dispatch(a.state.tr.setSelection(TextSelection.atEnd(a.doc)));
+
+  compose('compositionstart');
+  a.composing = true;
+  a.dispatch(a.state.tr.insertText('にほん'));
+  // Shares its first UTF-16 half with the emoji after it.
+  b.dispatch(b.state.tr.insertText('😂', 2));
+  a.document.applyRemote(b.document.takeUpdate() as Uint8Array);
+  expect(a.doc.textContent).toBe('a😀 eにほん');
+
+  const to = a.state.selection.from;
+  a.dispatch(a.state.tr.insertText('日本', to - 3, to));
+  a.composing = false;
+  compose('compositionend');
+  vi.runAllTimers();
+
+  expect(a.doc.textContent).toBe('a😂😀 e日本');
+  expect(a.state.selection.from).toBe(a.doc.content.size - 1);
+  sync(a, b);
+  expect(b.doc.toJSON()).toEqual(a.doc.toJSON());
+  vi.useRealTimers();
 });

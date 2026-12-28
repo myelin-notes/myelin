@@ -1528,3 +1528,81 @@ async fn edit_lost_to_a_concurrent_upload(deletes: bool) {
     }
     assert_eq!(uploads(), 0);
 }
+
+#[tokio::test]
+async fn a_damaged_note_with_unsent_edits_that_was_deleted_elsewhere_holds_up_nothing() {
+    for (way_out, pending_update) in [
+        ("put back", false),
+        ("put back", true),
+        ("delete", false),
+        ("delete", true),
+        ("restore", false),
+    ] {
+        let case = format!("{way_out}, pending update: {pending_update}");
+        let directories = [TestDirectory::new(), TestDirectory::new()];
+        let (state, server, [a, b], version) = two_devices_with_a_version(&directories).await;
+        seed(&a, "other", "myelin", note(&["here"])).await;
+        sync(&a, &server).await;
+        sync(&b, &server).await;
+
+        edit(&b, "note", |doc| flag(doc, "unsent")).await;
+        let mut b = b;
+        let file = directories[1].0.join("data/files/note.myelin");
+        let updates = directories[1].0.join("data/.native-updates/note");
+        let hurt = if pending_update {
+            let update = fs::read_dir(&updates).unwrap().next().unwrap();
+            update.unwrap().path()
+        } else {
+            // Reopening folds the edit into the file.
+            drop(b);
+            b = directories[1].engine(true);
+            file.clone()
+        };
+        let intact = fs::read(&hurt).unwrap();
+        let damaged = [&intact[..8], &[0xff; 64]].concat();
+        fs::write(&hurt, &damaged).unwrap();
+        // The app has not held the note since its file was damaged.
+        drop(b);
+        let b = directories[1].engine(true);
+
+        delete_node(&a, "note").await;
+        sync(&a, &server).await;
+        edit(&a, "other", |doc| flag(doc, "there")).await;
+        sync(&a, &server).await;
+
+        for _ in 0..2 {
+            sync(&b, &server).await;
+            assert_eq!(
+                labels(&read(&b, "other").await),
+                ["here", "there"],
+                "{case}"
+            );
+            assert_eq!(fs::read(&hurt).unwrap(), damaged, "{case}");
+            let skipped = b.status().await.skipped_notes;
+            assert!(skipped.contains_key("note"), "{case}: {skipped:?}");
+        }
+
+        match way_out {
+            "put back" => fs::write(&hurt, &intact).unwrap(),
+            "delete" => delete_node(&b, "note").await,
+            _ => {
+                restore(&b, &version).await;
+            }
+        }
+        sync(&b, &server).await;
+        sync(&b, &server).await;
+
+        assert!(b.status().await.skipped_notes.is_empty(), "{case}");
+        assert!(b.store.lock().unwrap().outbox.is_empty(), "{case}");
+        let recovered: Vec<_> = (state.lock().unwrap().files.iter())
+            .filter(|(id, _)| id.starts_with("conflict-"))
+            .map(|(_, bytes)| labels(bytes))
+            .collect();
+        let expected: &[&[&str]] = match way_out {
+            "put back" => &[&["one", "two", "unsent"]],
+            "delete" => &[],
+            _ => &[&["one"]],
+        };
+        assert_eq!(recovered, expected, "{case}");
+    }
+}

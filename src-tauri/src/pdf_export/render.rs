@@ -389,4 +389,37 @@ mod tests {
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("/MediaBox[0 0 150 120]"), "{text}");
     }
+
+    #[test]
+    fn overlapping_outlines_of_one_path_fill_together() {
+        let bytes = render(
+            serde_json::from_value(serde_json::json!({
+                "kind": "canvas",
+                "pages": [{"widthPt": 100, "heightPt": 80, "items": [{
+                    "t": "path",
+                    "pts": [10, 10, 40, 10, 40, 30, 10, 30, 20, 20, 50, 20, 50, 40, 20, 40],
+                    "starts": [0, 4],
+                    "closed": true,
+                    "fill": [255, 0, 0]
+                }]}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let start = bytes.windows(7).position(|w| w == b"stream\n").unwrap() + 7;
+        let mut content = String::new();
+        std::io::Read::read_to_string(
+            &mut flate2::read::ZlibDecoder::new(&bytes[start..]),
+            &mut content,
+        )
+        .unwrap();
+        // Flipped to the page's top-left corner, then both outlines in one nonzero fill: `f*`
+        // would leave their overlap empty.
+        assert_eq!(
+            content.split_whitespace().collect::<Vec<_>>().join(" "),
+            "q 1 0 0 -1 0 80 cm 1 0 0 rg \
+             10 10 m 40 10 l 40 30 l 10 30 l h \
+             20 20 m 50 20 l 50 40 l 20 40 l h f Q"
+        );
+    }
 }
