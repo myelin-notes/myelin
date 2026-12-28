@@ -1,5 +1,6 @@
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
+import type { CanvasDocument } from '../../canvas-core/document';
 import { getCanvasPalette } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { ElementRecord } from '../../element-record';
@@ -15,12 +16,25 @@ import type {
 import { ResizeHandles } from '../drawable-element';
 import { ElementType } from '../element-type';
 import { AudioPlayerView } from './player-view';
-import { discardAudioRecording } from './recording';
+import {
+  attachAudioRecording,
+  discardAudioRecording,
+  getAudioRecordingStatus,
+} from './recording';
 import { segmentsToText, toSegments } from './segments';
 import { decodeAudio, drawWaveform } from './waveform';
 
 export const AUDIO_NATURAL_WIDTH = 280;
 export const AUDIO_NATURAL_HEIGHT = 64;
+
+const RECORDED_FIELDS = [
+  'fileName',
+  'duration',
+  'mimeType',
+  'transcriptSegments',
+  'transcribingPeerId',
+  'audioData',
+];
 
 /** Stable fallback so renders without a live session don't churn props. */
 const NO_REMOTE_PEERS: readonly LivePeer[] = [];
@@ -52,6 +66,9 @@ export class AudioElement
   // prop and used by drawThumbnail.
   private _waveform: Float32Array | null = null;
   private _waveformForData: Uint8Array | null = null;
+
+  private _document: CanvasDocument | null = null;
+  private _unfollowRecording: (() => void) | null = null;
 
   private _root: HTMLDivElement | null = null;
   private _reactRoot: Root | null = null;
@@ -98,8 +115,30 @@ export class AudioElement
     this.setLivePeers(context.livePeers);
   }
 
+  public override bindDocument(document: CanvasDocument): void {
+    this._document = document;
+    const { state, isTranscribing } = getAudioRecordingStatus(this.uuid);
+    // A recording begun before this canvas writes to the record, not to this element.
+    if (state !== 'idle' || isTranscribing) {
+      this._unfollowRecording = attachAudioRecording(this.uuid, {
+        onStatusChange: () => this.syncFromRecord(RECORDED_FIELDS),
+      });
+    }
+  }
+
   public override disposeCanvas(): void {
-    this.discardRecording();
+    this._unfollowRecording?.();
+    // Also disposed when the canvas closes, and a recording carries on then.
+    if (!this._document?.order.includes(this.uuid)) {
+      this.discardRecording();
+    } else if (getAudioRecordingStatus(this.uuid).state !== 'idle') {
+      // Removed by another device while the canvas is closed, nothing could stop it.
+      this._document.onChange(({ removed }) => {
+        if (removed.includes(this.uuid)) {
+          this.discardRecording();
+        }
+      });
+    }
     super.disposeCanvas();
   }
 

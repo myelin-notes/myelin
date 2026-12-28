@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { Logger } from '@myelin/shared/logger';
 import { isTauri } from '@tauri-apps/api/core';
+import { shutdownAudioRecordingSessions } from '@/lib/audio-recording-lifecycle';
 import { createSyncCompletionTracker } from './analytics';
 import { RepositoryConversionGate } from './conversion-gate';
 import type { RepositoryConfig, RepositoryRuntimeStatus } from './repo/config';
@@ -232,9 +233,15 @@ export function RepositoryProvider({
       // Strict Mode replays setup with the same instance before this microtask.
       queueMicrotask(() => {
         if (mountedRepository.current !== repository) {
-          void repository.dispose().catch((error) => {
-            logger.error('Failed to dispose repository', error);
-          });
+          // A recording in progress is stored in the library it was made in.
+          void shutdownAudioRecordingSessions()
+            .catch((error) => {
+              logger.error('Failed to store recordings', error);
+            })
+            .then(() => repository.dispose())
+            .catch((error) => {
+              logger.error('Failed to dispose repository', error);
+            });
         }
       });
     };

@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
+import { CanvasDocument, mediaDigest } from '@myelin/editor/canvas-core';
+import { AudioElement } from '@myelin/editor/elements/audio/element';
+import { startAudioRecording } from '@myelin/editor/elements/audio/recording';
 import { noopTransport } from '@myelin/editor/sync/live/transport';
+import {
+  preserveCanvasSession,
+  registerAudioRecordingShutdownTask,
+  releaseCanvasSession,
+} from '@/lib/audio-recording-lifecycle';
+import { runShutdownTasks } from '@/lib/shutdown-tasks';
 import { saveSessionAndCreateVersion } from '@/pages/canvas/hooks/session-version-history';
 import {
   canvasWith,
@@ -18,7 +27,99 @@ function deferred() {
   return { promise, resolve };
 }
 
+vi.mock('@myelin/editor/elements/audio/waveform', () => ({
+  decodeAudio: async () => ({ duration: 2, waveform: new Float32Array(4) }),
+  drawWaveform: () => {},
+}));
+
 describe('native editor sessions', () => {
+  it.each([
+    'the window closes on a note that is not shown',
+    'the note is replaced while it records',
+  ])('stores a recording when %s', async (when) => {
+    class Recorder {
+      static isTypeSupported = () => true;
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() {
+        this.state = 'recording';
+        this.ondataavailable?.({ data: new Blob(['spoken']) });
+      }
+      stop() {
+        this.state = 'inactive';
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal('navigator', {
+      mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+    });
+    vi.stubGlobal('MediaRecorder', Recorder);
+    const native = nativeCanvasTarget();
+    const files = new Map<string, Uint8Array>();
+    native.target.storeMedia = async (bytes: Uint8Array) => {
+      const digest = mediaDigest(bytes);
+      files.set(digest, bytes);
+      return digest;
+    };
+    const session = await NoteSession.open('note', native.target);
+    const element = new AudioElement(crypto.randomUUID(), 'me');
+    element.bindRecord(
+      session.document.add(element.type, element.uuid, {
+        ...element.initialFields(),
+      }),
+    );
+    element.bindDocument(session.document);
+    await startAudioRecording(element.uuid, 'tab', 'owner-device', {
+      onRecorded: (data, duration, mimeType, waveform) =>
+        element.setAudioData(data, 'a.webm', duration, mimeType, waveform),
+      onTranscribed: () => {},
+      onTranscriptionClaimed: () => {},
+      onTranscriptionClaimReleased: () => {},
+    });
+    let update: Uint8Array | null | undefined;
+    if (when === 'the note is replaced while it records') {
+      await session.pull();
+      native.emit({
+        update: null,
+        origin: 'repository',
+        generation: 'replacement',
+        replacement: true,
+      });
+      element.disposeCanvas();
+      await releaseCanvasSession('tab', session);
+      await vi.waitFor(() =>
+        expect(native.target.createFile).toHaveBeenCalledOnce(),
+      );
+      update = native.target.createFile.mock.calls[0][3];
+    } else {
+      // What leaving the note does to its canvas and session.
+      element.disposeCanvas();
+      preserveCanvasSession('tab', session);
+      const unregister = registerAudioRecordingShutdownTask();
+      expect(await runShutdownTasks()).toEqual([]);
+      unregister();
+      ({ update } = await native.target.loadDocument());
+    }
+
+    const saved = new CanvasDocument(update!, {
+      device: 'check',
+      media: {
+        get: (digest) => files.get(digest),
+        put: mediaDigest,
+        load: async (digest) => files.get(digest) ?? null,
+        onArrival: () => {},
+      },
+      measureFormula: () => ({ width: 1, height: 1, top: 0 }),
+    });
+    expect(saved.elements.map((record) => record.get('audioData'))).toEqual([
+      new TextEncoder().encode('spoken'),
+    ]);
+    saved.close();
+    vi.unstubAllGlobals();
+  });
+
   it('renders edits before acknowledgement, coalesces queued deltas, and keeps history epochs separate', async () => {
     const native = nativeCanvasTarget();
     const gate = deferred();

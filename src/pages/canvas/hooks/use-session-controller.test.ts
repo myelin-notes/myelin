@@ -1,6 +1,11 @@
 import type { RefObject } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DrawableCanvas } from '@myelin/editor/drawable-canvas';
+import {
+  getAudioRecordingState,
+  startAudioRecording,
+  stopAudioRecording,
+} from '@myelin/editor/elements/audio/recording';
 import type { CanvasUiServices } from '@myelin/editor/elements/canvas-element-context';
 import { Logger } from '@myelin/shared/logger';
 import type {
@@ -407,6 +412,109 @@ describe('CanvasSessionController', () => {
     });
 
     await controller.dispose();
+  });
+
+  describe('while its tab records', () => {
+    class Recorder {
+      static isTypeSupported = () => true;
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() {
+        this.state = 'recording';
+        this.ondataavailable?.({ data: new Blob(['spoken']) });
+      }
+      stop() {
+        this.state = 'inactive';
+        this.onstop?.();
+      }
+    }
+
+    async function record(onRecorded = vi.fn()) {
+      vi.stubGlobal('navigator', {
+        mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+      });
+      vi.stubGlobal('MediaRecorder', Recorder);
+      await startAudioRecording('audio', 'tab-1', 'owner-device', {
+        onRecorded,
+        onTranscribed: () => {},
+        onTranscriptionClaimed: () => {},
+        onTranscriptionClaimReleased: () => {},
+      });
+      return onRecorded;
+    }
+
+    async function open(session: MockNoteSession, getNode = vi.fn()) {
+      const repository = {
+        kind: 'local',
+        openSession: vi.fn().mockResolvedValue(session),
+        getNode,
+      };
+      const controller = new CanvasSessionController(
+        repository as unknown as ControllerRepository,
+        { current: {} as HTMLCanvasElement },
+        { current: null },
+        { current: null },
+        { current: null },
+        { current: null },
+        { current: [] },
+        'tab-1',
+      );
+      return { controller, opening: controller.open('note'), repository };
+    }
+
+    it('keeps the session when the person comes back and leaves again at once', async () => {
+      const session = createSession('note');
+      const first = await open(session);
+      await first.opening;
+      await record();
+      await first.controller.dispose();
+
+      const node = createDeferred<undefined>();
+      const getNode = vi.fn(() => node.promise);
+      const back = await open(session, getNode);
+      await vi.waitFor(() => expect(getNode).toHaveBeenCalled());
+      const left = back.controller.dispose();
+      node.resolve(undefined);
+      await Promise.all([back.opening, left]);
+
+      expect(back.repository.openSession).not.toHaveBeenCalled();
+      expect(session.close).not.toHaveBeenCalled();
+      expect(getAudioRecordingState('audio')).toBe('recording');
+
+      await stopAudioRecording('audio');
+      await vi.waitFor(() => expect(session.close).toHaveBeenCalledOnce());
+    });
+
+    it('stops into a replaced note before closing it', async () => {
+      vi.stubGlobal(
+        'AudioContext',
+        class {
+          decodeAudioData = () => Promise.reject(new Error('no decoder'));
+          close = async () => {};
+        },
+      );
+      const session = Object.assign(createSession('note'), {
+        documentReplaced: false,
+      });
+      const { controller, opening } = await open(session);
+      await opening;
+      const steps: string[] = [];
+      session.close = vi.fn(async () => {
+        steps.push('closed');
+      });
+      await record(vi.fn(() => steps.push('recorded')));
+      // Long enough that an undecodable blob is still kept.
+      const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2_000);
+      session.documentReplaced = true;
+
+      await controller.dispose();
+
+      await vi.waitFor(() => expect(steps).toEqual(['recorded', 'closed']));
+      expect(getAudioRecordingState('audio')).toBe('idle');
+      later.mockRestore();
+    });
   });
 
   it('does not attach a late session after dispose', async () => {
