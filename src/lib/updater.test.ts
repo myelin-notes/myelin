@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { catalogs } from '@myelin/editor/i18n/messages';
 import type { DownloadEvent, Update } from '@tauri-apps/plugin-updater';
 
 type OnEvent = (event: DownloadEvent) => void;
@@ -79,6 +80,10 @@ describe('installUpdate', () => {
     vi.clearAllMocks();
     download.mockImplementation(async () => {});
     otherWindows.length = 0;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('reports progress against the content length, then relaunches', async () => {
@@ -179,6 +184,63 @@ describe('installUpdate', () => {
     await expect(installUpdate(fakeUpdate, () => {})).rejects.toThrow();
     expect(install).not.toHaveBeenCalled();
     expect(relaunch).not.toHaveBeenCalled();
+  });
+
+  async function giveUp(installing: Promise<void>, message: string) {
+    const rejected = expect(installing).rejects.toThrow(message);
+    await vi.advanceTimersByTimeAsync(60_100);
+    await rejected;
+  }
+
+  it('gives up on a window that never closes, and a retry installs the same download', async () => {
+    vi.useFakeTimers();
+    const { installUpdate } = await loadUpdater();
+    otherWindows.push({ label: 'second', close: async () => {} });
+
+    await giveUp(
+      installUpdate(fakeUpdate, () => {}),
+      catalogs.en.updater.windowStillOpen,
+    );
+
+    // It closes late, which must not finish the abandoned update.
+    otherWindows.length = 0;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(install).not.toHaveBeenCalled();
+    expect(relaunch).not.toHaveBeenCalled();
+
+    // The button may have remounted and checked again since.
+    await installUpdate({ ...fakeUpdate } as Update, () => {});
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up when this window does not finish saving', async () => {
+    vi.useFakeTimers();
+    const { installUpdate } = await loadUpdater();
+    const { registerShutdownTask } = await import('./shutdown-tasks');
+    registerShutdownTask(() => new Promise<void>(() => {}));
+
+    await giveUp(
+      installUpdate(fakeUpdate, () => {}),
+      catalogs.en.updater.saveTimedOut,
+    );
+    expect(install).not.toHaveBeenCalled();
+    expect(relaunch).not.toHaveBeenCalled();
+  });
+
+  it('waits for a slow save that does finish', async () => {
+    vi.useFakeTimers();
+    const { installUpdate } = await loadUpdater();
+    const { registerShutdownTask } = await import('./shutdown-tasks');
+    registerShutdownTask(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 20_000)),
+    );
+
+    const installing = installUpdate(fakeUpdate, () => {});
+    await vi.advanceTimersByTimeAsync(120_000);
+    await installing;
+    expect(relaunch).toHaveBeenCalledTimes(1);
   });
 
   it('does not install when another window cannot save', async () => {

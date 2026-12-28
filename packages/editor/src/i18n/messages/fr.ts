@@ -64,6 +64,10 @@ const fr: typeof en = {
     available: (version: string) =>
       `La version ${version} est disponible. Installez-la et redémarrez.`,
     failed: 'Échec de la mise à jour',
+    windowStillOpen:
+      'Une autre fenêtre n’a pas fini d’enregistrer, la mise à jour n’a donc pas été installée. Vérifiez cette fenêtre, puis choisissez de nouveau Mettre à jour.',
+    saveTimedOut:
+      'L’enregistrement a pris trop de temps. Choisissez Mettre à jour pour réessayer.',
   },
   windowControls: {
     minimize: 'Réduire',

@@ -63,6 +63,10 @@ const es: typeof en = {
     available: (version: string) =>
       `La versión ${version} está disponible. Instálala y reinicia.`,
     failed: 'La actualización falló',
+    windowStillOpen:
+      'Otra ventana no terminó de guardar, así que no se instaló la actualización. Revisa esa ventana y vuelve a elegir Actualizar.',
+    saveTimedOut:
+      'El guardado tardó demasiado. Elige Actualizar para volver a intentarlo.',
   },
   windowControls: {
     minimize: 'Minimizar',

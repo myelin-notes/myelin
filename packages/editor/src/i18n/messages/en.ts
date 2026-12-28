@@ -61,6 +61,9 @@ const en = {
     available: (version: string) =>
       `Version ${version} is available. Install it and restart.`,
     failed: 'Update failed',
+    windowStillOpen:
+      'Another window didn’t finish saving, so the update was not installed. Check that window, then choose Update again.',
+    saveTimedOut: 'Saving took too long. Choose Update to try again.',
   },
   windowControls: {
     minimize: 'Minimize',

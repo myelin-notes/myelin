@@ -57,6 +57,9 @@ const zhHans: typeof en = {
     installing: '更新中',
     available: (version: string) => `版本 ${version} 已发布，安装后将重启。`,
     failed: '更新失败',
+    windowStillOpen:
+      '另一个窗口尚未完成保存，因此未安装更新。请检查该窗口，然后再次选择“更新”。',
+    saveTimedOut: '保存耗时过长。请选择“更新”重试。',
   },
   windowControls: {
     minimize: '最小化',

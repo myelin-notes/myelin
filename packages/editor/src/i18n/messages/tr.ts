@@ -63,6 +63,10 @@ const tr: typeof en = {
     available: (version: string) =>
       `${version} sürümü mevcut. Yükleyin ve yeniden başlatın.`,
     failed: 'Güncelleme başarısız oldu',
+    windowStillOpen:
+      'Başka bir pencere kaydetmeyi bitirmediği için güncelleme yüklenmedi. O pencereyi kontrol edip Güncelle’yi yeniden seçin.',
+    saveTimedOut:
+      'Kaydetme çok uzun sürdü. Yeniden denemek için Güncelle’yi seçin.',
   },
   windowControls: {
     minimize: 'Simge durumuna küçült',
