@@ -31,8 +31,15 @@ import { renamePageFrameReferences } from './rename-page-frame-references';
 import { createRepository } from './repository-backends';
 import { createEmptyManifest } from './shared';
 
-const { listeners } = vi.hoisted(() => ({
+const { listeners, build } = vi.hoisted(() => ({
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
+  build: { mobilePlatform: null as string | null },
+}));
+vi.mock('@/lib/env', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/env')>()),
+  get MOBILE_PLATFORM() {
+    return build.mobilePlatform;
+  },
 }));
 vi.mock('@/lib/analytics', () => ({ trackEvent: vi.fn() }));
 vi.mock('@myelin/editor/pdf-renderer', () => ({
@@ -81,6 +88,7 @@ vi.mock('./github/credentials', () => ({
 
 beforeEach(() => {
   listeners.clear();
+  build.mobilePlatform = null;
   vi.mocked(invoke).mockReset();
 });
 
@@ -988,6 +996,85 @@ it('cancels a failed JS transfer without publishing a new file', async () => {
   expect(native.manifest().nodes).toEqual({});
   expect(native.files.size).toBe(0);
   expect(native.operations.at(-1)?.kind).toBe('cancel-transfer');
+  await repository.dispose();
+});
+
+const MEDIA_CHUNK = 256 * 1024;
+
+/** What each media invoke carried, with the staged chunks put back together. */
+function mediaBoundary(failAt?: 'stage' | 'store') {
+  const implementation = vi.mocked(invoke).getMockImplementation()!;
+  const carried: number[] = [];
+  const staged = new Map<string, number[]>();
+  const stored: number[][] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args, options) => {
+    const op = (args as { operation?: Record<string, unknown> })?.operation;
+    if (command === 'repository_store_media') {
+      const body = args as unknown as Uint8Array;
+      const headers = options?.headers as Record<string, string>;
+      const transferId = headers['x-transfer-id'];
+      carried.push(body.length);
+      if (failAt === 'store') {
+        throw new Error('Disk full');
+      }
+      stored.push(transferId ? staged.get(transferId)! : [...body]);
+      staged.delete(transferId);
+      return 'digest';
+    }
+    if (op?.kind === 'stage-bytes') {
+      const chunk = Buffer.from(op.bytesBase64 as string, 'base64');
+      carried.push(chunk.length);
+      if (failAt === 'stage' && op.offset !== 0) {
+        throw new Error('Disk full');
+      }
+      const id = op.transferId as string;
+      staged.set(id, [...(staged.get(id) ?? []), ...chunk]);
+      return;
+    }
+    if (op?.kind === 'cancel-transfer') {
+      staged.delete(op.transferId as string);
+      return;
+    }
+    return implementation(command, args, options);
+  });
+  return { carried, staged, stored };
+}
+
+it.each([
+  { platform: 'android', carried: [MEDIA_CHUNK, MEDIA_CHUNK, 1, 0] },
+  { platform: 'ios', carried: [MEDIA_CHUNK * 2 + 1] },
+  { platform: null, carried: [MEDIA_CHUNK * 2 + 1] },
+])('sends large media to native as $platform can take it', async ({
+  platform,
+  carried,
+}) => {
+  build.mobilePlatform = platform;
+  nativeBoundary();
+  const native = mediaBoundary();
+  const bytes = Uint8Array.from(
+    { length: MEDIA_CHUNK * 2 + 1 },
+    (_, i) => i % 251,
+  );
+  const repository = createRepository({ kind: 'local' }) as NativeRepository;
+  await repository.storeMedia(bytes);
+  expect(native.carried).toEqual(carried);
+  expect(Buffer.from(native.stored[0]).equals(bytes)).toBe(true);
+  await repository.dispose();
+});
+
+it.each([
+  'stage',
+  'store',
+] as const)('drops the staged Android media when the %s call fails', async (failAt) => {
+  build.mobilePlatform = 'android';
+  nativeBoundary();
+  const native = mediaBoundary(failAt);
+  const repository = createRepository({ kind: 'local' }) as NativeRepository;
+  await expect(
+    repository.storeMedia(new Uint8Array(MEDIA_CHUNK + 1)),
+  ).rejects.toThrow('Disk full');
+  expect(native.staged.size).toBe(0);
+  expect(native.stored).toEqual([]);
   await repository.dispose();
 });
 

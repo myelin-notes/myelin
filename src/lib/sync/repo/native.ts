@@ -8,6 +8,7 @@ import { Logger } from '@myelin/shared/logger';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { trackEvent } from '@/lib/analytics';
+import { MOBILE_PLATFORM } from '@/lib/env';
 import type { SearchIndex } from '@/lib/search';
 import type {
   NativeDocumentChange,
@@ -179,6 +180,10 @@ function emitNodesDeleted(ids: VFSNodeId[]): void {
 }
 
 const METADATA_MAX_RETRIES = 4;
+
+// Android's webview cannot send raw IPC bodies: bytes cross as a JSON array of numbers, which costs
+// the native side over 32 bytes of memory each.
+const ANDROID_MEDIA_CHUNK_BYTES = 256 * 1024;
 
 function isConflictError(error: unknown): boolean {
   return String(error).includes('Native metadata conflict');
@@ -471,22 +476,33 @@ export class NativeRepository implements Repository {
     if (bytes.length <= 8192) {
       return this.operation(withBytes(encode(bytes)));
     }
+    return this.transfer(bytes, 8192, (transferId) =>
+      this.operation({
+        kind: 'finish-transfer',
+        transferId,
+        operation: withBytes(''),
+      }),
+    );
+  }
+
+  /** Stages `bytes` natively, `chunkBytes` at a time, then lets `finish` consume them. */
+  private async transfer<T>(
+    bytes: Uint8Array,
+    chunkBytes: number,
+    finish: (transferId: string) => Promise<T>,
+  ): Promise<T> {
     const transferId = crypto.randomUUID();
     try {
-      for (let offset = 0; offset < bytes.length; offset += 8192) {
+      for (let offset = 0; offset < bytes.length; offset += chunkBytes) {
         await this.operation({
           kind: 'stage-bytes',
           transferId,
           offset,
-          bytesBase64: encode(bytes.subarray(offset, offset + 8192)),
+          bytesBase64: encode(bytes.subarray(offset, offset + chunkBytes)),
         });
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
-      return await this.operation({
-        kind: 'finish-transfer',
-        transferId,
-        operation: withBytes(''),
-      });
+      return await finish(transferId);
     } catch (error) {
       await this.operation({ kind: 'cancel-transfer', transferId }).catch(
         () => {},
@@ -687,9 +703,18 @@ export class NativeRepository implements Repository {
   /** Resolves once the media is on disk, and returns its SHA-256, the name canvases use for it. */
   async storeMedia(bytes: Uint8Array): Promise<string> {
     await this.initialize();
-    return invoke<string>('repository_store_media', bytes, {
-      headers: { 'x-repository-handle': this.handle },
-    });
+    const headers = { 'x-repository-handle': this.handle };
+    if (
+      MOBILE_PLATFORM !== 'android' ||
+      bytes.length <= ANDROID_MEDIA_CHUNK_BYTES
+    ) {
+      return invoke<string>('repository_store_media', bytes, { headers });
+    }
+    return this.transfer(bytes, ANDROID_MEDIA_CHUNK_BYTES, (transferId) =>
+      invoke<string>('repository_store_media', new Uint8Array(), {
+        headers: { ...headers, 'x-transfer-id': transferId },
+      }),
+    );
   }
   /**
    * Turns every canvas from before version 1 into one, on the remote too. Progress and what could

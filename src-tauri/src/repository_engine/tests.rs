@@ -2482,7 +2482,7 @@ async fn native_chunk_transfers_reject_bad_chunks_and_commit_only_complete_file_
         .resolve_transfer(RepositoryOperation::StageBytes {
             transfer_id: "oversize".into(),
             offset: 0,
-            bytes_base64: STANDARD.encode(vec![0; 8193])
+            bytes_base64: STANDARD.encode(vec![0; 256 * 1024 + 1])
         })
         .is_err());
     let operation = handle
@@ -2562,6 +2562,34 @@ async fn native_chunk_transfers_reject_bad_chunks_and_commit_only_complete_file_
         })
         .is_err());
     assert_eq!(read(&engine, "image").await, bytes);
+
+    let picture: Vec<u8> = (0..256 * 1024 + 5).map(|i| (i % 251) as u8).collect();
+    let manager = RepositoryManager::default();
+    let id = manager.attach(handle).await.ok().unwrap();
+    for (index, chunk) in picture.chunks(256 * 1024).enumerate() {
+        (manager.handles.lock().await.get_mut(&id).unwrap())
+            .resolve_transfer(RepositoryOperation::StageBytes {
+                transfer_id: "media".into(),
+                offset: index * 256 * 1024,
+                bytes_base64: STANDARD.encode(chunk),
+            })
+            .unwrap();
+    }
+    let (_, hash) = (manager.store_media(&id, Some("media"), Vec::new()).await).unwrap();
+    assert_eq!(hash, media::hash(&picture));
+    assert_eq!(
+        engine.store.lock().unwrap().read_media(&hash),
+        Some(picture)
+    );
+    assert!(manager.handles.lock().await[&id].transfers.is_empty());
+    assert!(manager
+        .store_media(&id, Some("media"), Vec::new())
+        .await
+        .is_err());
+    assert_eq!(
+        engine.store.lock().unwrap().read_media(&media::hash(&[])),
+        None
+    );
 }
 
 #[tokio::test]

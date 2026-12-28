@@ -1461,10 +1461,9 @@ pub async fn repository_store_media(
     request: tauri::ipc::Request<'_>,
 ) -> Result<String, String> {
     let (handle, bytes) = raw_request(&request)?;
-    let engine = manager.engine(handle).await?;
-    let hash = engine
-        .with_store(move |store| store.put_media(&bytes))
-        .await?;
+    // Android stages a large file in chunks first and sends an empty body.
+    let transfer_id = (request.headers().get("x-transfer-id")).and_then(|id| id.to_str().ok());
+    let (engine, hash) = manager.store_media(handle, transfer_id, bytes).await?;
     let _ = app.emit("repository-status", engine.status().await);
     Ok(hash)
 }
