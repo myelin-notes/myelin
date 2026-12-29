@@ -559,7 +559,7 @@ async fn a_note_that_cannot_be_synced_is_named_and_the_others_sync() {
     assert_eq!(skipped.len(), 1);
     assert_eq!(skipped["newer"], document::FORMAT_UNKNOWN);
 
-    // Deleting it elsewhere takes nothing from this device either.
+    // Deleting it elsewhere deletes it here too, edits included.
     {
         let mut remote = state.lock().unwrap();
         remote.manifest["nodes"]
@@ -583,8 +583,10 @@ async fn a_note_that_cannot_be_synced_is_named_and_the_others_sync() {
         .unwrap()
         .manifest
         .file("newer")
-        .is_some());
-    assert!(directory.0.join("data/files/newer.myelin").exists());
+        .is_none());
+    assert!(!directory.0.join("data/files/newer.myelin").exists());
+    assert!(engine.status().await.skipped_notes.is_empty());
+    assert!(engine.store.lock().unwrap().outbox.is_empty());
 }
 
 #[tokio::test]
@@ -1530,17 +1532,10 @@ async fn edit_lost_to_a_concurrent_upload(deletes: bool) {
 }
 
 #[tokio::test]
-async fn a_damaged_note_with_unsent_edits_that_was_deleted_elsewhere_holds_up_nothing() {
-    for (way_out, pending_update) in [
-        ("put back", false),
-        ("put back", true),
-        ("delete", false),
-        ("delete", true),
-        ("restore", false),
-    ] {
-        let case = format!("{way_out}, pending update: {pending_update}");
+async fn a_damaged_note_with_unsent_edits_that_was_deleted_elsewhere_is_deleted_here_too() {
+    for pending_update in [false, true] {
         let directories = [TestDirectory::new(), TestDirectory::new()];
-        let (state, server, [a, b], version) = two_devices_with_a_version(&directories).await;
+        let (state, server, [a, b], _) = two_devices_with_a_version(&directories).await;
         seed(&a, "other", "myelin", note(&["here"])).await;
         sync(&a, &server).await;
         sync(&b, &server).await;
@@ -1559,8 +1554,7 @@ async fn a_damaged_note_with_unsent_edits_that_was_deleted_elsewhere_holds_up_no
             file.clone()
         };
         let intact = fs::read(&hurt).unwrap();
-        let damaged = [&intact[..8], &[0xff; 64]].concat();
-        fs::write(&hurt, &damaged).unwrap();
+        fs::write(&hurt, [&intact[..8], &[0xff; 64]].concat()).unwrap();
         // The app has not held the note since its file was damaged.
         drop(b);
         let b = directories[1].engine(true);
@@ -1570,39 +1564,17 @@ async fn a_damaged_note_with_unsent_edits_that_was_deleted_elsewhere_holds_up_no
         edit(&a, "other", |doc| flag(doc, "there")).await;
         sync(&a, &server).await;
 
-        for _ in 0..2 {
-            sync(&b, &server).await;
-            assert_eq!(
-                labels(&read(&b, "other").await),
-                ["here", "there"],
-                "{case}"
-            );
-            assert_eq!(fs::read(&hurt).unwrap(), damaged, "{case}");
-            let skipped = b.status().await.skipped_notes;
-            assert!(skipped.contains_key("note"), "{case}: {skipped:?}");
-        }
-
-        match way_out {
-            "put back" => fs::write(&hurt, &intact).unwrap(),
-            "delete" => delete_node(&b, "note").await,
-            _ => {
-                restore(&b, &version).await;
-            }
-        }
-        sync(&b, &server).await;
         sync(&b, &server).await;
 
+        let case = format!("pending update: {pending_update}");
+        assert_eq!(
+            labels(&read(&b, "other").await),
+            ["here", "there"],
+            "{case}"
+        );
         assert!(b.status().await.skipped_notes.is_empty(), "{case}");
         assert!(b.store.lock().unwrap().outbox.is_empty(), "{case}");
-        let recovered: Vec<_> = (state.lock().unwrap().files.iter())
-            .filter(|(id, _)| id.starts_with("conflict-"))
-            .map(|(_, bytes)| labels(bytes))
-            .collect();
-        let expected: &[&[&str]] = match way_out {
-            "put back" => &[&["one", "two", "unsent"]],
-            "delete" => &[],
-            _ => &[&["one"]],
-        };
-        assert_eq!(recovered, expected, "{case}");
+        assert!(!file.exists() && !updates.exists(), "{case}");
+        assert!(recovered(&state).is_empty(), "{case}");
     }
 }

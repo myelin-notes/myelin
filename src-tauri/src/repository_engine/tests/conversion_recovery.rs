@@ -724,7 +724,7 @@ async fn a_refused_note_converts_once_its_file_is_put_right() {
 }
 
 #[tokio::test]
-async fn a_damaged_old_note_deleted_elsewhere_holds_up_nothing() {
+async fn a_damaged_old_note_deleted_elsewhere_is_deleted_here_too() {
     for (pending_update, converting) in [(false, false), (false, true), (true, false), (true, true)]
     {
         let case = format!("pending update: {pending_update}, converting: {converting}");
@@ -746,25 +746,23 @@ async fn a_damaged_old_note_deleted_elsewhere_holds_up_nothing() {
             second.0.join("data/files/hurt.myelin")
         };
         let intact = fs::read(&hurt).unwrap();
-        let damaged = intact[..intact.len() / 2].to_vec();
         // A new file, because the cached remote copy is a hard link to the old one.
         fs::remove_file(&hurt).unwrap();
-        fs::write(&hurt, &damaged).unwrap();
+        fs::write(&hurt, &intact[..intact.len() / 2]).unwrap();
         drop(two);
         let two = second.engine(true);
         delete_node(&one, "hurt").await;
         sync(&one, &server).await;
 
-        for _ in 0..2 {
-            let conversion = converting.then(run);
-            let result = two
-                .cycle_converting(github_source(), &server.endpoints, conversion)
-                .await;
-            assert!(result.is_ok(), "{case}: {:?}", result.err());
-            assert_eq!(fs::read(&hurt).unwrap(), damaged, "{case}");
-            let skipped = two.status().await.skipped_notes;
-            assert!(skipped.contains_key("hurt"), "{case}: {skipped:?}");
-        }
+        let conversion = converting.then(run);
+        let result = two
+            .cycle_converting(github_source(), &server.endpoints, conversion)
+            .await;
+        assert!(result.is_ok(), "{case}: {:?}", result.err());
+        assert!(two.status().await.skipped_notes.is_empty(), "{case}");
+        assert!(two.store.lock().unwrap().outbox.is_empty(), "{case}");
+        let file = second.0.join("data/files/hurt.myelin");
+        assert!(!file.exists() && !updates.exists(), "{case}");
         if converting {
             v1(&stored_file(&second, "good.myelin"));
         }

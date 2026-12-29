@@ -933,40 +933,25 @@ fn plan(captured: &mut Captured, mut remote: Snapshot, stage: &Path) -> Result<P
         if op["kind"] != "push-note" {
             continue;
         }
-        let source_id = op["nodeId"].as_str().ok_or("Invalid cached note ID")?;
-        let mut id = source_id.to_owned();
-        let Some(mut node) = captured.snapshot.manifest.file(source_id).cloned() else {
+        let id = op["nodeId"]
+            .as_str()
+            .ok_or("Invalid cached note ID")?
+            .to_owned();
+        let Some(node) = captured.snapshot.manifest.file(&id).cloned() else {
             continue;
         };
-        // Media is named by content, so it comes back under its own ID, never as a recovered copy.
+        // Media is only ever deleted for being unused, which this upload says it is not.
         if node.is_media() && remote.manifest.node(&id).is_none() {
             restore_media_node(&mut remote.manifest, &id, node.clone());
         }
-        let recovered = remote.manifest.node(&id).is_none() && remote.manifest.is_deleted(&id);
-        if recovered {
-            id = format!(
-                "conflict-{}",
-                op["queueRevision"]
-                    .as_str()
-                    .ok_or("Missing queued revision")?
-            );
-            node.id = id.clone();
-            node.name = format!("{} (Recovered deleted file)", node.name);
-            if node
-                .parent_id
-                .as_deref()
-                .is_some_and(|parent| remote.manifest.node(parent).is_none())
-            {
-                node.parent_id = None;
-            }
-            remote.manifest.nodes.insert(id.clone(), node.clone());
-        } else if remote.manifest.node(&id).is_none() {
+        // Deleted elsewhere, which wins over what was queued here.
+        if remote.manifest.node(&id).is_none() {
             continue;
         }
         let local = captured
             .snapshot
             .files
-            .get(source_id)
+            .get(&id)
             .ok_or("Queued repository file is missing")?
             .read()?;
         let old = remote
@@ -977,20 +962,15 @@ fn plan(captured: &mut Captured, mut remote: Snapshot, stage: &Path) -> Result<P
             .unwrap_or_default()
             .into_owned();
         // Named by content, so the local bytes are right whatever the remote holds.
-        let replacement = recovered || op["replaceFile"] == true || node.is_media();
+        let replacement = op["replaceFile"] == true || node.is_media();
         let mut new_media = Vec::new();
         let mut links = Vec::new();
         let bytes = if node.is_canvas() {
             let canvas = merged
-                .remove(source_id)
+                .remove(&id)
                 .ok_or("Queued repository file is missing")?;
             links = canvas.links;
-            // A recovered copy is a new file, with nothing on the remote to merge with.
-            let merged = if recovered {
-                local.to_vec()
-            } else {
-                canvas.bytes
-            };
+            let merged = canvas.bytes;
             add_media(captured, &mut remote, &mut additions, &merged)?;
             let extracted = media::extract(&merged);
             for (hash, bytes) in &extracted.media {
@@ -1223,7 +1203,7 @@ fn pull_canvas(
     })
 }
 
-// Whatever the remote did with a skipped note, this device keeps what it has.
+// A skipped note that the remote has no record of, not even of a deletion, stays on this device.
 fn keep_skipped(store: &Store, remote: &mut Manifest, skipped: &BTreeMap<String, String>) {
     for id in skipped.keys() {
         if remote.node(id).is_some() {
@@ -1231,7 +1211,6 @@ fn keep_skipped(store: &Store, remote: &mut Manifest, skipped: &BTreeMap<String,
         }
         if let Some(node) = store.manifest.node(id) {
             remote.nodes.insert(id.clone(), node.clone());
-            remote.deleted_nodes.remove(id);
         }
     }
 }
@@ -1249,67 +1228,16 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                 && old["nodeId"] == op["nodeId"]
         })
     });
-    let mut recovered_updates = Vec::new();
-    for op in store.outbox.clone() {
-        let Some(id) = op["nodeId"].as_str() else {
-            continue;
-        };
-        if op["kind"] != "push-note"
-            || !plan.snapshot.manifest.is_deleted(id)
-            || !store.manifest.file(id).is_some_and(|node| !node.is_media())
-            || skipped.contains_key(id)
-        {
-            continue;
-        }
-        let captured_op = captured
-            .operations
-            .iter()
-            .find(|old| old["kind"] == "push-note" && old["nodeId"] == id)
-            .unwrap_or(&op);
-        let recovery_id = format!(
-            "conflict-{}",
-            captured_op["queueRevision"]
-                .as_str()
-                .ok_or("Missing queued revision")?
-        );
-        let mut node = store.manifest.nodes[id].clone();
-        let local = store.read_file(&node)?;
-        let base = plan
-            .snapshot
-            .files
-            .get(&recovery_id)
-            .map(SnapshotFile::read)
-            .transpose()?;
-        let base_revision = base
-            .as_ref()
-            .map(|bytes| json!(super::store::revision(bytes)))
-            .unwrap_or(Value::Null);
-        let bytes = if node.is_canvas() {
-            let base = base.as_deref().unwrap_or_default();
-            document::bytes(&document::merge(base, &local)?.0)
-        } else {
-            local
-        };
-        node.id = recovery_id.clone();
-        node.name = format!("{} (Recovered deleted file)", node.name);
-        if node
-            .parent_id
-            .as_deref()
-            .is_some_and(|parent| plan.snapshot.manifest.node(parent).is_none())
-        {
-            node.parent_id = None;
-        }
-        plan.snapshot
-            .manifest
-            .nodes
-            .insert(recovery_id.clone(), node);
-        plan.snapshot
-            .files
-            .insert(recovery_id.clone(), SnapshotFile::Loaded(bytes));
-        store.outbox.retain(|pending| pending["nodeId"] != id);
-        recovered_updates.push((recovery_id, base_revision));
-    }
     replay(&mut plan.snapshot.manifest, &store.manifest, &store.outbox)?;
+    // After the replay, which brings back what was restored here. Media waits for the next sync.
+    let deleted = &plan.snapshot.manifest;
+    skipped.retain(|id, _| !deleted.is_deleted(id));
+    store.outbox.retain(|op| {
+        let id = op["nodeId"].as_str().unwrap_or("");
+        op["kind"] == "delete-manifest-node"
+            || !deleted.is_deleted(id)
+            || store.manifest.node(id).is_some_and(Node::is_media)
+    });
     keep_skipped(store, &mut plan.snapshot.manifest, &skipped);
     for op in &mut store.outbox {
         let id = op["nodeId"].as_str().unwrap_or("");
@@ -1622,14 +1550,6 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         }
     }
     store.replace_metadata(plan.snapshot.manifest);
-    for (id, base_revision) in recovered_updates {
-        store.queue(
-            "push-note",
-            Some(&id),
-            json!({"baseFileRevision":base_revision}),
-        );
-        store.queue("upsert-manifest-node", Some(&id), json!({}));
-    }
     for id in ahead {
         store.queue("push-note", Some(&id), json!({}));
         changes.wake_remote = true;

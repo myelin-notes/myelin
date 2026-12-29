@@ -100,90 +100,65 @@ async fn corruption_is_isolated_and_a_lost_marker_does_not_lose_the_library() {
 }
 
 #[tokio::test]
-async fn stale_offline_edits_keep_a_recovery_copy_without_resurrecting_a_deleted_id() {
-    let first_directory = TestDirectory::new();
-    let second_directory = TestDirectory::new();
-    let first = first_directory.engine(true);
-    let second = second_directory.engine(true);
-    let state = Arc::new(Mutex::new(GitHubFixture::new(
-        manifest_with("picture", "png"),
-        HashMap::from([("picture".into(), b"original".to_vec())]),
-    )));
-    let remote = state.clone();
-    let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
-    first
-        .cycle(github_source(), &server.endpoints)
-        .await
-        .unwrap();
-    second
-        .cycle(github_source(), &server.endpoints)
-        .await
-        .unwrap();
-    let (saved, _) = first.operate(RepositoryOperation::Manifest).await.unwrap();
-    let mut manifest = saved["manifest"].clone();
-    manifest["nodes"].as_object_mut().unwrap().remove("picture");
-    save_manifest(&first, manifest).await;
-    first
-        .cycle(github_source(), &server.endpoints)
-        .await
-        .unwrap();
-    second
-        .operate(RepositoryOperation::WriteFile {
-            node: file("picture", "png"),
-            bytes_base64: STANDARD.encode(b"offline edit"),
-            replace: true,
-            overwrite_remote: false,
-        })
-        .await
-        .unwrap();
-    server.pause_blob.store(true, Ordering::SeqCst);
-    let syncing = second.clone();
-    let endpoints = server.endpoints.clone();
-    let task = tokio::spawn(async move { syncing.cycle(github_source(), &endpoints).await });
-    tokio::time::timeout(std::time::Duration::from_secs(3), server.paused.notified())
-        .await
-        .unwrap();
-    second
-        .operate(RepositoryOperation::WriteFile {
-            node: file("picture", "png"),
-            bytes_base64: STANDARD.encode(b"newer offline edit"),
-            replace: true,
-            overwrite_remote: false,
-        })
-        .await
-        .unwrap();
-    server.resume.notify_one();
-    task.await.unwrap().unwrap();
-    let recovery_id = untyped(&second.store.lock().unwrap().manifest)["nodes"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .next()
-        .unwrap()
-        .clone();
-    assert_eq!(read(&second, &recovery_id).await, b"newer offline edit");
-    assert!(!second.store.lock().unwrap().outbox.is_empty());
-    second
-        .cycle(github_source(), &server.endpoints)
-        .await
-        .unwrap();
-    let remote = state.lock().unwrap();
-    assert!(remote.manifest["nodes"]["picture"].is_null());
-    assert!(!remote.files.contains_key("picture"));
-    assert!(remote.manifest["deletedNodes"]["picture"].is_string());
-    let recovered = remote.manifest["nodes"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .find(|(_, node)| {
-            node["name"]
-                .as_str()
-                .unwrap()
-                .contains("Recovered deleted file")
-        })
-        .unwrap();
-    assert_eq!(remote.files[recovered.0], b"newer offline edit");
-    assert!(second.store.lock().unwrap().outbox.is_empty());
+async fn edits_to_a_file_deleted_elsewhere_are_dropped() {
+    for edited_during_sync in [false, true] {
+        let directories = [TestDirectory::new(), TestDirectory::new()];
+        let [first, second] = directories.each_ref().map(|dir| dir.engine(true));
+        let state = Arc::new(Mutex::new(GitHubFixture::new(
+            manifest_with("picture", "png"),
+            HashMap::from([("picture".into(), b"original".to_vec())]),
+        )));
+        let remote = state.clone();
+        let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
+        for engine in [&first, &second] {
+            engine
+                .cycle(github_source(), &server.endpoints)
+                .await
+                .unwrap();
+        }
+        delete_node(&first, "picture").await;
+        first
+            .cycle(github_source(), &server.endpoints)
+            .await
+            .unwrap();
+        seed(&second, "other", "png", b"other".to_vec()).await;
+        let edit = || {
+            second.operate(RepositoryOperation::WriteFile {
+                node: file("picture", "png"),
+                bytes_base64: STANDARD.encode(b"offline edit"),
+                replace: true,
+                overwrite_remote: false,
+            })
+        };
+        if edited_during_sync {
+            server.pause_blob.store(true, Ordering::SeqCst);
+            let syncing = second.clone();
+            let endpoints = server.endpoints.clone();
+            let task =
+                tokio::spawn(async move { syncing.cycle(github_source(), &endpoints).await });
+            tokio::time::timeout(std::time::Duration::from_secs(3), server.paused.notified())
+                .await
+                .unwrap();
+            edit().await.unwrap();
+            server.resume.notify_one();
+            task.await.unwrap().unwrap();
+        } else {
+            edit().await.unwrap();
+            second
+                .cycle(github_source(), &server.endpoints)
+                .await
+                .unwrap();
+        }
+        assert!(second.store.lock().unwrap().outbox.is_empty());
+        assert!(!directories[1].0.join("data/files/picture.png").exists());
+        let local = untyped(&second.store.lock().unwrap().manifest);
+        let remote = state.lock().unwrap();
+        for manifest in [&local, &remote.manifest] {
+            let ids: Vec<_> = manifest["nodes"].as_object().unwrap().keys().collect();
+            assert_eq!(ids, ["other"], "edited during sync: {edited_during_sync}");
+        }
+        assert!(remote.manifest["deletedNodes"]["picture"].is_string());
+    }
 }
 
 #[tokio::test]
