@@ -4,7 +4,7 @@ Repository metadata lives in `files/<node-id>.meta.json`, including folders and 
 
 JavaScript saves patches containing only affected nodes or repository settings. Local edits serialize and journal only dirty records; sync reuses unchanged sidecars in its cache. Read-only library snapshots still assemble the records in memory.
 
-A live sidecar contains `version: 1`, `node`, `links`, and an optional `restoredFrom` deletion revision. A deletion replaces the sidecar with `version: 1`, `id`, `deleted: true`, and `deletionId`. Keep these tombstones: an offline client must not resurrect deleted IDs. Unsynced content edits to deleted files become recovery copies with new IDs.
+A live sidecar contains `version: 1`, `node`, `links`, and an optional `restoredFrom` deletion revision. A deletion replaces the sidecar with `version: 1`, `id`, `deleted: true`, and `deletionId`. Keep these tombstones: an offline client must not resurrect deleted IDs. A deletion wins over unsynced changes to the same file, which are dropped without a copy. Media is the exception: see [Cleanup](#cleanup).
 
 `repository.json` stores repository-wide settings, with `version: 1`. Its `generation` changes after cloud uploads so readers can detect an overlapping sync. It contains no node listing. `manifest.json` is the constant marker `{"version":4}`: version 4 identifies sidecar storage, and omitting `nodes` makes older clients reject it. The library can be reconstructed when this marker is missing or corrupt.
 
@@ -22,7 +22,7 @@ A library with old canvases asks the person to convert it and does not open them
 - An old file replaced by a version 1 file is kept in `.before-version-1`, on this device only. An existing copy is never overwritten.
 - A note that cannot be converted stays as it is and is named in the settings.
 
-A note that cannot be read or merged is left out of a sync. Both copies stay as they are, its edits stay queued, and the app names it.
+A note that cannot be read or merged is left out of a sync. Both copies stay as they are, its edits stay queued, and the app names it. If it was deleted elsewhere, it is deleted here too.
 
 ## Media
 
@@ -40,7 +40,7 @@ Media that no document or version points at is removed after 30 days. Removal is
 
 Each device times this for itself in `.native-media-unused.json`, so it causes no sync traffic. A device looks at most once a day, and only when it could know every reference: its last sync succeeded, nothing is pending, it is not in recovery, no note is left out of syncing, and it could read every stored document, unsaved update and file in `.before-version-1`. An unreadable document stops cleanup entirely. It scans files rather than metadata, so a document with quarantined metadata still protects its media.
 
-A device can only see what has been synced, so another device may still need media it removes. Media therefore comes back in three ways, and always under its own ID rather than as a recovered copy:
+A device can only see what has been synced, so another device may still need media it removes. Media therefore comes back in three ways, and always under its own ID:
 
 - A device applying a removal first checks its own documents. If one still points at the media, it keeps the file and publishes it again.
 - Uploading a document also uploads the media it names that the remote has removed.
