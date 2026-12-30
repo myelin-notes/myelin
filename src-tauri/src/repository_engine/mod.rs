@@ -18,7 +18,7 @@ pub(crate) use document::{has_canvas_header, load_v1};
 pub(crate) use live::document_message;
 
 use crate::import_files::FileImportSource;
-use crate::repository_bootstrap::{download::RepositorySource, CachePaths};
+use crate::repository_bootstrap::{download::RepositorySource, local, CachePaths};
 use crate::repository_metadata::{Node, CANVAS_FILE_TYPE};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use conversion::Conversion;
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
@@ -1155,6 +1155,19 @@ fn write_file(
     Ok((result, changes))
 }
 
+/// Opens the files behind `storage_root`, which is empty for the local library.
+fn open_storage(app_data: &Path, storage_root: &str, remote: bool) -> Result<Store, String> {
+    if remote == storage_root.is_empty() {
+        return Err("Invalid native repository configuration".into());
+    }
+    let path = if storage_root.is_empty() {
+        local::resolve(app_data)?
+    } else {
+        CachePaths::new(app_data, storage_root)?.cache
+    };
+    conversion::open_store(path, remote)
+}
+
 #[tauri::command]
 pub async fn repository_open(
     app: AppHandle,
@@ -1179,19 +1192,10 @@ pub async fn repository_open(
             .map_err(|error| error.to_string())?;
         let root = request.storage_root.clone();
         let remote = request.source.is_some();
-        if remote != !root.is_empty() {
-            return Err("Invalid native repository configuration".into());
-        }
-        let store = tauri::async_runtime::spawn_blocking(move || {
-            let path = if root.is_empty() {
-                app_data
-            } else {
-                CachePaths::new(&app_data, &root)?.cache
-            };
-            conversion::open_store(path, remote)
-        })
-        .await
-        .map_err(|error| error.to_string())??;
+        let store =
+            tauri::async_runtime::spawn_blocking(move || open_storage(&app_data, &root, remote))
+                .await
+                .map_err(|error| error.to_string())??;
         let engine = Arc::new(RepositoryEngine {
             id: id.clone(),
             store: Arc::new(Mutex::new(store)),

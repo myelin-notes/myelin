@@ -11,6 +11,7 @@ mod conversion_recovery;
 mod media_repair;
 mod native_sync;
 mod page_reload;
+mod repository_handoff;
 
 struct TestDirectory(PathBuf);
 impl TestDirectory {
@@ -25,11 +26,12 @@ impl TestDirectory {
         Self(path)
     }
     fn engine(&self, remote: bool) -> Arc<RepositoryEngine> {
+        self.engine_of(conversion::open_store(self.0.join("data"), remote).unwrap())
+    }
+    fn engine_of(&self, store: Store) -> Arc<RepositoryEngine> {
         Arc::new(RepositoryEngine {
             id: "test-repository".into(),
-            store: Arc::new(Mutex::new(
-                conversion::open_store(self.0.join("data"), remote).unwrap(),
-            )),
+            store: Arc::new(Mutex::new(store)),
             source: AsyncMutex::new(None),
             credential_id: Mutex::new("test".into()),
             network_lock: AsyncMutex::new(()),

@@ -8,6 +8,31 @@ A live sidecar contains `version: 1`, `node`, `links`, and an optional `restored
 
 `repository.json` stores repository-wide settings, with `version: 1`. Its `generation` changes after cloud uploads so readers can detect an overlapping sync. It contains no node listing. `manifest.json` is the constant marker `{"version":4}`: version 4 identifies sidecar storage, and omitting `nodes` makes older clients reject it. The library can be reconstructed when this marker is missing or corrupt.
 
+## Location
+
+Every repository has its own folder below the app's data folder:
+
+| Repository | Folder |
+|---|---|
+| Local | `repositories/local` |
+| GitHub | `repositories/github/<owner>__<repo>__<branch>` |
+| Google Drive | `repositories/google-drive/<folder>` |
+
+The web view passes an empty `storageRoot` for the local repository. Only `repository_bootstrap::local::resolve` turns that into a folder.
+
+### Moving the local repository
+
+Up to 0.4.7 the local repository was the data folder itself. The first open by a later version moves it, before anything reads or writes it:
+
+- Only what the repository owns moves: `manifest.json`, `repository.json`, `outbox.json`, the `.native-*` state, `.before-version-1`, quarantined and legacy metadata, and from `files` the notes, media and files that have a record. Everything else in the data folder stays, including credentials, logs, unknown files and synced repositories. On Android, `files` is also the system's own folder.
+- Files are renamed and never rewritten. Notes are not converted.
+- The entries go to `repositories/.local-move/library`, which becomes `repositories/local` once all of them are there. `record.json` next to it lists them, so an interrupted move continues at the next start. `repositories/.local.lock` keeps two instances apart.
+- A library that was opened but never used does not count as one. An empty `repositories/local` is kept as `repositories/.local-empty-<id>` when the old folder holds a library.
+- If both places hold a library, neither is changed and the app names both folders. Move one of them elsewhere to continue. The same happens if an older version writes to the old place during a move.
+- A manifest from before sidecars is refused. Myelin 0.3.7 is the last version that can upgrade it.
+
+An older version opened afterwards does not see the moved library and starts an empty one in the old place.
+
 ## Canvases
 
 A canvas is a version 1 document of `myelin-core`: the bytes `MYELIN`, `1`, `1`, then one update holding the whole document. The core reads and writes it, natively and as WebAssembly in the web view, and no other code should. Its record has the type `myelin`. Canvases from before version 1 have the type `mcanvas` and no header. The two formats never merge: every write, sync and live message is refused when the other side has the other format, and two version 1 documents without a common history are not merged either.
