@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
@@ -547,9 +546,6 @@ impl Store {
             Err(error) => return Err(io(error)),
         };
         if node.is_canvas() {
-            if let Cow::Owned(inlined) = media::inline(&bytes, |hash| self.read_media(hash)) {
-                bytes = inlined;
-            }
             let directory = self.root.join(".native-updates").join(&node.id);
             reject_symlink(&self.root.join(".native-updates"))?;
             reject_symlink(&directory)?;
@@ -677,28 +673,6 @@ impl Store {
             self.manifest.nodes.insert(hash.into(), node);
             self.queue("upsert-manifest-node", Some(hash), json!({}));
             self.queue("push-note", Some(hash), json!({"baseFileRevision": null}));
-        }
-        Ok(())
-    }
-
-    // Media reaches disk before the journal that references it, so a crash leaves only an
-    // unreferenced file that the next write reuses.
-    fn extract_media(&mut self, files: &mut [FileWrite]) -> Result<(), String> {
-        for file in files {
-            let (true, Some(encoded)) = (file.name.ends_with(".myelin"), &file.bytes) else {
-                continue;
-            };
-            let bytes = STANDARD
-                .decode(encoded)
-                .map_err(|_| "Invalid repository file bytes")?;
-            let extracted = media::extract(&bytes);
-            if extracted.media.is_empty() {
-                continue;
-            }
-            for (hash, bytes) in &extracted.media {
-                self.stage_media(hash, bytes)?;
-            }
-            file.bytes = Some(STANDARD.encode(&extracted.document));
         }
         Ok(())
     }
@@ -859,12 +833,11 @@ impl Store {
 
     fn commit_journal(
         &mut self,
-        mut files: Vec<FileWrite>,
+        files: Vec<FileWrite>,
         updates: Vec<DeltaWrite>,
     ) -> Result<(), String> {
         self.transaction_active = true;
         self.refuse_unsafe_writes(&files, &updates)?;
-        self.extract_media(&mut files)?;
         let dirty: Vec<_> = self.dirty_nodes.iter().cloned().collect();
         let mut records = HashMap::new();
         for id in &dirty {

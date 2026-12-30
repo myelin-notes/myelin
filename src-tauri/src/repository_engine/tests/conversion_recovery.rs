@@ -385,6 +385,61 @@ async fn a_retry_does_not_rewrite_a_recovered_note_edited_meanwhile() {
     assert!(text(&copies[0].1).contains("late words"));
 }
 
+/// Old canvases hold a picture themselves, or name it where an earlier version moved it out.
+#[tokio::test]
+async fn old_canvases_keep_their_pictures_through_sync_cleanup_and_conversion() {
+    let hash = super::media::hash(&picture());
+    let reference = [b"\0myelin-media:".as_slice(), hash.as_bytes()].concat();
+    for drive in [false, true] {
+        let (manifest, files) = legacy_library(&["words"]);
+        let remote = if drive {
+            Remote::Drive(Arc::new(Mutex::new(drive_library(&manifest, &files))))
+        } else {
+            Remote::GitHub(Arc::new(Mutex::new(GitHubFixture::new(manifest, files))))
+        };
+        let fixture = remote.clone();
+        let server = TestServer::new(move |request| fixture.handle(request)).await;
+        let directories = [TestDirectory::new(), TestDirectory::new()];
+        let [first, second] = [directories[0].engine(true), directories[1].engine(true)];
+        let cycle = |engine: &Arc<RepositoryEngine>, run| {
+            let (engine, source) = (engine.clone(), remote.source());
+            let endpoints = server.endpoints.clone();
+            async move {
+                engine
+                    .cycle_converting(source, &endpoints, run)
+                    .await
+                    .unwrap()
+            }
+        };
+        cycle(&first, None).await;
+        first.store.lock().unwrap().put_media(&picture()).unwrap();
+        let (held, named) = (legacy_picture(&picture()), legacy_picture(&reference));
+        seed(&first, "held", "mcanvas", held).await;
+        seed(&first, "named", "mcanvas", named).await;
+        cycle(&first, None).await;
+        cycle(&second, None).await;
+
+        let start = 1_000 * DAY_MS;
+        clean_media(&second, start).await.unwrap();
+        // Only the note that names the picture protects its file.
+        assert_eq!(clean_media(&second, start + 40 * DAY_MS).await, Ok(0));
+
+        cycle(&second, Some(run())).await;
+        cycle(&first, None).await;
+        for (directory, engine) in directories.iter().zip([&first, &second]) {
+            assert_eq!(problems(engine), [], "drive: {drive}");
+            assert_eq!(stored_file(directory, &format!("{hash}.media")), picture());
+            for id in ["held", "named"] {
+                let stored = stored_file(directory, &format!("{id}.myelin"));
+                v1(&stored);
+                let references = document::media_references(&stored).unwrap();
+                assert_eq!(references, [hash.clone()], "drive: {drive}, {id}");
+            }
+        }
+        assert_eq!(remote.read().1[&hash], picture(), "drive: {drive}");
+    }
+}
+
 #[tokio::test]
 async fn a_conversion_that_leaves_media_missing_or_damaged_says_so() {
     let hash = super::media::hash(&picture());

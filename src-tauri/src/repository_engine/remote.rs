@@ -385,13 +385,6 @@ fn blob_sha(bytes: &[u8]) -> Result<String, String> {
         .map_err(|_| "GitHub blob revision unavailable".into())
 }
 
-fn inline_media<'a>(store: &Store, snapshot: &Snapshot, document: &'a [u8]) -> Cow<'a, [u8]> {
-    media::inline(document, |hash| match snapshot.files.get(hash) {
-        Some(file) => file.read().ok().map(Cow::into_owned),
-        None => store.read_media(hash),
-    })
-}
-
 // Clears a tombstone from a device that removed this media after finding it unused: that device only
 // saw what had been synced. Recording the revision lets every other device accept the restore.
 fn restore_media_node(manifest: &mut Manifest, hash: &str, node: Node) {
@@ -963,25 +956,14 @@ fn plan(captured: &mut Captured, mut remote: Snapshot, stage: &Path) -> Result<P
             .into_owned();
         // Named by content, so the local bytes are right whatever the remote holds.
         let replacement = op["replaceFile"] == true || node.is_media();
-        let mut new_media = Vec::new();
         let mut links = Vec::new();
         let bytes = if node.is_canvas() {
             let canvas = merged
                 .remove(&id)
                 .ok_or("Queued repository file is missing")?;
             links = canvas.links;
-            let merged = canvas.bytes;
-            add_media(captured, &mut remote, &mut additions, &merged)?;
-            let extracted = media::extract(&merged);
-            for (hash, bytes) in &extracted.media {
-                if remote.manifest.node(hash).is_none() {
-                    let media_node = media::node(hash, bytes.len());
-                    additions.insert(format!("files/{}", file_name(&media_node)?), bytes.to_vec());
-                    new_media.push((hash.clone(), bytes.to_vec()));
-                    restore_media_node(&mut remote.manifest, hash, media_node);
-                }
-            }
-            extracted.document.into_owned()
+            add_media(captured, &mut remote, &mut additions, &canvas.bytes)?;
+            canvas.bytes
         } else {
             let base = op.get("baseFileRevision").cloned().unwrap_or(Value::Null);
             let current = if old.is_empty() {
@@ -1033,9 +1015,6 @@ fn plan(captured: &mut Captured, mut remote: Snapshot, stage: &Path) -> Result<P
         };
         if old != bytes {
             additions.insert(format!("files/{}", file_name(&node)?), bytes.clone());
-        }
-        for (hash, bytes) in new_media {
-            remote.files.insert(hash, SnapshotFile::Loaded(bytes));
         }
         remote
             .files
@@ -1323,7 +1302,7 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
                     .or_insert_with(|| uuid::Uuid::new_v4().to_string())
                     .clone();
                 let update = if node.system.is_none() {
-                    inline_media(store, &plan.snapshot, &bytes).into_owned()
+                    bytes.into_owned()
                 } else {
                     Vec::new()
                 };
@@ -1399,13 +1378,6 @@ fn publish(store: &mut Store, captured: Captured, mut plan: Plan) -> Result<Chan
         if node.system.is_some() && current == *downloaded {
             continue;
         }
-        // Open editors receive what this applies, so it must hold bytes rather than references.
-        // Versions are never open and are stored as they arrive.
-        let downloaded = if node.is_canvas() && node.system.is_none() {
-            inline_media(store, &plan.snapshot, &downloaded)
-        } else {
-            Cow::Borrowed(downloaded.as_ref())
-        };
         let mut canvas_doc = None;
         let mut canvas_update = Vec::new();
         let mut canvas_replaced = false;

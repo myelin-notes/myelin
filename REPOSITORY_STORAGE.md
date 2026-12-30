@@ -55,7 +55,7 @@ Files inside canvases are stored once as `files/<sha256>.media`, with a hidden n
 
 Version 1 canvases name their media by hash and never contain it. The web view loads a file when an element shows it. Media is on disk before the document that names it. Live peers send only media that the shared note uses.
 
-Old canvases hold small files inline. Values of 64 KiB or more are `\0myelin-media:` followed by the hash; `Store::read_file` puts the bytes back and `Store::commit` takes them out.
+Old canvases hold media inline or, where an earlier version moved it out, as `\0myelin-media:` followed by the hash. Either is stored and synced as it is until conversion, which reads both.
 
 Media that is missing, or does not match its hash, leaves the element broken and the reference in place. It appears once the media arrives. Loading it asks the next sync for the remote's copy, once while the app runs. Where the two copies differ, the one that matches its name wins and is written to the other side, and media the remote has lost does not stop sync. A `.myelin` file copied by hand out of the repository folder has no media with it; use an export instead.
 

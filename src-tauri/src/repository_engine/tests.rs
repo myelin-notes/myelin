@@ -136,12 +136,7 @@ async fn read(engine: &RepositoryEngine, id: &str) -> Vec<u8> {
         .unwrap()
 }
 fn stored_document(directory: &TestDirectory) -> Vec<u8> {
-    let files = directory.0.join("data/files");
-    let bytes = fs::read(files.join("canvas.myelin")).unwrap();
-    media::inline(&bytes, |hash| {
-        fs::read(files.join(format!("{hash}.media"))).ok()
-    })
-    .into_owned()
+    stored_file(directory, "canvas.myelin")
 }
 fn assert_document(bytes: &[u8]) {
     let expected = fixture()["expected"].clone();
@@ -1867,14 +1862,7 @@ async fn native_drive_pull_upload_retry_reopen_and_idle_metadata_check_preserve_
         .find(|file| file.id == "canvas-entry")
         .unwrap()
         .bytes;
-    assert!(canvas.len() < 8192);
-    assert_document(&media::inline(canvas, |hash| {
-        remote
-            .files
-            .iter()
-            .find(|file| file.name == format!("{hash}.media"))
-            .map(|file| file.bytes.clone())
-    }));
+    assert_document(canvas);
     let manifest = remote.manifest();
     assert_eq!(
         manifest["linksBySource"]["canvas"],
@@ -2000,11 +1988,7 @@ async fn native_github_upload_retains_newer_deltas_retries_and_reuses_a_single_r
     assert!(engine.store.lock().unwrap().outbox.is_empty());
     {
         let remote = state.lock().unwrap();
-        // The document arrived holding its media inline; the upload moved it out.
-        assert!(remote.files["canvas"].len() < 8192);
-        assert_document(&media::inline(&remote.files["canvas"], |hash| {
-            remote.files.get(hash).cloned()
-        }));
+        assert_document(&remote.files["canvas"]);
     }
     let basis_root = engine
         .cache_dir
@@ -3287,6 +3271,7 @@ async fn sync_diagnostics_report_version_history_and_media_size() {
     seed(&engine, "canvas", "mcanvas", bytes.clone()).await;
     let version_bytes = read(&engine, "canvas").await.len() as u64;
     capture_version(&engine, "canvas", true).await;
+    engine.store.lock().unwrap().put_media(&PICTURE).unwrap();
     let state = Arc::new(Mutex::new(GitHubFixture::new(
         manifest_with("canvas", "mcanvas"),
         HashMap::from([("canvas".into(), bytes.clone())]),
@@ -3303,10 +3288,7 @@ async fn sync_diagnostics_report_version_history_and_media_size() {
     assert_eq!(fields["version_count"], 1);
     assert_eq!(fields["version_bytes"], version_bytes);
     assert_eq!(fields["media_count"], 1);
-    assert_eq!(
-        fields["media_bytes"],
-        fixture()["expected"]["pdfByteLength"]
-    );
+    assert_eq!(fields["media_bytes"], PICTURE.len());
 }
 
 #[tokio::test]
@@ -3413,268 +3395,27 @@ async fn initial_sync_installs_files_before_a_metadata_only_recovery_journal() {
     assert_eq!(fs::read(cached.join("files/picture.png")).unwrap(), picture);
 }
 
-fn media_fixture(key: &str) -> Vec<u8> {
-    let fixture: Value = serde_json::from_str(include_str!("fixtures/yjs-media.json")).unwrap();
-    STANDARD.decode(fixture[key].as_str().unwrap()).unwrap()
-}
+const PICTURE: [u8; 2048] = [7; 2048];
 
-fn media_value(document: &[u8], index: u32, key: &str) -> Vec<u8> {
-    let doc = document::decode(document).unwrap();
-    let txn = doc.transact();
-    let Some(Out::YMap(element)) = txn.get_array("elements").unwrap().get(&txn, index) else {
-        panic!("missing element");
-    };
-    let Some(Out::Any(Any::Buffer(bytes))) = element.get(&txn, key) else {
-        panic!("missing bytes");
-    };
-    bytes.to_vec()
+/// Adds a note that shows `PICTURE`, storing the picture first as the web view does.
+async fn seed_picture_note(engine: &RepositoryEngine, id: &str) {
+    engine.store.lock().unwrap().put_media(&PICTURE).unwrap();
+    let mut document = canvas_v1::v1(&canvas_v1::note(&[]));
+    document.add_layer();
+    canvas_v1::add_picture(&mut document, &PICTURE);
+    seed(engine, id, "myelin", document.encode()).await;
 }
 
 fn stored_file(directory: &TestDirectory, name: &str) -> Vec<u8> {
     fs::read(directory.0.join("data/files").join(name)).unwrap()
 }
 
-async fn update_media_document(engine: &RepositoryEngine, update: &[u8]) {
-    engine
-        .operate(RepositoryOperation::UpdateDocument {
-            node_id: "drawing".into(),
-            update_base64: STANDARD.encode(update),
-            origin: "local".into(),
-            generation: None,
-            source_session: None,
-        })
-        .await
-        .unwrap();
-}
-
-// A second device must receive whole documents, on first download and in the updates sent to an
-// open editor, although the remote holds only references.
-async fn second_device_receives_media(source: RepositorySource, endpoints: &RemoteEndpoints) {
-    let first_directory = TestDirectory::new();
-    let first = first_directory.engine(true);
-    first.cycle(source.clone(), endpoints).await.unwrap();
-    seed(&first, "drawing", "mcanvas", media_fixture("document")).await;
-    first.cycle(source.clone(), endpoints).await.unwrap();
-    assert!(first.store.lock().unwrap().outbox.is_empty());
-
-    let second_directory = TestDirectory::new();
-    let second = second_directory.engine(true);
-    second.cycle(source.clone(), endpoints).await.unwrap();
-    assert!(second.store.lock().unwrap().outbox.is_empty());
-    let downloaded = read(&second, "drawing").await;
-    assert_eq!(media_value(&downloaded, 0, "imageData").len(), 2048);
-    assert_eq!(media_value(&downloaded, 1, "pdfData").len(), 2048);
-    assert!(stored_file(&second_directory, "drawing.myelin").len() < 2048);
-
-    second
-        .operate(RepositoryOperation::Subscribe {
-            node_id: "drawing".into(),
-            session_id: "editor".into(),
-        })
-        .await
-        .unwrap();
-    let (opened, _) = second
-        .operate(RepositoryOperation::Document {
-            node_id: "drawing".into(),
-            state_vector_base64: None,
-        })
-        .await
-        .unwrap();
-    let editor = STANDARD
-        .decode(opened["updateBase64"].as_str().unwrap())
-        .unwrap();
-    assert_eq!(media_value(&editor, 0, "imageData").len(), 2048);
-
-    update_media_document(&first, &media_fixture("edit")).await;
-    first.cycle(source.clone(), endpoints).await.unwrap();
-    let changes = second.cycle(source, endpoints).await.unwrap();
-    let delta = &changes
-        .documents
-        .iter()
-        .find(|change| change.node_id == "drawing")
-        .unwrap()
-        .bytes;
-    let edited = merged(&editor, delta);
-    assert_eq!(media_value(&edited, 1, "pdfData").len(), 3000);
-    assert_eq!(
-        media_value(&read(&second, "drawing").await, 1, "pdfData").len(),
-        3000
-    );
-}
-
-#[tokio::test]
-async fn github_stores_each_media_file_once_and_a_second_device_receives_it() {
-    let state = Arc::new(Mutex::new(GitHubFixture::new(
-        manifest_with("canvas", "mcanvas"),
-        HashMap::from([("canvas".into(), fixture_bytes("baseUpdate"))]),
-    )));
-    let remote = state.clone();
-    let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
-    second_device_receives_media(github_source(), &server.endpoints).await;
-
-    let remote = state.lock().unwrap();
-    assert!(remote.files["drawing"].len() < 2048);
-    let mut media = remote.manifest["nodes"]
-        .as_object()
-        .unwrap()
-        .values()
-        .filter(|node| node["system"]["kind"] == "media")
-        .map(|node| remote.files[node["id"].as_str().unwrap()].len())
-        .collect::<Vec<_>>();
-    media.sort();
-    // The image and PDF first shared one file; the edit's replacement PDF is the other.
-    assert_eq!(media, [2048, 3000]);
-}
-
-#[tokio::test]
-async fn google_drive_stores_each_media_file_once_and_a_second_device_receives_it() {
-    let state = Arc::new(Mutex::new(DriveFixture::new()));
-    let remote = state.clone();
-    let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
-    second_device_receives_media(drive_source(), &server.endpoints).await;
-
-    let remote = state.lock().unwrap();
-    let drawing = remote
-        .files
-        .iter()
-        .find(|file| file.name == "drawing.myelin")
-        .unwrap();
-    assert!(drawing.bytes.len() < 2048);
-    let mut media = remote
-        .files
-        .iter()
-        .filter(|file| file.name.ends_with(".media"))
-        .map(|file| file.bytes.len())
-        .collect::<Vec<_>>();
-    media.sort();
-    assert_eq!(media, [2048, 3000]);
-}
-
-#[tokio::test]
-async fn a_document_whose_media_is_missing_stays_usable_and_recovers_when_it_arrives() {
-    let original = media_fixture("document");
-    let extracted = media::extract(&original);
-    let (hash, bytes) = extracted.media[0].clone();
-    let mut manifest = manifest_with("canvas", "mcanvas");
-    manifest["nodes"]["drawing"] = node("drawing", "mcanvas");
-    let state = Arc::new(Mutex::new(GitHubFixture::new(
-        manifest,
-        HashMap::from([
-            ("canvas".into(), fixture_bytes("baseUpdate")),
-            ("drawing".into(), extracted.document.to_vec()),
-        ]),
-    )));
-    let remote = state.clone();
-    let server = TestServer::new(move |request| remote.lock().unwrap().handle(request)).await;
-    let directory = TestDirectory::new();
-    let engine = directory.engine(true);
-    engine
-        .cycle(github_source(), &server.endpoints)
-        .await
-        .unwrap();
-
-    // The reference stands in for the bytes, and an edit neither fails nor drops it.
-    let missing = read(&engine, "drawing").await;
-    assert_eq!(media_value(&missing, 0, "imageData").len(), 78);
-    update_media_document(&engine, &media_fixture("edit")).await;
-    engine
-        .cycle(github_source(), &server.endpoints)
-        .await
-        .unwrap();
-    assert_eq!(
-        media_value(&state.lock().unwrap().files["drawing"], 0, "imageData").len(),
-        78
-    );
-
-    {
-        let mut remote = state.lock().unwrap();
-        remote.manifest["nodes"][&hash] = json!(media::node(&hash, bytes.len()));
-        remote.files.insert(hash.clone(), bytes.to_vec());
-        remote.head = "f".repeat(40);
-    }
-    engine
-        .cycle(github_source(), &server.endpoints)
-        .await
-        .unwrap();
-    engine.store.lock().unwrap().documents.clear();
-    let restored = read(&engine, "drawing").await;
-    assert_eq!(media_value(&restored, 0, "imageData").len(), 2048);
-    assert_eq!(media_value(&restored, 1, "pdfData").len(), 3000);
-}
-
-#[tokio::test]
-async fn versions_and_documents_share_one_stored_copy_of_their_media() {
-    let directory = TestDirectory::new();
-    let engine = directory.engine(false);
-    seed(&engine, "drawing", "mcanvas", media_fixture("document")).await;
-    let whole = read(&engine, "drawing").await;
-    let version = capture_version(&engine, "drawing", true).await;
-    let version_id = version["id"].as_str().unwrap();
-
-    let media = fs::read_dir(directory.0.join("data/files"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|kind| kind == "media"))
-        .collect::<Vec<_>>();
-    assert_eq!(media.len(), 1);
-    assert_eq!(fs::read(&media[0]).unwrap().len(), 2048);
-    assert!(stored_file(&directory, "drawing.myelin").len() < 2048);
-    assert!(stored_file(&directory, &format!("{version_id}.myelin")).len() < 2048);
-
-    assert_eq!(version["byteLength"], whole.len());
-    assert_eq!(read(&engine, version_id).await, whole);
-    drop(engine);
-    let reopened = directory.engine(false);
-    assert_eq!(read(&reopened, "drawing").await, whole);
-    assert_eq!(read(&reopened, version_id).await, whole);
-
-    let manifest = untyped(&reopened.store.lock().unwrap().manifest);
-    let node = manifest["nodes"]
-        .as_object()
-        .unwrap()
-        .values()
-        .find(|node| node["system"]["kind"] == "media")
-        .unwrap();
-    assert_eq!(node["system"]["byteLength"], 2048);
-    assert_eq!(
-        media[0].file_name().unwrap().to_string_lossy(),
-        format!("{}.media", node["id"].as_str().unwrap())
-    );
-}
-
-#[tokio::test]
-async fn restoring_a_version_returns_its_media_after_the_document_moves_on() {
-    let directory = TestDirectory::new();
-    let engine = directory.engine(false);
-    seed(&engine, "drawing", "mcanvas", media_fixture("document")).await;
-    let original = read(&engine, "drawing").await;
-    let version = capture_version(&engine, "drawing", true).await;
-    update_media_document(&engine, &media_fixture("edit")).await;
-    assert_eq!(
-        media_value(&read(&engine, "drawing").await, 1, "pdfData").len(),
-        3000
-    );
-
-    engine
-        .operate(RepositoryOperation::RestoreFileVersion {
-            node_id: "drawing".into(),
-            version_id: version["id"].as_str().unwrap().into(),
-        })
-        .await
-        .unwrap();
-    let restored = read(&engine, "drawing").await;
-    assert_eq!(
-        media_value(&restored, 1, "pdfData"),
-        media_value(&original, 1, "pdfData")
-    );
-    assert!(stored_file(&directory, "drawing.myelin").len() < 2048);
-}
-
-// Across devices, compare content: yrs re-encodes JSON maps with their keys in no fixed order.
-fn assert_media_intact(document: &[u8]) {
-    let image = media_value(document, 0, "imageData");
-    assert_eq!(image.len(), 2048);
-    assert_eq!(media_value(document, 1, "pdfData"), image);
+async fn assert_media_intact(engine: &RepositoryEngine, id: &str) {
+    let hash = media::hash(&PICTURE);
+    let references = document::media_references(&read(engine, id).await).unwrap();
+    assert_eq!(references, [hash.clone()]);
+    let stored = engine.store.lock().unwrap().read_media(&hash);
+    assert_eq!(stored.unwrap(), PICTURE);
 }
 
 // Two devices sharing a document that points at one media file, plus that file's hash.
@@ -3685,7 +3426,7 @@ async fn devices_sharing_media(
     second: &RepositoryEngine,
 ) -> String {
     first.cycle(github_source(), endpoints).await.unwrap();
-    seed(first, "drawing", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(first, "drawing").await;
     first.cycle(github_source(), endpoints).await.unwrap();
     second.cycle(github_source(), endpoints).await.unwrap();
     let remote = state.lock().unwrap();
@@ -3734,7 +3475,7 @@ async fn a_device_whose_documents_still_use_removed_media_publishes_it_again() {
         .cycle(github_source(), &server.endpoints)
         .await
         .unwrap();
-    assert_media_intact(&read(&second, "drawing").await);
+    assert_media_intact(&second, "drawing").await;
     assert!(second
         .store
         .lock()
@@ -3759,7 +3500,7 @@ async fn a_device_whose_documents_still_use_removed_media_publishes_it_again() {
         .cycle(github_source(), &server.endpoints)
         .await
         .unwrap();
-    assert_media_intact(&read(&first, "drawing").await);
+    assert_media_intact(&first, "drawing").await;
     assert!(first.store.lock().unwrap().outbox.is_empty());
 }
 
@@ -3793,13 +3534,13 @@ async fn a_pending_document_brings_back_removed_media_it_needs() {
             .keys()
             .all(|id| !id.starts_with("conflict-")));
     }
-    assert_media_intact(&read(&second, version_id).await);
+    assert_media_intact(&second, version_id).await;
 
     first
         .cycle(github_source(), &server.endpoints)
         .await
         .unwrap();
-    assert_media_intact(&read(&first, version_id).await);
+    assert_media_intact(&first, version_id).await;
 }
 
 #[tokio::test]
@@ -3847,8 +3588,7 @@ async fn empty_media_document(engine: &RepositoryEngine) {
     engine
         .operate(RepositoryOperation::WriteFile {
             node: serde_json::from_value(saved["manifest"]["nodes"]["drawing"].clone()).unwrap(),
-            bytes_base64: STANDARD
-                .encode(document::bytes(&document::Canvas::Legacy(yrs::Doc::new()))),
+            bytes_base64: STANDARD.encode(canvas_v1::note(&[])),
             replace: true,
             overwrite_remote: true,
         })
@@ -3886,7 +3626,7 @@ async fn unused_media_is_removed_after_thirty_days(
     let directory = TestDirectory::new();
     let engine = directory.engine(true);
     engine.cycle(source.clone(), endpoints).await.unwrap();
-    seed(&engine, "drawing", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(&engine, "drawing").await;
     let version = capture_version(&engine, "drawing", true).await;
     let version_id = version["id"].as_str().unwrap();
     empty_media_document(&engine).await;
@@ -3895,7 +3635,7 @@ async fn unused_media_is_removed_after_thirty_days(
     let start = 1_000 * DAY_MS;
     assert_eq!(clean_media(&engine, start).await, Ok(0));
     assert_eq!(clean_media(&engine, start + 40 * DAY_MS).await, Ok(0));
-    assert_media_intact(&read(&engine, version_id).await);
+    assert_media_intact(&engine, version_id).await;
 
     delete_node(&engine, version_id).await;
     engine.cycle(source.clone(), endpoints).await.unwrap();
@@ -3948,7 +3688,7 @@ async fn google_drive_removes_media_unused_for_thirty_days() {
 async fn cleanup_removes_nothing_while_any_document_is_unreadable() {
     let directory = TestDirectory::new();
     let engine = directory.engine(false);
-    seed(&engine, "drawing", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(&engine, "drawing").await;
     empty_media_document(&engine).await;
     let start = 1_000 * DAY_MS;
     assert_eq!(clean_media(&engine, start).await, Ok(0));
@@ -3978,7 +3718,7 @@ async fn cleanup_waits_for_pending_changes_and_a_first_sync() {
         .cycle(github_source(), &server.endpoints)
         .await
         .unwrap();
-    seed(&engine, "drawing", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(&engine, "drawing").await;
     empty_media_document(&engine).await;
     assert_eq!(clean_media(&engine, start).await, Ok(0));
     assert!(!directory.0.join("data/.native-media-unused.json").exists());
@@ -4022,7 +3762,7 @@ async fn media_removed_by_one_device_returns_for_an_offline_device_that_needs_it
         .await
         .unwrap();
     assert!(second.store.lock().unwrap().outbox.is_empty());
-    assert_media_intact(&read(&second, version_id).await);
+    assert_media_intact(&second, version_id).await;
     assert_eq!(state.lock().unwrap().files[&hash].len(), 2048);
 
     first
@@ -4030,7 +3770,7 @@ async fn media_removed_by_one_device_returns_for_an_offline_device_that_needs_it
         .await
         .unwrap();
     assert!(first.store.lock().unwrap().outbox.is_empty());
-    assert_media_intact(&read(&first, version_id).await);
+    assert_media_intact(&first, version_id).await;
 }
 
 #[tokio::test]
@@ -4062,13 +3802,7 @@ async fn media_added_again_after_removal_reaches_every_device() {
     assert_eq!(local_media(&second_directory), 0);
     assert!(second.store.lock().unwrap().outbox.is_empty());
 
-    seed(
-        &first,
-        "drawing-again",
-        "mcanvas",
-        media_fixture("document"),
-    )
-    .await;
+    seed_picture_note(&first, "drawing-again").await;
     first
         .cycle(github_source(), &server.endpoints)
         .await
@@ -4080,27 +3814,20 @@ async fn media_added_again_after_removal_reaches_every_device() {
         .cycle(github_source(), &server.endpoints)
         .await
         .unwrap();
-    assert_media_intact(&read(&second, "drawing-again").await);
+    assert_media_intact(&second, "drawing-again").await;
 }
 
 #[tokio::test]
 async fn media_referenced_only_by_unsaved_updates_is_kept() {
     let directory = TestDirectory::new();
     let engine = directory.engine(false);
-    let original = media_fixture("document");
-    seed(&engine, "drawing", "mcanvas", original.clone()).await;
-    seed(&engine, "other", "mcanvas", Vec::new()).await;
-    // An editor that loaded a document while its media was missing copies references around.
-    engine
-        .operate(RepositoryOperation::UpdateDocument {
-            node_id: "other".into(),
-            update_base64: STANDARD.encode(media::extract(&original).document),
-            origin: "local".into(),
-            generation: None,
-            source_session: None,
-        })
-        .await
-        .unwrap();
+    seed_picture_note(&engine, "drawing").await;
+    seed(&engine, "other", "myelin", canvas_v1::note(&[])).await;
+    canvas_v1::edit(&engine, "other", |document| {
+        document.add_layer();
+        canvas_v1::add_picture(document, &PICTURE);
+    })
+    .await;
     assert!(directory.0.join("data/.native-updates/other").exists());
     empty_media_document(&engine).await;
 
@@ -4116,7 +3843,7 @@ async fn remove_media_the_other_device_never_saw(
     endpoints: &RemoteEndpoints,
     first: &RepositoryEngine,
 ) -> String {
-    seed(first, "drawing", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(first, "drawing").await;
     first.cycle(github_source(), endpoints).await.unwrap();
     let hash = {
         let remote = state.lock().unwrap();
@@ -4167,9 +3894,9 @@ async fn an_offline_device_adding_the_same_bytes_restores_them_without_a_conflic
         .unwrap();
 
     // Deleting the first document leaves the media queued ahead of the one that still uses it.
-    seed(&second, "discarded", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(&second, "discarded").await;
     delete_node(&second, "discarded").await;
-    seed(&second, "offline", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(&second, "offline").await;
     let hash = remove_media_the_other_device_never_saw(&state, &server.endpoints, &first).await;
 
     second
@@ -4179,12 +3906,12 @@ async fn an_offline_device_adding_the_same_bytes_restores_them_without_a_conflic
     assert!(second.store.lock().unwrap().outbox.is_empty());
     assert_no_conflict_copies(&state);
     assert_eq!(state.lock().unwrap().files[&hash].len(), 2048);
-    assert_media_intact(&read(&second, "offline").await);
+    assert_media_intact(&second, "offline").await;
     first
         .cycle(github_source(), &server.endpoints)
         .await
         .unwrap();
-    assert_media_intact(&read(&first, "offline").await);
+    assert_media_intact(&first, "offline").await;
 }
 
 #[tokio::test]
@@ -4214,11 +3941,11 @@ async fn media_added_while_a_sync_applies_its_removal_survives() {
     tokio::time::timeout(std::time::Duration::from_secs(10), server.paused.notified())
         .await
         .unwrap();
-    seed(&second, "during-sync", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(&second, "during-sync").await;
     server.resume.notify_one();
     sync.await.unwrap().unwrap();
 
-    assert_media_intact(&read(&second, "during-sync").await);
+    assert_media_intact(&second, "during-sync").await;
     assert!(second_directory
         .0
         .join(format!("data/files/{hash}.media"))
@@ -4234,7 +3961,7 @@ async fn media_added_while_a_sync_applies_its_removal_survives() {
         .cycle(github_source(), &server.endpoints)
         .await
         .unwrap();
-    assert_media_intact(&read(&first, "during-sync").await);
+    assert_media_intact(&first, "during-sync").await;
 }
 
 #[test]
@@ -4424,7 +4151,7 @@ async fn a_cached_legacy_document_records_no_update_beside_a_canvas_v1_file() {
 async fn cleanup_removes_nothing_while_a_note_from_a_newer_version_is_present() {
     let directory = TestDirectory::new();
     let engine = directory.engine(false);
-    seed(&engine, "drawing", "mcanvas", media_fixture("document")).await;
+    seed_picture_note(&engine, "drawing").await;
     empty_media_document(&engine).await;
     let start = 1_000 * DAY_MS;
     assert_eq!(clean_media(&engine, start).await, Ok(0));
