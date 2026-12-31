@@ -971,7 +971,7 @@ fn plan(captured: &mut Captured, mut remote: Snapshot, stage: &Path) -> Result<P
             } else {
                 json!(super::store::revision(&old))
             };
-            if !replacement && base != current && old != local {
+            if !replacement && base != current && old != *local {
                 let conflict_id = format!(
                     "conflict-{}",
                     op["queueRevision"]
