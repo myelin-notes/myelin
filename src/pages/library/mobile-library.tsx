@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import { useLocale, useMessages } from '@myelin/editor/i18n';
 import { formatRelativeTime } from '@myelin/editor/i18n/format';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { cn } from '@myelin/editor/utils';
 import { Logger } from '@myelin/shared/logger';
 import { errorDescription } from '@/components/command-palette/utils';
@@ -445,7 +446,7 @@ export function MobileLibrary() {
                 onCreateCanvas={() =>
                   handleNewFile(
                     strings.library.createNew.untitledCanvas,
-                    'mcanvas',
+                    NOTE_FILE_TYPE,
                   )
                 }
               />

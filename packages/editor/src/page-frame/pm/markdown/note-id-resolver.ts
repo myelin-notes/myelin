@@ -7,6 +7,7 @@ import type { Node as PMNode, Schema } from 'prosemirror-model';
 import type { EditorState, PluginView, Transaction } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import type { VFSNodeId } from '../../../sync/types';
+import { pageSourceKey } from '../page-source';
 
 export interface NoteLinkRef {
   noteId: VFSNodeId | null;
@@ -56,6 +57,8 @@ export function createTitleResolverView(
   const { schema, collectTitles, buildResolveTransaction, resolveNoteLink } =
     options;
   let lastDoc = view.state.doc;
+  // Ids are written as an edit of their own, which after an undo would clear what can be redone.
+  let lastEdits = pageSourceKey.getState(view.state)?.edits;
   let requestId = 0;
   let destroyed = false;
   let currentView = view;
@@ -83,7 +86,9 @@ export function createTitleResolverView(
     }
   }
 
-  void resolve();
+  if (lastEdits === undefined) {
+    void resolve();
+  }
 
   return {
     update(nextView) {
@@ -93,6 +98,12 @@ export function createTitleResolverView(
         return;
       }
       lastDoc = nextView.state.doc;
+      const edits = pageSourceKey.getState(nextView.state)?.edits;
+      if (edits !== undefined && edits === lastEdits) {
+        requestId += 1;
+        return;
+      }
+      lastEdits = edits;
       void resolve();
     },
     destroy() {

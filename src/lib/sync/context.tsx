@@ -6,20 +6,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { trackEvent } from '@myelin/shared/analytics';
 import { Logger } from '@myelin/shared/logger';
 import { isTauri } from '@tauri-apps/api/core';
+import { shutdownAudioRecordingSessions } from '@/lib/audio-recording-lifecycle';
 import { createSyncCompletionTracker } from './analytics';
-import { RepositoryMediaMigrationGate } from './media-migration-gate';
-import {
-  isPageFrameMigrationDone,
-  markPageFrameMigrationDone,
-  PageFrameMigrationDialog,
-} from './page-frame-migration/gate';
-import {
-  migrateRepositoryPageFrames,
-  type PageFrameMigrationProgress,
-} from './page-frame-migration/migrate';
+import { RepositoryConversionGate } from './conversion-gate';
 import type { RepositoryConfig, RepositoryRuntimeStatus } from './repo/config';
 import {
   type CredentialChange,
@@ -71,7 +62,10 @@ function createRepositoryStatus(config: RepositoryConfig): RepositoryStatus {
     lastRemoteSyncAt: null,
     lastError: null,
     syncing: false,
-    mediaMigration: null,
+    legacyNotes: 0,
+    conversion: null,
+    unconvertedNotes: {},
+    skippedNotes: {},
     dataVersion: 0,
   };
 }
@@ -87,7 +81,10 @@ function mergeRuntimeStatus(
     lastRemoteSyncAt: runtimeStatus.lastRemoteSyncAt,
     lastError: runtimeStatus.lastError,
     syncing: runtimeStatus.syncing,
-    mediaMigration: runtimeStatus.mediaMigration,
+    legacyNotes: runtimeStatus.legacyNotes,
+    conversion: runtimeStatus.conversion,
+    unconvertedNotes: runtimeStatus.unconvertedNotes,
+    skippedNotes: runtimeStatus.skippedNotes,
     dataVersion: runtimeStatus.dataVersion,
   };
 }
@@ -119,14 +116,6 @@ export function RepositoryProvider({
     createRepositoryStatus(resolvedConfig),
   );
   const configIdentity = getRepositoryConfigIdentity(resolvedConfig);
-  // On a cold start the app waits for page frames to reach the current format: restored tabs would
-  // otherwise bind the editor to frames whose old content it would drop. Once shown it stays mounted,
-  // and a later repository switch migrates behind the modal dialog instead.
-  const [appReady, setAppReady] = useState(() =>
-    isPageFrameMigrationDone(configIdentity),
-  );
-  const [pageFrameMigration, setPageFrameMigration] =
-    useState<PageFrameMigrationProgress | null>(null);
   const contextValue = useMemo<RepositoryContextValue>(
     () => ({
       repository,
@@ -183,7 +172,6 @@ export function RepositoryProvider({
       updateStatus(runtimeStatus);
     });
 
-    const identity = getRepositoryConfigIdentity(resolvedConfig);
     const initialize = async (): Promise<void> => {
       try {
         const ready = await isRepositoryFullyConfigured(resolvedConfig);
@@ -192,7 +180,6 @@ export function RepositoryProvider({
         }
 
         if (!ready) {
-          setAppReady(true);
           updateStatus({
             initializing: false,
             online: false,
@@ -212,24 +199,6 @@ export function RepositoryProvider({
           return;
         }
 
-        if (!isPageFrameMigrationDone(identity)) {
-          const failed = await migrateRepositoryPageFrames(
-            repository,
-            setPageFrameMigration,
-          );
-          if (disposed) {
-            return;
-          }
-          setPageFrameMigration(null);
-          trackEvent('page_frame_migration_completed', {
-            failed_notes: failed.length,
-          });
-          if (failed.length === 0) {
-            markPageFrameMigrationDone(identity);
-          }
-        }
-        setAppReady(true);
-
         if (isTauri()) {
           noteContentIndex.start(
             `${resolvedConfig.kind}__${getRepositoryStorageKey(resolvedConfig)}`,
@@ -244,8 +213,6 @@ export function RepositoryProvider({
           return;
         }
 
-        setPageFrameMigration(null);
-        setAppReady(true);
         updateStatus({
           initializing: false,
           lastError: error instanceof Error ? error : new Error(String(error)),
@@ -266,9 +233,15 @@ export function RepositoryProvider({
       // Strict Mode replays setup with the same instance before this microtask.
       queueMicrotask(() => {
         if (mountedRepository.current !== repository) {
-          void repository.dispose().catch((error) => {
-            logger.error('Failed to dispose repository', error);
-          });
+          // A recording in progress is stored in the library it was made in.
+          void shutdownAudioRecordingSessions()
+            .catch((error) => {
+              logger.error('Failed to store recordings', error);
+            })
+            .then(() => repository.dispose())
+            .catch((error) => {
+              logger.error('Failed to dispose repository', error);
+            });
         }
       });
     };
@@ -277,11 +250,8 @@ export function RepositoryProvider({
   return (
     <RepositoryContext.Provider value={contextValue}>
       <RepositoryShutdownGate />
-      <RepositoryMediaMigrationGate key={configIdentity} />
-      {pageFrameMigration && (
-        <PageFrameMigrationDialog progress={pageFrameMigration} />
-      )}
-      {appReady && children}
+      <RepositoryConversionGate key={configIdentity} />
+      {children}
     </RepositoryContext.Provider>
   );
 }

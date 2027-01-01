@@ -1,5 +1,9 @@
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
-import type * as Y from 'yjs';
+import {
+  type CanvasDocument,
+  type CanvasRecord,
+  InkRecord,
+} from '@myelin/editor/canvas-core';
+import { matrixOf, type Pose } from '@myelin/editor/canvas-core/pose';
 import {
   getElementDescriptor,
   type SupportedExternalSummaryElementName,
@@ -18,9 +22,9 @@ import {
   WIDGET_DEFAULT_WIDTH,
 } from '@myelin/editor/elements/widget/element';
 import { serializeDocToMarkdown } from '@myelin/editor/page-frame/markdown/serializer';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
-import type { ReadableRepository, VFSFileNode, VFSNodeId } from '@/lib/sync';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
+import type { NativeRepository, VFSFileNode, VFSNodeId } from '@/lib/sync';
+import { withSavedCanvas } from '@/lib/sync/open-canvas';
 import { roundBounds } from './bounds';
 import type {
   McpBounds,
@@ -55,7 +59,7 @@ const LISTING_SNIPPET_LENGTH = 120;
 interface LoadedMcpNote {
   note: VFSFileNode;
   metadata: McpNoteMetadata;
-  ydoc: YDocManager;
+  document: CanvasDocument;
 }
 
 function asString(value: unknown): string | null {
@@ -96,31 +100,23 @@ function truncateSnippet(text: string, maxLength = MAX_SNIPPET_LENGTH): string {
   return `${truncated}...`;
 }
 
-function getElementId(yMap: Y.Map<unknown>): string {
-  return asString(yMap.get('uuid')) ?? '';
-}
-
-function getElementType(yMap: Y.Map<unknown>): number | null {
-  return asNumber(yMap.get('type'));
-}
-
-function getScale(yMap: Y.Map<unknown>): { x: number; y: number } {
+function getScale(record: CanvasRecord): { x: number; y: number } {
   return {
-    x: asNumber(yMap.get('scaleX')) ?? 1,
-    y: asNumber(yMap.get('scaleY')) ?? 1,
+    x: asNumber(record.get('scaleX')) ?? 1,
+    y: asNumber(record.get('scaleY')) ?? 1,
   };
 }
 
 function scaleBounds(
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
   width: number,
   height: number,
   localX = 0,
   localY = 0,
 ): McpBounds {
-  const offsetX = asNumber(yMap.get('offsetX')) ?? 0;
-  const offsetY = asNumber(yMap.get('offsetY')) ?? 0;
-  const scale = getScale(yMap);
+  const offsetX = asNumber(record.get('offsetX')) ?? 0;
+  const offsetY = asNumber(record.get('offsetY')) ?? 0;
+  const scale = getScale(record);
   const x1 = localX * scale.x + offsetX;
   const y1 = localY * scale.y + offsetY;
   const x2 = (localX + width) * scale.x + offsetX;
@@ -133,35 +129,35 @@ function scaleBounds(
   });
 }
 
-function getPageFrameBounds(yMap: Y.Map<unknown>): McpBounds {
+function getPageFrameBounds(record: CanvasRecord): McpBounds {
   return scaleBounds(
-    yMap,
-    asNumber(yMap.get('pageWidth')) ?? PAGE_WIDTH,
-    asNumber(yMap.get('pageHeight')) ?? PAGE_HEIGHT,
+    record,
+    asNumber(record.get('pageWidth')) ?? PAGE_WIDTH,
+    asNumber(record.get('pageHeight')) ?? PAGE_HEIGHT,
   );
 }
 
-function getTextBounds(yMap: Y.Map<unknown>): McpBounds {
+function getTextBounds(record: CanvasRecord): McpBounds {
   return scaleBounds(
-    yMap,
-    asNumber(yMap.get('boxWidth')) ?? 0,
-    asNumber(yMap.get('boxHeight')) ?? 0,
+    record,
+    asNumber(record.get('boxWidth')) ?? 0,
+    asNumber(record.get('boxHeight')) ?? 0,
   );
 }
 
-function getImageBounds(yMap: Y.Map<unknown>): McpBounds {
+function getImageBounds(record: CanvasRecord): McpBounds {
   return scaleBounds(
-    yMap,
-    asNumber(yMap.get('cropW')) ?? asNumber(yMap.get('naturalWidth')) ?? 0,
-    asNumber(yMap.get('cropH')) ?? asNumber(yMap.get('naturalHeight')) ?? 0,
+    record,
+    asNumber(record.get('cropW')) ?? asNumber(record.get('naturalWidth')) ?? 0,
+    asNumber(record.get('cropH')) ?? asNumber(record.get('naturalHeight')) ?? 0,
   );
 }
 
-function getPdfBounds(yMap: Y.Map<unknown>): McpBounds {
-  const sizes = getPdfPageSizes(yMap);
-  const layout = asPageLayout(yMap.get('pageLayout'));
+function getPdfBounds(record: CanvasRecord): McpBounds {
+  const sizes = getPdfPageSizes(record);
+  const layout = asPageLayout(record.get('pageLayout'));
   if (sizes.length === 0) {
-    return scaleBounds(yMap, PAGE_WIDTH, PAGE_HEIGHT);
+    return scaleBounds(record, PAGE_WIDTH, PAGE_HEIGHT);
   }
 
   if (layout === 'horizontal') {
@@ -169,91 +165,79 @@ function getPdfBounds(yMap: Y.Map<unknown>): McpBounds {
       sizes.reduce((sum, size) => sum + size.w, 0) +
       Math.max(0, sizes.length - 1) * PAGE_GAP;
     const height = Math.max(...sizes.map((size) => size.h));
-    return scaleBounds(yMap, width, height);
+    return scaleBounds(record, width, height);
   }
 
   const width = Math.max(...sizes.map((size) => size.w));
   const height =
     sizes.reduce((sum, size) => sum + size.h, 0) +
     Math.max(0, sizes.length - 1) * PAGE_GAP;
-  return scaleBounds(yMap, width, height);
+  return scaleBounds(record, width, height);
 }
 
-function getWidgetBounds(yMap: Y.Map<unknown>): McpBounds {
+function getWidgetBounds(record: CanvasRecord): McpBounds {
   return scaleBounds(
-    yMap,
-    asNumber(yMap.get('width')) ?? WIDGET_DEFAULT_WIDTH,
-    asNumber(yMap.get('height')) ?? WIDGET_DEFAULT_HEIGHT,
+    record,
+    asNumber(record.get('width')) ?? WIDGET_DEFAULT_WIDTH,
+    asNumber(record.get('height')) ?? WIDGET_DEFAULT_HEIGHT,
   );
 }
 
-function getLatexBounds(yMap: Y.Map<unknown>): McpBounds {
-  return scaleBounds(yMap, 0, 0);
+function getLatexBounds(record: CanvasRecord): McpBounds {
+  return scaleBounds(record, 0, 0);
 }
 
-function getStrokeBounds(yMap: Y.Map<unknown>): McpBounds {
-  const points = getNumberArray(yMap.get('points'));
-  if (points.length < 2) {
-    return scaleBounds(yMap, 0, 0);
+function getStrokeBounds(record: CanvasRecord): McpBounds {
+  if (!(record instanceof InkRecord)) {
+    return scaleBounds(record, 0, 0);
   }
-
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index + 1 < points.length; index += 3) {
-    const x = points[index];
-    const y = points[index + 1];
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x);
-    maxY = Math.max(maxY, y);
-  }
-
-  const pad = (asNumber(yMap.get('size')) ?? 0) / 2;
-  return scaleBounds(
-    yMap,
-    maxX - minX + pad * 2,
-    maxY - minY + pad * 2,
-    minX - pad,
-    minY - pad,
-  );
+  const [left, top, right, bottom] = record.bounds;
+  const [a, b, c, d, dx, dy] = matrixOf(record.fields as unknown as Pose);
+  const corners = [
+    [left, top],
+    [right, top],
+    [left, bottom],
+    [right, bottom],
+  ];
+  const xs = corners.map(([x, y]) => a * x + c * y + dx);
+  const ys = corners.map(([x, y]) => b * x + d * y + dy);
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return roundBounds({
+    x,
+    y,
+    width: Math.max(...xs) - x,
+    height: Math.max(...ys) - y,
+  });
 }
 
-function getUnknownBounds(yMap: Y.Map<unknown>): McpBounds {
-  return scaleBounds(yMap, 0, 0);
+function getUnknownBounds(record: CanvasRecord): McpBounds {
+  return scaleBounds(record, 0, 0);
 }
 
 /** World-space bounds, the same rect read_note reports for the element. */
-export function getMcpElementBounds(yMap: Y.Map<unknown>): McpBounds {
-  switch (getElementType(yMap)) {
+export function getMcpElementBounds(record: CanvasRecord): McpBounds {
+  switch (record.type) {
     case ElementType.PAGE_FRAME:
-      return getPageFrameBounds(yMap);
+      return getPageFrameBounds(record);
     case ElementType.TEXT:
-      return getTextBounds(yMap);
+      return getTextBounds(record);
     case ElementType.IMAGE:
-      return getImageBounds(yMap);
+      return getImageBounds(record);
     case ElementType.PDF:
-      return getPdfBounds(yMap);
+      return getPdfBounds(record);
     case ElementType.LATEX:
-      return getLatexBounds(yMap);
+      return getLatexBounds(record);
     case ElementType.STROKE:
-      return getStrokeBounds(yMap);
+      return getStrokeBounds(record);
     case ElementType.WIDGET:
-      return getWidgetBounds(yMap);
+      return getWidgetBounds(record);
     default:
-      return getUnknownBounds(yMap);
+      return getUnknownBounds(record);
   }
 }
 
-function getNumberArray(value: unknown): number[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is number => typeof item === 'number')
-    : [];
-}
-
-function getPdfPageSizes(yMap: Y.Map<unknown>): { w: number; h: number }[] {
-  const raw = yMap.get('pageSizes');
+function getPdfPageSizes(record: CanvasRecord): { w: number; h: number }[] {
+  const raw = record.get('pageSizes');
   if (!Array.isArray(raw)) {
     return [];
   }
@@ -271,8 +255,8 @@ function getPdfPageSizes(yMap: Y.Map<unknown>): { w: number; h: number }[] {
 }
 
 // Written by the app after pdf.js extracts it.
-function getPdfPageTexts(yMap: Y.Map<unknown>): string[] {
-  const raw = yMap.get('pdfText');
+function getPdfPageTexts(record: CanvasRecord): string[] {
+  const raw = record.get('pdfText');
   return Array.isArray(raw) ? raw.map((text) => asString(text) ?? '') : [];
 }
 
@@ -284,144 +268,145 @@ function pdfResourceUri(noteId: VFSNodeId, elementId: string): string {
   return `myelin://notes/${encodeURIComponent(noteId)}/pdfs/${encodeURIComponent(elementId)}`;
 }
 
-export async function loadMcpNote(
-  repository: ReadableRepository,
+/** Opens a canvas note for `use`, with the media its elements show. */
+export async function withMcpNote<T>(
+  repository: NativeRepository,
   noteId: VFSNodeId,
-): Promise<LoadedMcpNote> {
+  use: (loaded: LoadedMcpNote) => T | Promise<T>,
+): Promise<T> {
   const node = await repository.getNode(noteId);
   if (!node || node.type !== 'file') {
     throw new Error(`Note not found: ${noteId}`);
   }
-  if (node.fileType !== 'mcanvas') {
+  if (!isCanvasFileType(node.fileType)) {
     throw new Error(`Node is not a canvas note: ${noteId}`);
   }
 
   const folderChain = await repository.getFolderChain(node.parentId);
-  const snapshot = await repository.loadDocument(noteId);
-  const ydoc = snapshot.update
-    ? YDocManager.fromUpdate(snapshot.update)
-    : new YDocManager();
-
-  return {
-    note: node,
-    metadata: {
-      id: node.id,
-      title: node.name,
-      path: [...folderChain.map((folder) => folder.name), node.name],
-      tags: [...node.tags],
-      createdAt: node.createdAt,
-      modifiedAt: node.modifiedAt,
-    },
-    ydoc,
-  };
+  return withSavedCanvas(repository, noteId, async ({ document, media }) => {
+    await media.loaded();
+    return use({
+      note: node,
+      metadata: {
+        id: node.id,
+        title: node.name,
+        path: [...folderChain.map((folder) => folder.name), node.name],
+        tags: [...node.tags],
+        createdAt: node.createdAt,
+        modifiedAt: node.modifiedAt,
+      },
+      document,
+    });
+  });
 }
 
-export function findElementMap(
-  ydoc: YDocManager,
+export function findElement(
+  document: CanvasDocument,
   elementId: string,
-): Y.Map<unknown> {
-  for (let index = 0; index < ydoc.elements.length; index++) {
-    const yMap = ydoc.elements.get(index);
-    if (getElementId(yMap) === elementId) {
-      return yMap;
-    }
+): CanvasRecord {
+  const record = document.record(elementId);
+  if (!record || !document.order.includes(elementId)) {
+    throw new Error(`Element not found: ${elementId}`);
   }
-  throw new Error(`Element not found: ${elementId}`);
+  return record;
 }
 
-function pageFrameDoc(ydoc: YDocManager, pageFrameId: string) {
-  findElementMap(ydoc, pageFrameId);
-  return yXmlFragmentToProseMirrorRootNode(
-    ydoc.getXmlFragment(pageFrameId),
-    schema,
-  );
+function pageFrameDoc(document: CanvasDocument, pageFrameId: string) {
+  findElement(document, pageFrameId);
+  return document.page(pageFrameId).doc;
 }
 
-function pageFramePlainText(ydoc: YDocManager, pageFrameId: string): string {
-  const doc = pageFrameDoc(ydoc, pageFrameId);
+function pageFramePlainText(
+  document: CanvasDocument,
+  pageFrameId: string,
+): string {
+  const doc = pageFrameDoc(document, pageFrameId);
   return normalizeText(doc.textBetween(0, doc.content.size, '\n', ' '));
 }
 
-function pageFrameMarkdown(ydoc: YDocManager, pageFrameId: string): string {
-  return serializeDocToMarkdown(pageFrameDoc(ydoc, pageFrameId));
+function pageFrameMarkdown(
+  document: CanvasDocument,
+  pageFrameId: string,
+): string {
+  return serializeDocToMarkdown(pageFrameDoc(document, pageFrameId));
 }
 
 /** Markdown of one page frame, or of every page frame in document order when no id is given. */
 export function pageFrameMarkdownById(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   pageFrameId?: string,
 ): Map<string, string> {
-  const yMaps = pageFrameId
-    ? [findElementMap(ydoc, pageFrameId)]
-    : ydoc.elements.toArray();
+  const records = pageFrameId
+    ? [findElement(document, pageFrameId)]
+    : document.elements;
   const markdownById = new Map<string, string>();
-  for (const yMap of yMaps) {
-    if (getElementType(yMap) !== ElementType.PAGE_FRAME) {
+  for (const record of records) {
+    if (record.type !== ElementType.PAGE_FRAME) {
       if (pageFrameId) {
         throw new Error(`Element is not a page frame: ${pageFrameId}`);
       }
       continue;
     }
-    const id = getElementId(yMap);
-    markdownById.set(id, pageFrameMarkdown(ydoc, id));
+    const id = record.id;
+    markdownById.set(id, pageFrameMarkdown(document, id));
   }
   return markdownById;
 }
 
 function summarizePageFrame(
-  ydoc: YDocManager,
-  yMap: Y.Map<unknown>,
+  document: CanvasDocument,
+  record: CanvasRecord,
 ): McpPageFrameSummary {
-  const id = getElementId(yMap);
+  const id = record.id;
   return {
     kind: 'page-frame',
     id,
     type: ElementType.PAGE_FRAME,
-    bounds: getPageFrameBounds(yMap),
+    bounds: getPageFrameBounds(record),
     reader: 'read_element',
-    displayName: normalizePageFrameDisplayName(yMap.get('displayName')),
-    layout: asPageLayout(yMap.get('pageLayout')),
-    snippet: truncateSnippet(pageFramePlainText(ydoc, id)),
+    displayName: normalizePageFrameDisplayName(record.get('displayName')),
+    layout: asPageLayout(record.get('pageLayout')),
+    snippet: truncateSnippet(pageFramePlainText(document, id)),
   };
 }
 
-function summarizeText(yMap: Y.Map<unknown>): McpTextElementSummary {
+function summarizeText(record: CanvasRecord): McpTextElementSummary {
   return {
     kind: 'text',
-    id: getElementId(yMap),
+    id: record.id,
     type: ElementType.TEXT,
-    bounds: getTextBounds(yMap),
+    bounds: getTextBounds(record),
     reader: 'read_element',
-    text: asString(yMap.get('text')) ?? '',
+    text: asString(record.get('text')) ?? '',
     style: {
-      color: asString(yMap.get('color')),
-      fontSize: asNumber(yMap.get('fontSize')),
-      fontFamily: asString(yMap.get('fontFamily')),
+      color: asString(record.get('color')),
+      fontSize: asNumber(record.get('fontSize')),
+      fontFamily: asString(record.get('fontFamily')),
     },
   };
 }
 
 function summarizeImage(
   noteId: VFSNodeId,
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
 ): McpImageSummary {
-  const id = getElementId(yMap);
-  const data = asUint8Array(yMap.get('imageData'));
-  const cropW = asNumber(yMap.get('cropW'));
-  const cropH = asNumber(yMap.get('cropH'));
+  const id = record.id;
+  const data = asUint8Array(record.get('imageData'));
+  const cropW = asNumber(record.get('cropW'));
+  const cropH = asNumber(record.get('cropH'));
   return {
     kind: 'image',
     id,
     type: ElementType.IMAGE,
-    bounds: getImageBounds(yMap),
+    bounds: getImageBounds(record),
     reader: 'read_element',
-    naturalWidth: asNumber(yMap.get('naturalWidth')),
-    naturalHeight: asNumber(yMap.get('naturalHeight')),
+    naturalWidth: asNumber(record.get('naturalWidth')),
+    naturalHeight: asNumber(record.get('naturalHeight')),
     crop:
       cropW !== null && cropH !== null
         ? {
-            x: asNumber(yMap.get('cropX')) ?? 0,
-            y: asNumber(yMap.get('cropY')) ?? 0,
+            x: asNumber(record.get('cropX')) ?? 0,
+            y: asNumber(record.get('cropY')) ?? 0,
             width: cropW,
             height: cropH,
           }
@@ -431,32 +416,32 @@ function summarizeImage(
   };
 }
 
-function summarizePdf(noteId: VFSNodeId, yMap: Y.Map<unknown>): McpPdfSummary {
-  const id = getElementId(yMap);
-  const data = asUint8Array(yMap.get('pdfData'));
-  const pageSizes = getPdfPageSizes(yMap);
+function summarizePdf(noteId: VFSNodeId, record: CanvasRecord): McpPdfSummary {
+  const id = record.id;
+  const data = asUint8Array(record.get('pdfData'));
+  const pageSizes = getPdfPageSizes(record);
   return {
     kind: 'pdf',
     id,
     type: ElementType.PDF,
-    bounds: getPdfBounds(yMap),
+    bounds: getPdfBounds(record),
     reader: 'read_element',
-    fileName: asString(yMap.get('fileName')),
+    fileName: asString(record.get('fileName')),
     pageCount: pageSizes.length > 0 ? pageSizes.length : null,
     byteLength: data?.byteLength ?? null,
-    textAvailable: getPdfPageTexts(yMap).some((text) => text.trim() !== ''),
+    textAvailable: getPdfPageTexts(record).some((text) => text.trim() !== ''),
     resourceUri: pdfResourceUri(noteId, id),
   };
 }
 
-function summarizeLatex(yMap: Y.Map<unknown>): McpLatexSummary {
+function summarizeLatex(record: CanvasRecord): McpLatexSummary {
   return {
     kind: 'latex',
-    id: getElementId(yMap),
+    id: record.id,
     type: ElementType.LATEX,
-    bounds: getLatexBounds(yMap),
+    bounds: getLatexBounds(record),
     reader: 'read_element',
-    latex: asString(yMap.get('latex')) ?? '',
+    latex: asString(record.get('latex')) ?? '',
   };
 }
 
@@ -466,13 +451,13 @@ function widgetTitle(html: string): string | null {
   return title ? title.slice(0, 120) : null;
 }
 
-function summarizeWidget(yMap: Y.Map<unknown>): McpWidgetSummary {
+function summarizeWidget(record: CanvasRecord): McpWidgetSummary {
   return {
     kind: 'widget',
-    id: getElementId(yMap),
+    id: record.id,
     type: ElementType.WIDGET,
-    title: widgetTitle(asString(yMap.get('html')) ?? ''),
-    bounds: getWidgetBounds(yMap),
+    title: widgetTitle(asString(record.get('html')) ?? ''),
+    bounds: getWidgetBounds(record),
     reader: 'read_element',
   };
 }
@@ -506,71 +491,72 @@ function summarizeStrokeGroup(
   };
 }
 
-function summarizeUnknown(yMap: Y.Map<unknown>): McpUnknownElementSummary {
+function summarizeUnknown(record: CanvasRecord): McpUnknownElementSummary {
   return {
     kind: 'unknown',
-    id: getElementId(yMap),
-    type: getElementType(yMap),
-    bounds: getUnknownBounds(yMap),
+    id: record.id,
+    type: record.type,
+    bounds: getUnknownBounds(record),
     reader: null,
-    keys: [...yMap.keys()].sort(),
+    keys: Object.keys(record.fields).sort(),
   };
 }
 
 type ExternalSummaryProvider = (
   noteId: VFSNodeId,
-  ydoc: YDocManager,
-  yMap: Y.Map<unknown>,
+  document: CanvasDocument,
+  record: CanvasRecord,
 ) => McpIndividualElementSummary;
 
 const EXTERNAL_SUMMARY_PROVIDERS = {
-  'page-frame': (_noteId, ydoc, yMap) => summarizePageFrame(ydoc, yMap),
-  text: (_noteId, _ydoc, yMap) => summarizeText(yMap),
-  image: (noteId, _ydoc, yMap) => summarizeImage(noteId, yMap),
-  pdf: (noteId, _ydoc, yMap) => summarizePdf(noteId, yMap),
-  latex: (_noteId, _ydoc, yMap) => summarizeLatex(yMap),
-  widget: (_noteId, _ydoc, yMap) => summarizeWidget(yMap),
+  'page-frame': (_noteId, document, record) =>
+    summarizePageFrame(document, record),
+  text: (_noteId, _document, record) => summarizeText(record),
+  image: (noteId, _document, record) => summarizeImage(noteId, record),
+  pdf: (noteId, _document, record) => summarizePdf(noteId, record),
+  latex: (_noteId, _document, record) => summarizeLatex(record),
+  widget: (_noteId, _document, record) => summarizeWidget(record),
 } satisfies Readonly<
   Record<SupportedExternalSummaryElementName, ExternalSummaryProvider>
 >;
 
 function summarizeElement(
   noteId: VFSNodeId,
-  ydoc: YDocManager,
-  yMap: Y.Map<unknown>,
+  document: CanvasDocument,
+  record: CanvasRecord,
 ): McpIndividualElementSummary {
-  const descriptor = getElementDescriptor(getElementType(yMap));
+  const descriptor = getElementDescriptor(record.type);
   const provider =
     descriptor?.externalSummary === 'supported'
       ? EXTERNAL_SUMMARY_PROVIDERS[descriptor.name]
       : undefined;
   if (provider) {
-    return provider(noteId, ydoc, yMap);
+    return provider(noteId, document, record);
   }
-  return summarizeUnknown(yMap);
+  return summarizeUnknown(record);
 }
 
 export function summarizeMcpElement(
   noteId: VFSNodeId,
-  ydoc: YDocManager,
-  yMap: Y.Map<unknown>,
+  document: CanvasDocument,
+  record: CanvasRecord,
 ): McpElementSummary {
-  if (getElementType(yMap) === ElementType.STROKE) {
+  if (record.type === ElementType.STROKE) {
     return {
       kind: 'stroke',
-      id: getElementId(yMap),
+      id: record.id,
       type: ElementType.STROKE,
-      bounds: getStrokeBounds(yMap),
+      bounds: getStrokeBounds(record),
       reader: 'read_strokes',
     } satisfies McpStrokeSummary;
   }
-  return summarizeElement(noteId, ydoc, yMap);
+  return summarizeElement(noteId, document, record);
 }
 
 /** Recognized ink for a loaded note; resolves `null` when this device cannot recognize handwriting. */
 export type McpInkReader = (
   noteId: VFSNodeId,
-  ydoc: YDocManager,
+  document: CanvasDocument,
 ) => Promise<McpInkBlock[] | null>;
 
 const NO_INK_READER: McpInkReader = async () => null;
@@ -584,19 +570,18 @@ async function noteReadModelFromLoaded(
   // Where the first stroke sat, so the collapsed group keeps document order.
   let strokeSlot = -1;
 
-  for (let index = 0; index < loaded.ydoc.elements.length; index++) {
-    const yMap = loaded.ydoc.elements.get(index);
-    if (
-      getElementDescriptor(getElementType(yMap))?.externalSummary === 'grouped'
-    ) {
-      const bounds = getStrokeBounds(yMap);
+  for (const record of loaded.document.elements) {
+    if (getElementDescriptor(record.type)?.externalSummary === 'grouped') {
+      const bounds = getStrokeBounds(record);
       strokeBoxes.push([bounds.x, bounds.y, bounds.width, bounds.height]);
       if (strokeSlot < 0) {
         strokeSlot = elements.length;
       }
       continue;
     }
-    elements.push(summarizeElement(loaded.metadata.id, loaded.ydoc, yMap));
+    elements.push(
+      summarizeElement(loaded.metadata.id, loaded.document, record),
+    );
   }
 
   if (strokeBoxes.length > 0) {
@@ -605,7 +590,7 @@ async function noteReadModelFromLoaded(
       0,
       summarizeStrokeGroup(
         strokeBoxes,
-        await readInk(loaded.metadata.id, loaded.ydoc),
+        await readInk(loaded.metadata.id, loaded.document),
       ),
     );
   }
@@ -617,132 +602,141 @@ async function noteReadModelFromLoaded(
 }
 
 export async function buildMcpNoteReadModel(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   noteId: VFSNodeId,
   readInk: McpInkReader = NO_INK_READER,
 ): Promise<McpNoteReadModel> {
-  return noteReadModelFromLoaded(
-    await loadMcpNote(repository, noteId),
-    readInk,
+  return withMcpNote(repository, noteId, (loaded) =>
+    noteReadModelFromLoaded(loaded, readInk),
   );
 }
 
-function pageFrameContentFromYMap(
-  ydoc: YDocManager,
+function pageFrameContentFromRecord(
+  document: CanvasDocument,
   noteId: VFSNodeId,
   pageFrameId: string,
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
 ): McpPageFrameContent {
-  if (getElementType(yMap) !== ElementType.PAGE_FRAME) {
+  if (record.type !== ElementType.PAGE_FRAME) {
     throw new Error(`Element is not a page frame: ${pageFrameId}`);
   }
 
   return {
     noteId,
     pageFrameId,
-    displayName: normalizePageFrameDisplayName(yMap.get('displayName')),
-    bounds: getPageFrameBounds(yMap),
-    layout: asPageLayout(yMap.get('pageLayout')),
-    markdown: pageFrameMarkdown(ydoc, pageFrameId),
-    plainText: pageFramePlainText(ydoc, pageFrameId),
+    displayName: normalizePageFrameDisplayName(record.get('displayName')),
+    bounds: getPageFrameBounds(record),
+    layout: asPageLayout(record.get('pageLayout')),
+    markdown: pageFrameMarkdown(document, pageFrameId),
+    plainText: pageFramePlainText(document, pageFrameId),
   };
 }
 
-function pageFrameContentFromYDoc(
-  ydoc: YDocManager,
+function pageFrameContentFromDocument(
+  document: CanvasDocument,
   noteId: VFSNodeId,
   pageFrameId: string,
 ): McpPageFrameContent {
-  return pageFrameContentFromYMap(
-    ydoc,
+  return pageFrameContentFromRecord(
+    document,
     noteId,
     pageFrameId,
-    findElementMap(ydoc, pageFrameId),
+    findElement(document, pageFrameId),
   );
 }
 
-function canvasTextContentFromYMap(
+function canvasTextContentFromRecord(
   noteId: VFSNodeId,
   elementId: string,
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
 ): McpCanvasTextContent {
-  if (getElementType(yMap) !== ElementType.TEXT) {
+  if (record.type !== ElementType.TEXT) {
     throw new Error(`Element is not canvas text: ${elementId}`);
   }
   return {
     noteId,
     elementId,
-    text: asString(yMap.get('text')) ?? '',
-    bounds: getTextBounds(yMap),
+    text: asString(record.get('text')) ?? '',
+    bounds: getTextBounds(record),
   };
 }
 
-function latexContentFromYMap(
+function latexContentFromRecord(
   noteId: VFSNodeId,
   elementId: string,
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
 ): McpLatexContent {
-  if (getElementType(yMap) !== ElementType.LATEX) {
+  if (record.type !== ElementType.LATEX) {
     throw new Error(`Element is not LaTeX: ${elementId}`);
   }
   return {
     noteId,
     elementId,
-    latex: asString(yMap.get('latex')) ?? '',
-    bounds: getLatexBounds(yMap),
+    latex: asString(record.get('latex')) ?? '',
+    bounds: getLatexBounds(record),
   };
 }
 
-function widgetContentFromYMap(
+function widgetContentFromRecord(
   noteId: VFSNodeId,
   elementId: string,
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
 ): McpWidgetContent {
-  const state = asString(yMap.get('state'));
-  const html = asString(yMap.get('html')) ?? '';
+  const state = asString(record.get('state'));
+  const html = asString(record.get('html')) ?? '';
   return {
     noteId,
     elementId,
     title: widgetTitle(html),
     html,
     state: state === null ? null : JSON.parse(state),
-    autoHeight: yMap.get('autoSize') !== false,
-    bounds: getWidgetBounds(yMap),
+    autoHeight: record.get('autoSize') !== false,
+    bounds: getWidgetBounds(record),
   };
 }
 
 export async function readMcpPageFrame(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   noteId: VFSNodeId,
   pageFrameId: string,
 ): Promise<McpPageFrameContent> {
-  const { ydoc } = await loadMcpNote(repository, noteId);
-  return pageFrameContentFromYDoc(ydoc, noteId, pageFrameId);
+  return withMcpNote(repository, noteId, ({ document }) =>
+    pageFrameContentFromDocument(document, noteId, pageFrameId),
+  );
 }
 
 export async function readMcpElement(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   noteId: VFSNodeId,
   elementId: string,
 ): Promise<McpElementContent> {
-  const { ydoc } = await loadMcpNote(repository, noteId);
-  const yMap = findElementMap(ydoc, elementId);
-  switch (getElementType(yMap)) {
+  return withMcpNote(repository, noteId, ({ document }) =>
+    elementContent(document, noteId, elementId),
+  );
+}
+
+function elementContent(
+  document: CanvasDocument,
+  noteId: VFSNodeId,
+  elementId: string,
+): McpElementContent {
+  const record = findElement(document, elementId);
+  switch (record.type) {
     case ElementType.PAGE_FRAME:
-      return pageFrameContentFromYMap(ydoc, noteId, elementId, yMap);
+      return pageFrameContentFromRecord(document, noteId, elementId, record);
     case ElementType.TEXT:
-      return canvasTextContentFromYMap(noteId, elementId, yMap);
+      return canvasTextContentFromRecord(noteId, elementId, record);
     case ElementType.LATEX:
-      return latexContentFromYMap(noteId, elementId, yMap);
+      return latexContentFromRecord(noteId, elementId, record);
     case ElementType.WIDGET:
-      return widgetContentFromYMap(noteId, elementId, yMap);
+      return widgetContentFromRecord(noteId, elementId, record);
     case ElementType.IMAGE:
-      return { noteId, ...summarizeImage(noteId, yMap) };
+      return { noteId, ...summarizeImage(noteId, record) };
     case ElementType.PDF:
       return {
         noteId,
-        ...summarizePdf(noteId, yMap),
-        pageTexts: getPdfPageTexts(yMap),
+        ...summarizePdf(noteId, record),
+        pageTexts: getPdfPageTexts(record),
       };
     case ElementType.STROKE:
       throw new Error(
@@ -754,41 +748,50 @@ export async function readMcpElement(
 }
 
 export async function readMcpNoteFull(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   noteId: VFSNodeId,
   readInk: McpInkReader = NO_INK_READER,
 ): Promise<McpNoteFullReadModel> {
-  const loaded = await loadMcpNote(repository, noteId);
-  const note = await noteReadModelFromLoaded(loaded, readInk);
+  return withMcpNote(repository, noteId, (loaded) =>
+    fullReadModel(loaded, readInk),
+  );
+}
 
-  // Index every element yMap once so the per-element content builders below
-  // don't each re-scan ydoc.elements (which would be O(elements²)).
-  const yMapsById = new Map<string, Y.Map<unknown>>();
-  for (let index = 0; index < loaded.ydoc.elements.length; index++) {
-    const yMap = loaded.ydoc.elements.get(index);
-    yMapsById.set(getElementId(yMap), yMap);
-  }
+async function fullReadModel(
+  loaded: LoadedMcpNote,
+  readInk: McpInkReader,
+): Promise<McpNoteFullReadModel> {
+  const noteId = loaded.metadata.id;
+  const note = await noteReadModelFromLoaded(loaded, readInk);
 
   const pageFrames = note.elements
     .filter((element) => element.kind === 'page-frame')
     .map((element) => {
-      const { plainText: _, ...content } = pageFrameContentFromYMap(
-        loaded.ydoc,
+      const { plainText: _, ...content } = pageFrameContentFromRecord(
+        loaded.document,
         noteId,
         element.id,
-        yMapsById.get(element.id)!,
+        loaded.document.record(element.id)!,
       );
       return content;
     });
   const canvasTexts = note.elements
     .filter((element) => element.kind === 'text')
     .map((element) =>
-      canvasTextContentFromYMap(noteId, element.id, yMapsById.get(element.id)!),
+      canvasTextContentFromRecord(
+        noteId,
+        element.id,
+        loaded.document.record(element.id)!,
+      ),
     );
   const latexBlocks = note.elements
     .filter((element) => element.kind === 'latex')
     .map((element) =>
-      latexContentFromYMap(noteId, element.id, yMapsById.get(element.id)!),
+      latexContentFromRecord(
+        noteId,
+        element.id,
+        loaded.document.record(element.id)!,
+      ),
     );
 
   return {
@@ -800,24 +803,21 @@ export async function readMcpNoteFull(
 }
 
 export async function listMcpPageFrames(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   noteId: VFSNodeId,
 ): Promise<McpPageFrameListing[]> {
-  const { ydoc } = await loadMcpNote(repository, noteId);
-  return ydoc.elements
-    .toArray()
-    .filter((yMap) => getElementType(yMap) === ElementType.PAGE_FRAME)
-    .map((yMap) => {
-      const id = getElementId(yMap);
-      return {
-        id,
-        displayName: normalizePageFrameDisplayName(yMap.get('displayName')),
+  return withMcpNote(repository, noteId, ({ document }) =>
+    document.elements
+      .filter((record) => record.type === ElementType.PAGE_FRAME)
+      .map((record) => ({
+        id: record.id,
+        displayName: normalizePageFrameDisplayName(record.get('displayName')),
         snippet: truncateSnippet(
-          pageFramePlainText(ydoc, id),
+          pageFramePlainText(document, record.id),
           LISTING_SNIPPET_LENGTH,
         ),
-      };
-    });
+      })),
+  );
 }
 
 export { DEFAULT_PAGE_FRAME_DISPLAY_NAME };

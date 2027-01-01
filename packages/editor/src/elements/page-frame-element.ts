@@ -6,12 +6,13 @@ import {
 } from 'lucide-react';
 import type { Node as ProseMirrorNode } from 'prosemirror-model';
 import { Selection } from 'prosemirror-state';
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
-import type * as Y from 'yjs';
 import { trackEvent } from '@myelin/shared/analytics';
+import type { CanvasDocument } from '../canvas-core/document';
+import { PageBinding } from '../canvas-core/page/binding';
 import { getCanvasPalette } from '../canvas-theme';
 import type { ChromeMenuItem } from '../chrome-menu';
 import type { DrawableCanvas } from '../drawable-canvas';
+import type { ElementRecord } from '../element-record';
 import type {
   ExportOptions,
   ExportResult,
@@ -19,27 +20,25 @@ import type {
 } from '../export/export-controller';
 import { getMessages } from '../i18n';
 import {
-  CONTENT_FORMAT_KEY,
-  PAGE_FRAME_CONTENT_FORMAT,
-} from '../page-frame/content-format';
-import {
   DEFAULT_LINE_SPACING,
   type LineSpacing,
   normalizeLineSpacing,
 } from '../page-frame/line-spacing';
+import { withEmbeddedMedia } from '../page-frame/markdown/embed-media';
 import { serializeDocToMarkdownChunked } from '../page-frame/markdown/serializer';
 import {
   harvestPageFramePdf,
   type PageFramePdfSource,
 } from '../page-frame/page-frame-harvest';
+import { addLineBelowGap } from '../page-frame/pm/anchoring';
 import { PageFrameEditorState } from '../page-frame/pm/editor-state';
 import {
+  isStoredMedia,
   pinEmbedHosts,
   type ResolveMediaSrc,
 } from '../page-frame/pm/embed/renderer';
 import type { ResolveNoteLink as NoteLinkResolver } from '../page-frame/pm/markdown/note-links';
 import type { PageGeometry } from '../page-frame/pm/pagination/core';
-import { schema } from '../page-frame/pm/schema';
 import { renderPageFrameThumbnail } from '../page-frame/thumbnail/render';
 import {
   type PdfExportOverlayElement,
@@ -47,7 +46,6 @@ import {
 } from '../pdf-element-export';
 import { getPlatform } from '../platform';
 import { UserPrefs } from '../user-prefs';
-import type { YDocManager } from '../ydoc-manager';
 import type {
   CanvasElementContext,
   CanvasUiServices,
@@ -125,8 +123,7 @@ export class PageFrameElement
     oldName: string,
   ) => void;
 
-  /** Set externally by DrawableCanvas after binding to Y.Doc. */
-  private _yXmlFragment: Y.XmlFragment | null = null;
+  private _document: CanvasDocument | null = null;
   public pmEditor: PageFrameEditorState | null = null;
 
   private _frameDiv: HTMLDivElement | null = null;
@@ -212,7 +209,7 @@ export class PageFrameElement
     if (newWidth !== this._pageWidth) {
       this._pageWidth = newWidth;
       this._pagePreset = null;
-      this.syncToYMap({ pageWidth: newWidth, pagePreset: null });
+      this.writeFields({ pageWidth: newWidth, pagePreset: null });
     }
 
     // _scale stays at 1, so re-derive offset without a scale multiplier.
@@ -223,7 +220,7 @@ export class PageFrameElement
     this.setOffset(newOffsetX, originalOffset.y);
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       displayName: this._displayName,
       pageWidth: this._pageWidth,
@@ -233,28 +230,26 @@ export class PageFrameElement
       pagePreset: this._pagePreset,
       showPageNumbers: this._showPageNumbers,
       lineSpacing: this._lineSpacing,
-      [CONTENT_FORMAT_KEY]: PAGE_FRAME_CONTENT_FORMAT,
     };
   }
 
-  /** Bind Yjs shared types. Must be called after bindToYMap. */
-  private bindYProseMirror(yXmlFragment: Y.XmlFragment): void {
-    this._yXmlFragment = yXmlFragment;
+  public override bindDocument(document: CanvasDocument): void {
+    this._document = document;
+    const resolve = this._mediaResolver;
     this.pmEditor = new PageFrameEditorState(
-      yXmlFragment,
+      new PageBinding(document, this.uuid),
       this._noteLinkResolver,
-      this._mediaResolver,
+      async (src, onArrival) =>
+        isStoredMedia(src)
+          ? document.resolveMedia(src, onArrival)
+          : ((await resolve?.(src)) ?? null),
       this._uiServices?.ensureCodeOutputCard,
     );
   }
 
-  public get yXmlFragment(): Y.XmlFragment | null {
-    return this._yXmlFragment;
-  }
-
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       displayName: (v) => {
         this._displayName = normalizePageFrameDisplayName(v);
       },
@@ -323,7 +318,7 @@ export class PageFrameElement
       return;
     }
     this._displayName = next;
-    this.syncToYMap({ displayName: next });
+    this.writeFields({ displayName: next });
     this._onDisplayNameRenamed?.(this.uuid, next, previous);
   }
   public setPageLayout(pageLayout: PageFrameLayout): void {
@@ -331,7 +326,7 @@ export class PageFrameElement
       return;
     }
     this._pageLayout = pageLayout;
-    this.syncToYMap({ pageLayout });
+    this.writeFields({ pageLayout });
   }
   /** `null` keeps the current size and unlocks drag-resizing. */
   public setPagePreset(preset: PagePreset | null): void {
@@ -340,7 +335,7 @@ export class PageFrameElement
     }
     if (preset === null) {
       this._pagePreset = null;
-      this.syncToYMap({ pagePreset: null });
+      this.writeFields({ pagePreset: null });
       this.onRedrawNeeded?.();
       return;
     }
@@ -351,7 +346,7 @@ export class PageFrameElement
     this._pageWidth = width;
     this._pageHeight = height;
     this._pageMargin = pageMargin;
-    this.syncToYMap({
+    this.writeFields({
       pagePreset: preset,
       pageWidth: width,
       pageHeight: height,
@@ -366,12 +361,12 @@ export class PageFrameElement
       return;
     }
     this._pageMargin = next;
-    this.syncToYMap({ pageMargin: next });
+    this.writeFields({ pageMargin: next });
     this.onRedrawNeeded?.();
   }
   public setShowPageNumbers(show: boolean): void {
     this._showPageNumbers = show;
-    this.syncToYMap({ showPageNumbers: show });
+    this.writeFields({ showPageNumbers: show });
     this.onRedrawNeeded?.();
   }
   public setLineSpacing(spacing: LineSpacing): void {
@@ -379,7 +374,7 @@ export class PageFrameElement
       return;
     }
     this._lineSpacing = spacing;
-    this.syncToYMap({ lineSpacing: spacing });
+    this.writeFields({ lineSpacing: spacing });
     this.onRedrawNeeded?.();
   }
   public get numPages(): number {
@@ -453,10 +448,6 @@ export class PageFrameElement
     return true;
   }
 
-  public override bindSharedYState(ydoc: YDocManager): void {
-    this.bindYProseMirror(ydoc.getXmlFragment(this.uuid));
-  }
-
   public override enterEditMode(
     canvas: DrawableCanvas,
     screenX?: number,
@@ -464,6 +455,9 @@ export class PageFrameElement
   ): HTMLElement | null {
     const wasEditing = this._editing;
     this._editing = true;
+    if (!wasEditing) {
+      this._document?.endStep();
+    }
     this.pmEditor?.setEditable(true);
 
     // The math source editor is loaded on demand, so whichever formula is clicked first pays for the
@@ -524,10 +518,10 @@ export class PageFrameElement
       // container, which would invalidate the viewport coordinates.
       let pos: number | null = null;
       if (screenX != null && screenY != null) {
-        const coords = view.posAtCoords({ left: screenX, top: screenY });
-        if (coords) {
-          pos = coords.pos;
-        }
+        pos =
+          addLineBelowGap(view, screenY) ??
+          view.posAtCoords({ left: screenX, top: screenY })?.pos ??
+          null;
       }
       if (pos == null) {
         pos = view.state.doc.content.size - 1;
@@ -564,7 +558,7 @@ export class PageFrameElement
     this.pmEditor?.clearSelection();
     this.pmEditor?.setEditable(false);
     this.pmEditor?.blur();
-    // Yjs UndoManager captures PM changes automatically — no snapshot needed
+    this._document?.endStep();
   }
 
   public getMenuItems(): ChromeMenuItem[] {
@@ -637,12 +631,15 @@ export class PageFrameElement
 
   private async runMarkdownExport(): Promise<ExportResult> {
     const view = this.pmEditor?.view;
-    if (!view) {
+    const document = this._document;
+    if (!view || !document) {
       return {};
     }
     // Runs in chunked async batches that yield to the event loop, so the save dialog animation and
     // menu close both paint smoothly.
-    const mdPromise = serializeDocToMarkdownChunked(view.state.doc);
+    const mdPromise = withEmbeddedMedia(view.state.doc, document).then(
+      serializeDocToMarkdownChunked,
+    );
     const result = await getPlatform().saveFile({
       suggestedName: `${this.getSafeExportName()}.md`,
       filter: { name: 'Markdown', extensions: ['md', 'markdown'] },
@@ -755,17 +752,13 @@ export class PageFrameElement
   protected draw2D(_ctx: CanvasRenderingContext2D, _deltaTime: number): void {}
 
   // Prefer the live editor doc: the view is created eagerly for every frame and reflects in-flight
-  // edits. Otherwise convert the Y.XmlFragment with the same helper the editor uses.
+  // edits.
   public getCurrentDoc(): ProseMirrorNode | null {
     const liveDoc = this.pmEditor?.view?.state.doc;
     if (liveDoc) {
       return liveDoc;
     }
-    const fragment = this._yXmlFragment;
-    if (!fragment || fragment.length === 0) {
-      return null;
-    }
-    return yXmlFragmentToProseMirrorRootNode(fragment, schema);
+    return this._document?.page(this.uuid).doc ?? null;
   }
 
   public getCanvasSearchContent(): CanvasSearchContent | null {

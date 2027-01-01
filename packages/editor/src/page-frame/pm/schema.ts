@@ -438,6 +438,26 @@ const mention: NodeSpec = {
   ],
 };
 
+/** Inline content of a kind only a newer version knows. Kept so that saving doesn't drop it. */
+const unknownInline: NodeSpec = {
+  inline: true,
+  group: 'inline',
+  atom: true,
+  attrs: { data: {} },
+  toDOM(node) {
+    return ['span', { 'data-unknown-inline': JSON.stringify(node.attrs.data) }];
+  },
+  parseDOM: [
+    {
+      tag: 'span[data-unknown-inline]',
+      getAttrs(dom) {
+        const data = (dom as HTMLElement).dataset.unknownInline ?? '[]';
+        return { data: JSON.parse(data) };
+      },
+    },
+  ],
+};
+
 const bold: MarkSpec = {
   toDOM() {
     return ['strong', 0];
@@ -610,6 +630,7 @@ export const schema = new Schema({
     pageBreak,
     mention,
     noteLink,
+    unknownInline,
     ...tableSpecs,
     table,
     text: { group: 'inline' },

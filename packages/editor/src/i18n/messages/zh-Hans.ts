@@ -57,6 +57,9 @@ const zhHans: typeof en = {
     installing: '更新中',
     available: (version: string) => `版本 ${version} 已发布，安装后将重启。`,
     failed: '更新失败',
+    windowStillOpen:
+      '另一个窗口尚未完成保存，因此未安装更新。请检查该窗口，然后再次选择“更新”。',
+    saveTimedOut: '保存耗时过长。请选择“更新”重试。',
   },
   windowControls: {
     minimize: '最小化',
@@ -159,6 +162,7 @@ const zhHans: typeof en = {
       grid: '网格',
     },
     fileTypes: {
+      myelin: '画布',
       mcanvas: '画布',
     },
     createNew: {
@@ -380,6 +384,8 @@ const zhHans: typeof en = {
     deleteTitle: (count: number) => `删除 ${count} 个旗标？`,
     deleteDescription: '它们将从所在笔记中移除。',
     editFailed: '无法更新旗标',
+    unreadNotes: (names: string) =>
+      `以下笔记无法读取，因此未显示其中的旗标：${names}`,
   },
   graph: {
     title: '关系图谱',
@@ -654,6 +660,7 @@ const zhHans: typeof en = {
         failed: 'Obsidian 仓库导出失败',
         succeeded: (notes: number, media: number) =>
           `已导出 ${notes} 个笔记和 ${media} 个媒体文件`,
+        unreadable: (names: string) => `以下笔记无法打开，未导出：${names}`,
       },
       exportJson: {
         label: '将工作区导出为 JSON',
@@ -1115,6 +1122,9 @@ const zhHans: typeof en = {
       removeDescription: (count: number) =>
         `有 ${count} 个旗标使用此类型，它们也会从笔记中删除。`,
       removeConfirm: '删除',
+      kept: '未删除该旗标类型',
+      keptDescription: (names: string) =>
+        `以下笔记无法读取，可能仍在使用该类型：${names}`,
     },
     toolbar: {
       clickForOptions: '点击查看选项',
@@ -1461,22 +1471,44 @@ const zhHans: typeof en = {
       },
     },
   },
-  mediaMigration: {
-    title: '正在优化存储',
+  conversion: {
+    title: '更新你的资料库',
     description:
-      '请在完成前保持 Myelin 打开。同时请更新其他设备上的 Myelin，否则图片、PDF 和音频可能显示为空白。',
+      '你的笔记使用旧格式保存，需要先转换才能打开。原始笔记会保留在此设备上。同时请更新其他设备上的 Myelin：旧版本无法打开转换后的笔记。',
+    convert: '转换笔记',
+    later: '暂不',
+    retry: '重试',
+    cancel: '取消',
+    converting: '正在转换笔记',
+    keepOpen: '请在完成前保持 Myelin 打开。',
     preparing: '正在准备…',
     progress: (completed: number, total: number) =>
-      `第 ${completed} 个，共 ${total} 个文档`,
-    finishing: '正在完成上传…',
-    unreachable: '当前无法连接到你的仓库。恢复连接后将自动完成。',
-    continueWithoutWaiting: '继续，不再等待',
+      `第 ${completed} 个，共 ${total} 个笔记`,
+    finishing: '正在保存转换后的笔记…',
+    doneTitle: '部分笔记需要留意',
+    doneDescription: '除以下笔记外，资料库已就绪。无法转换的笔记保持原样。',
+    done: '继续',
+    needsConnection:
+      '转换已同步的资料库需要连接 GitHub 或 Google Drive。你的笔记是安全的。请检查网络连接后重试。',
+    notConverted: '此笔记使用旧格式。请转换资料库后再打开。',
+    cannotOpen: '无法打开此笔记',
+    skippedSummary: '部分笔记无法同步。',
+    skipped: '以下笔记无法同步，在此设备和你的仓库中均保持原样：',
+    reasons: {
+      missing: '文件缺失。',
+      damaged: '文件已损坏。',
+      newer: '由更新版本的 Myelin 创建。',
+      'would-lose-content': '转换会丢失部分内容。',
+      failed: '无法转换。',
+      crashed: '转换此笔记时 Myelin 意外关闭，可能是因为它对本设备来说过大。',
+      version: '其某个历史版本无法转换。',
+      'missing-media': '此笔记或其历史版本中的部分图片或文件缺失或损坏。',
+    },
   },
-  pageFrameMigration: {
-    title: '正在更新笔记',
-    description: '页面框架正在迁移到新的文档格式。此操作只会进行一次。',
-    progress: (completed: number, total: number) =>
-      `${completed} / ${total} 篇笔记`,
+  unreadableNotes: {
+    title: '未更改任何链接或旗标',
+    description: (names: string) =>
+      `以下笔记无法读取：${names}。请恢复其早期版本或将其删除，然后重试。`,
   },
   shutdown: {
     title: '正在保存更改…',
@@ -1484,6 +1516,10 @@ const zhHans: typeof en = {
     progress: (count: number) => `正在同步 ${count} 项更改…`,
     forceQuit: '仍要退出',
     forceQuitHint: '未同步的更改会保留在队列中，下次启动时重试。',
+    failedTitle: '无法保存你的更改',
+    failedDescription:
+      '保存失败，因此窗口保持打开。现在退出将丢失未保存的更改。',
+    back: '返回应用',
   },
 };
 

@@ -1,6 +1,4 @@
-import type * as Y from 'yjs';
 import { UserPrefs, type UserPrefsKey } from './user-prefs';
-import { LOCAL_ORIGIN } from './ydoc-manager';
 
 export type CanvasPattern = 'grid' | 'dots' | 'lines' | 'blank' | 'image';
 export type CanvasColorMode = 'theme' | 'custom';
@@ -39,10 +37,13 @@ const IMAGE_MAX_PX = 512;
 const IMAGE_MAX_WORLD = IMAGE_MAX_PX / 2;
 const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
 
-// A root map, not part of 'elements': the UndoManager only tracks 'elements', so style edits
-// aren't undone by Cmd+Z.
-function overrideMap(doc: Y.Doc): Y.Map<unknown> {
-  return doc.getMap('canvasStyle');
+/** Where a canvas keeps the look it has of its own. Changes to it are not undone by Cmd+Z. */
+export interface CanvasStyleStore {
+  /** Empty when the canvas follows the global default. */
+  readonly own: Partial<CanvasStyle>;
+  set(patch: Partial<CanvasStyle>): void;
+  clear(): void;
+  onChange(listener: () => void): () => void;
 }
 
 function isTileSize(value: unknown): boolean {
@@ -72,41 +73,35 @@ export function getDefaultCanvasStyle(): CanvasStyle {
 }
 
 /** `true` when the canvas has its own style instead of following the global default. */
-export function hasCanvasStyleOverride(doc: Y.Doc): boolean {
-  return overrideMap(doc).size > 0;
+export function hasCanvasStyleOverride(doc: CanvasStyleStore): boolean {
+  return Object.keys(doc.own).length > 0;
 }
 
-/** Only the canvas's own fields; empty when it follows the global default. */
-export function getCanvasStyleOverride(doc: Y.Doc): Partial<CanvasStyle> {
-  return overrideMap(doc).toJSON() as Partial<CanvasStyle>;
-}
-
-/** Applies a style read from an untrusted file: unknown fields, mistyped values and bad images are dropped. */
-export function restoreCanvasStyleOverride(doc: Y.Doc, raw: unknown): void {
+/** A style from an untrusted file, without its unknown fields, mistyped values and bad images. */
+export function readCanvasStyle(raw: unknown): Partial<CanvasStyle> {
   if (typeof raw !== 'object' || raw === null) {
-    return;
+    return {};
   }
   const defaults = getDefaultCanvasStyle();
-  const map = overrideMap(doc);
-  doc.transact(() => {
-    for (const field of FIELDS) {
-      const value = (raw as Record<string, unknown>)[field];
-      const valid =
-        field === 'image'
-          ? value === null || isValidImage(value)
-          : typeof value === typeof defaults[field];
-      if (valid) {
-        map.set(field, value);
-      }
+  const patch: Record<string, unknown> = {};
+  for (const field of FIELDS) {
+    const value = (raw as Record<string, unknown>)[field];
+    const valid =
+      field === 'image'
+        ? value === null || isValidImage(value)
+        : typeof value === typeof defaults[field];
+    if (valid) {
+      patch[field] = value;
     }
-  }, LOCAL_ORIGIN);
+  }
+  return patch;
 }
 
 /** The style a canvas renders with; `null` reads the global default. */
-export function getCanvasStyle(doc: Y.Doc | null): CanvasStyle {
+export function getCanvasStyle(doc: CanvasStyleStore | null): CanvasStyle {
   const style: CanvasStyle = {
     ...getDefaultCanvasStyle(),
-    ...(doc ? (overrideMap(doc).toJSON() as Partial<CanvasStyle>) : null),
+    ...doc?.own,
   };
   if (!isValidImage(style.image)) {
     style.image = null;
@@ -116,7 +111,7 @@ export function getCanvasStyle(doc: Y.Doc | null): CanvasStyle {
 
 /** Writes to the canvas's own style, or to the global default when `doc` is `null`. */
 export function setCanvasStyle(
-  doc: Y.Doc | null,
+  doc: CanvasStyleStore | null,
   patch: Partial<CanvasStyle>,
 ): void {
   if (!doc) {
@@ -125,33 +120,26 @@ export function setCanvasStyle(
     }
     return;
   }
-  const map = overrideMap(doc);
   // The first edit snapshots the whole style, so later changes to the default don't leak in.
-  const next = map.size > 0 ? patch : { ...getCanvasStyle(doc), ...patch };
-  doc.transact(() => {
-    for (const [field, value] of Object.entries(next)) {
-      map.set(field, value);
-    }
-  }, LOCAL_ORIGIN);
+  doc.set(
+    hasCanvasStyleOverride(doc) ? patch : { ...getCanvasStyle(doc), ...patch },
+  );
 }
 
-export function clearCanvasStyle(doc: Y.Doc): void {
-  doc.transact(() => overrideMap(doc).clear(), LOCAL_ORIGIN);
+export function clearCanvasStyle(doc: CanvasStyleStore): void {
+  doc.clear();
 }
 
 /** Calls `fn` on any change that can move `getCanvasStyle(doc)`. */
 export function subscribeCanvasStyle(
-  doc: Y.Doc | null,
+  doc: CanvasStyleStore | null,
   fn: () => void,
 ): () => void {
   const unsubs = FIELDS.map((field) =>
     UserPrefs.subscribe(PREF_KEYS[field], fn),
   );
   if (doc) {
-    const map = overrideMap(doc);
-    const observer = () => fn();
-    map.observe(observer);
-    unsubs.push(() => map.unobserve(observer));
+    unsubs.push(doc.onChange(fn));
   }
   return () => {
     for (const unsub of unsubs) {

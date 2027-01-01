@@ -1,5 +1,3 @@
-import type * as Y from 'yjs';
-import type { ElementType } from '../elements/element-type';
 import type { VFSNodeId } from '../sync/types';
 
 export interface CanvasPoint {
@@ -15,26 +13,14 @@ export interface CanvasRect {
 }
 
 export interface CanvasClipboardSnapshot {
-  version: 1;
+  /** 1 was a Yjs document. */
+  version: 2;
   sourceNoteId: VFSNodeId;
   selectionBounds: CanvasRect;
+  /** Base64. */
   payload: string;
-}
-
-export interface CanvasClipboardSelectionItem {
-  uuid: string;
-  type: ElementType;
-  bounds: CanvasRect;
-  yMap: Y.Map<unknown>;
-  offset?: CanvasPoint;
-  scale?: CanvasPoint;
-  pageFrameFragment?: Y.XmlFragment | null;
-}
-
-export interface CanvasClipboardSelection {
-  noteId: VFSNodeId;
-  bounds: CanvasRect;
-  items: CanvasClipboardSelectionItem[];
+  /** Base64 by digest. */
+  media?: Record<string, string>;
 }
 
 export interface CanvasPasteContext {
@@ -53,7 +39,7 @@ export interface CanvasPasteResult {
 
 export interface CanvasClipboardPort {
   isEditing(): boolean;
-  getSelection(): CanvasClipboardSelection | null;
+  copySelection(): CanvasClipboardSnapshot | null;
   getPasteContext(): CanvasPasteContext | null;
   deleteSelection(): void;
   pasteText(text: string): boolean;

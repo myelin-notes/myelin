@@ -2,11 +2,13 @@ import {
   NODES_DELETED_EVENT,
   type NodesDeletedDetail,
 } from '@myelin/editor/events';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { removeThumbnail } from '@myelin/editor/thumbnails';
 import { Logger } from '@myelin/shared/logger';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { trackEvent } from '@/lib/analytics';
+import { MOBILE_PLATFORM } from '@/lib/env';
 import type { SearchIndex } from '@/lib/search';
 import type {
   NativeDocumentChange,
@@ -72,6 +74,7 @@ import type {
   FileType,
   FileVersion,
   FlagEdit,
+  FlagListing,
   FlagType,
   FolderNameRule,
   NodeSearchResult,
@@ -92,6 +95,7 @@ import type {
   VFSNode,
   VFSNodeId,
 } from './types';
+import { UnreadableNotesError } from './unreadable-notes';
 
 export interface MetadataTargets {
   nodes?: string[];
@@ -178,6 +182,10 @@ function emitNodesDeleted(ids: VFSNodeId[]): void {
 
 const METADATA_MAX_RETRIES = 4;
 
+// Android's webview cannot send raw IPC bodies: bytes cross as a JSON array of numbers, which costs
+// the native side over 32 bytes of memory each.
+const ANDROID_MEDIA_CHUNK_BYTES = 256 * 1024;
+
 function isConflictError(error: unknown): boolean {
   return String(error).includes('Native metadata conflict');
 }
@@ -199,6 +207,9 @@ export class NativeRepository implements Repository {
   private disposed = false;
   private released = false;
   private readonly unlisteners: UnlistenFn[] = [];
+  private readonly dataListeners = new Set<
+    (changed: readonly string[]) => void
+  >();
   private unlistenDiagnostics: UnlistenFn | null = null;
   private nativeVersion = -1;
   // Shared by read paths only. Mutators load their own copy through `loadMetadataImpl`, so a
@@ -346,7 +357,10 @@ export class NativeRepository implements Repository {
       pendingRemoteWrites: status.pendingRemoteWrites,
       lastRemoteSyncAt: status.lastRemoteSyncAt,
       syncing: status.syncing,
-      mediaMigration: status.mediaMigration,
+      legacyNotes: status.legacyNotes,
+      conversion: status.conversion,
+      unconvertedNotes: status.unconvertedNotes,
+      skippedNotes: status.skippedNotes,
       dataVersion,
       lastError: status.lastError
         ? this.syncError(status.lastError, invalidateAuth)
@@ -354,7 +368,16 @@ export class NativeRepository implements Repository {
     });
   }
 
+  /** Calls `listener` with the ids of files that changed on disk. */
+  subscribeData(listener: (changed: readonly string[]) => void): () => void {
+    this.dataListeners.add(listener);
+    return () => this.dataListeners.delete(listener);
+  }
+
   private async onData(data: DataEvent): Promise<void> {
+    for (const listener of this.dataListeners) {
+      listener(data.changed);
+    }
     for (const id of data.deleted) {
       noteContentIndex.remove(this, id);
       await removeThumbnail(id);
@@ -370,7 +393,11 @@ export class NativeRepository implements Repository {
     const { manifest } = await this.loadMetadataImpl();
     for (const id of data.changed) {
       const node = manifest.nodes[id];
-      if (node?.type !== 'file' || node.fileType !== 'mcanvas' || node.system) {
+      if (
+        node?.type !== 'file' ||
+        !isCanvasFileType(node.fileType) ||
+        node.system
+      ) {
         noteContentIndex.remove(this, id);
         continue;
       }
@@ -450,22 +477,33 @@ export class NativeRepository implements Repository {
     if (bytes.length <= 8192) {
       return this.operation(withBytes(encode(bytes)));
     }
+    return this.transfer(bytes, 8192, (transferId) =>
+      this.operation({
+        kind: 'finish-transfer',
+        transferId,
+        operation: withBytes(''),
+      }),
+    );
+  }
+
+  /** Stages `bytes` natively, `chunkBytes` at a time, then lets `finish` consume them. */
+  private async transfer<T>(
+    bytes: Uint8Array,
+    chunkBytes: number,
+    finish: (transferId: string) => Promise<T>,
+  ): Promise<T> {
     const transferId = crypto.randomUUID();
     try {
-      for (let offset = 0; offset < bytes.length; offset += 8192) {
+      for (let offset = 0; offset < bytes.length; offset += chunkBytes) {
         await this.operation({
           kind: 'stage-bytes',
           transferId,
           offset,
-          bytesBase64: encode(bytes.subarray(offset, offset + 8192)),
+          bytesBase64: encode(bytes.subarray(offset, offset + chunkBytes)),
         });
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
-      return await this.operation({
-        kind: 'finish-transfer',
-        transferId,
-        operation: withBytes(''),
-      });
+      return await finish(transferId);
     } catch (error) {
       await this.operation({ kind: 'cancel-transfer', transferId }).catch(
         () => {},
@@ -515,7 +553,7 @@ export class NativeRepository implements Repository {
     bytes?: Uint8Array,
     options?: CreateFileOptions,
   ): Promise<VFSNodeId> {
-    if (fileType === 'mcanvas' && !(await this.backend.canCreateNotes())) {
+    if (isCanvasFileType(fileType) && !(await this.backend.canCreateNotes())) {
       throw new RepositorySetupIncompleteError();
     }
     const node = createFileNode(
@@ -564,10 +602,18 @@ export class NativeRepository implements Repository {
     return this.operation({ kind: 'import-one-note', ...request });
   }
 
-  renameReferences(
+  /** Changes every note or, with an `UnreadableNotesError`, none. */
+  async renameReferences(
     request: RenameReferencesRequest,
   ): Promise<RenameReferencesResult> {
-    return this.operation({ kind: 'rename-references', ...request });
+    const result = await this.operation({
+      kind: 'rename-references',
+      ...request,
+    });
+    if ('unreadableNotes' in result) {
+      throw new UnreadableNotesError(result.unreadableNotes);
+    }
+    return result;
   }
   createFileVersionIfDue(
     nodeId: VFSNodeId,
@@ -663,6 +709,55 @@ export class NativeRepository implements Repository {
       revision: result.revision,
     };
   }
+  /** Resolves once the media is on disk, and returns its SHA-256, the name canvases use for it. */
+  async storeMedia(bytes: Uint8Array): Promise<string> {
+    await this.initialize();
+    const headers = { 'x-repository-handle': this.handle };
+    if (
+      MOBILE_PLATFORM !== 'android' ||
+      bytes.length <= ANDROID_MEDIA_CHUNK_BYTES
+    ) {
+      return invoke<string>('repository_store_media', bytes, { headers });
+    }
+    return this.transfer(bytes, ANDROID_MEDIA_CHUNK_BYTES, (transferId) =>
+      invoke<string>('repository_store_media', new Uint8Array(), {
+        headers: { ...headers, 'x-transfer-id': transferId },
+      }),
+    );
+  }
+  /**
+   * Turns every canvas from before version 1 into one, on the remote too. Progress and what could
+   * not be converted are in the runtime status. Resolves early when cancelled. `retry` also takes the
+   * notes that the app died converting.
+   */
+  async convertLibrary(retry = false): Promise<void> {
+    await this.initialize();
+    await invoke('repository_convert_library', { handle: this.handle, retry });
+  }
+  async cancelConversion(): Promise<void> {
+    await invoke('repository_cancel_conversion', { handle: this.handle });
+  }
+  /** Turns a canvas from before version 1 into one, once the media it had inside is on disk. */
+  async convertLegacyCanvas(bytes: Uint8Array): Promise<Uint8Array> {
+    await this.initialize();
+    const data = await invoke<ArrayBuffer | number[]>(
+      'repository_convert_canvas',
+      bytes,
+      { headers: { 'x-repository-handle': this.handle } },
+    );
+    return new Uint8Array(data);
+  }
+  /** Null when this device does not have the media. */
+  async loadMedia(hash: string): Promise<Uint8Array | null> {
+    await this.initialize();
+    // An array on Android, whose webview has no binary responses.
+    const data = await invoke<ArrayBuffer | number[]>('repository_load_media', {
+      handle: this.handle,
+      hash,
+    });
+    const bytes = new Uint8Array(data);
+    return bytes.length > 0 ? bytes : null;
+  }
   async flushDocument(nodeId: string): Promise<void> {
     await this.operation({ kind: 'checkpoint-document', nodeId });
   }
@@ -719,7 +814,10 @@ export class NativeRepository implements Repository {
     lastRemoteSyncAt: null,
     lastError: null,
     syncing: false,
-    mediaMigration: null,
+    legacyNotes: 0,
+    conversion: null,
+    unconvertedNotes: {},
+    skippedNotes: {},
     dataVersion: 0,
   };
 
@@ -1005,16 +1103,22 @@ export class NativeRepository implements Repository {
   }
 
   /** Flags in every canvas, read from saved files. */
-  async listFlags(): Promise<NoteFlag[]> {
+  async listFlags(): Promise<FlagListing> {
     const { manifest } = await this.loadMetadata();
     const sources = await this.noteIndexItems(manifest);
-    const flags = await invoke<
-      { nodeId: VFSNodeId; id: string; label: string; flagTypeId: string }[]
-    >('list_note_flags', {
+    const listing = await invoke<{
+      flags: {
+        nodeId: VFSNodeId;
+        id: string;
+        label: string;
+        flagTypeId: string;
+      }[];
+      unreadNodeIds: VFSNodeId[];
+    }>('list_note_flags', {
       repoId: noteContentIndex.repoIdFor(this),
       sources,
     });
-    return flags.flatMap(({ nodeId, id, label, flagTypeId }) => {
+    const flags = listing.flags.flatMap(({ nodeId, id, label, flagTypeId }) => {
       const note = manifest.nodes[nodeId];
       if (note?.type !== 'file') {
         return [];
@@ -1029,8 +1133,13 @@ export class NativeRepository implements Repository {
       }
       return [{ noteId: nodeId, note, folders, id, label, flagTypeId }];
     });
+    const unreadNotes = listing.unreadNodeIds.flatMap(
+      (nodeId) => manifest.nodes[nodeId]?.name ?? [],
+    );
+    return { flags, unreadNotes };
   }
 
+  /** Changes every note or, with an `UnreadableNotesError`, none. */
   async editFlags(
     flags: readonly Pick<NoteFlag, 'noteId' | 'id'>[],
     edit: FlagEdit,
@@ -1039,7 +1148,10 @@ export class NativeRepository implements Repository {
     for (const flag of flags) {
       (flagIds[flag.noteId] ??= []).push(flag.id);
     }
-    await this.operation({ kind: 'edit-flags', flagIds, edit });
+    const result = await this.operation({ kind: 'edit-flags', flagIds, edit });
+    if (result) {
+      throw new UnreadableNotesError(result.unreadableNotes);
+    }
   }
 
   async getNoteGraph(): Promise<RepositoryNoteGraph> {
@@ -1106,7 +1218,7 @@ export class NativeRepository implements Repository {
       deletedFiles.map(async (file) => {
         await this.deleteFileBytes(file.id, file.fileType);
         await removeThumbnail(file.id);
-        if (file.fileType === 'mcanvas' && !file.system) {
+        if (isCanvasFileType(file.fileType) && !file.system) {
           noteContentIndex.remove(this, file.id);
         }
       }),
@@ -1280,7 +1392,9 @@ export class NativeRepository implements Repository {
     const nodeIds = Object.values(manifest.nodes)
       .filter(
         (node) =>
-          node.type === 'file' && node.fileType === 'mcanvas' && !node.system,
+          node.type === 'file' &&
+          isCanvasFileType(node.fileType) &&
+          !node.system,
       )
       .map((node) => node.id);
     const paths = await this.operation({ kind: 'paths', nodeIds });

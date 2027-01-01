@@ -1,5 +1,29 @@
-use super::{RepositoryHandle, RepositoryOperation};
+use super::{RepositoryEngine, RepositoryHandle, RepositoryManager, RepositoryOperation};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use std::sync::Arc;
+
+const MAX_CHUNK: usize = 256 * 1024;
+
+impl RepositoryManager {
+    /// Stores `bytes`, or what was staged as `transfer_id`, as media of `handle`'s repository.
+    pub(super) async fn store_media(
+        &self,
+        handle: &str,
+        transfer_id: Option<&str>,
+        mut bytes: Vec<u8>,
+    ) -> Result<(Arc<RepositoryEngine>, String), String> {
+        let engine = self.engine(handle).await?;
+        if let Some(transfer_id) = transfer_id {
+            bytes = (self.handles.lock().await.get_mut(handle))
+                .and_then(|open| open.transfers.remove(transfer_id))
+                .ok_or("Repository transfer is missing")?;
+        }
+        let hash = engine
+            .with_store(move |store| store.put_media(&bytes))
+            .await?;
+        Ok((engine, hash))
+    }
+}
 
 impl RepositoryHandle {
     pub(super) fn resolve_transfer(
@@ -12,14 +36,14 @@ impl RepositoryHandle {
                 offset,
                 bytes_base64,
             } => {
-                if bytes_base64.len() > 8192usize.div_ceil(3) * 4 {
-                    return Err("Repository transfer chunk exceeds 8 KiB".into());
+                if bytes_base64.len() > MAX_CHUNK.div_ceil(3) * 4 {
+                    return Err("Repository transfer chunk exceeds 256 KiB".into());
                 }
                 let bytes = STANDARD
                     .decode(bytes_base64)
                     .map_err(|_| "Invalid repository transfer bytes")?;
-                if bytes.len() > 8192 {
-                    return Err("Repository transfer chunk exceeds 8 KiB".into());
+                if bytes.len() > MAX_CHUNK {
+                    return Err("Repository transfer chunk exceeds 256 KiB".into());
                 }
                 let pending = self.transfers.entry(transfer_id).or_default();
                 if pending.len() != offset {

@@ -1,3 +1,4 @@
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import {
   cleanName,
   renderNamePattern,
@@ -242,7 +243,7 @@ export class ExplorerModel {
     fileType: FileType,
     { templateId, locale }: NewFileOptions,
   ): Promise<CreatedFile> {
-    const isCanvas = fileType === 'mcanvas';
+    const isCanvas = isCanvasFileType(fileType);
     const chain =
       isCanvas && parentId
         ? await this.repository.getFolderChain(parentId)

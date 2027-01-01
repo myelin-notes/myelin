@@ -1,4 +1,5 @@
 pub(crate) mod download;
+pub(crate) mod local;
 #[cfg(test)]
 mod tests;
 
@@ -22,27 +23,32 @@ impl CachePaths {
         {
             return Err("Invalid repository cache path".into());
         }
-        fs::create_dir_all(app_data).map_err(io_error)?;
-        let app_data = app_data.canonicalize().map_err(io_error)?;
-        let mut parent = app_data.clone();
-        for part in &parts[..2] {
-            parent.push(part);
-            reject_symlink(&parent)?;
-            fs::create_dir_all(&parent).map_err(io_error)?;
-            if !parent
-                .canonicalize()
-                .map_err(io_error)?
-                .starts_with(&app_data)
-            {
-                return Err("Invalid repository cache path".into());
-            }
-        }
         let paths = Self {
-            cache: parent.join(parts[2]),
+            cache: create_contained(app_data, &parts[..2])?.join(parts[2]),
         };
         reject_symlink(&paths.cache)?;
         Ok(paths)
     }
+}
+
+/// Creates the folder `parts` below `app_data`, none of which may be a link.
+fn create_contained(app_data: &Path, parts: &[&str]) -> Result<PathBuf, String> {
+    fs::create_dir_all(app_data).map_err(io_error)?;
+    let app_data = app_data.canonicalize().map_err(io_error)?;
+    let mut folder = app_data.clone();
+    for part in parts {
+        folder.push(part);
+        reject_symlink(&folder)?;
+        fs::create_dir_all(&folder).map_err(io_error)?;
+        if !folder
+            .canonicalize()
+            .map_err(io_error)?
+            .starts_with(&app_data)
+        {
+            return Err("Invalid repository cache path".into());
+        }
+    }
+    Ok(folder)
 }
 
 pub(crate) fn valid_component(value: &str) -> bool {

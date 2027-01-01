@@ -1,11 +1,7 @@
-import { type EditorState, Plugin, PluginKey } from 'prosemirror-state';
+import { Plugin, PluginKey } from 'prosemirror-state';
+import { Mapping } from 'prosemirror-transform';
 import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view';
-import {
-  absolutePositionToRelativePosition,
-  relativePositionToAbsolutePosition,
-  ySyncPluginKey,
-} from 'y-prosemirror';
-import * as Y from 'yjs';
+import { isExternal } from './page-source';
 
 export interface AnchorGap {
   id: string;
@@ -17,54 +13,12 @@ export const anchorGapsKey = new PluginKey<readonly AnchorGap[]>(
   'page-frame-anchors',
 );
 
-export function encodeAnchorPosition(
-  state: EditorState,
-  pos: number,
-): number[] {
-  const sync = ySyncPluginKey.getState(state);
-  return Array.from(
-    Y.encodeRelativePosition(
-      absolutePositionToRelativePosition(pos, sync.type, sync.binding.mapping),
-    ),
-  );
-}
-
-export function resolveAnchorPosition(
-  state: EditorState,
-  position: number[],
-  blockPosition?: number[],
-): number {
-  const sync = ySyncPluginKey.getState(state);
-  let resolved = relativePositionToAbsolutePosition(
-    sync.doc,
-    sync.type,
-    Y.decodeRelativePosition(Uint8Array.from(position)),
-    sync.binding.mapping,
-  );
-  if (resolved === null && blockPosition) {
-    resolved = relativePositionToAbsolutePosition(
-      sync.doc,
-      sync.type,
-      Y.decodeRelativePosition(Uint8Array.from(blockPosition)),
-      sync.binding.mapping,
-    );
-  }
-  return Math.max(0, Math.min(state.doc.content.size, resolved ?? 0));
-}
-
-/** Returns true when a trailing paragraph was inserted; callers must rebind end anchors before it. */
 export function setAnchorGaps(
   view: EditorView,
   gaps: readonly AnchorGap[],
-  anchorPositions: Iterable<number>,
-): boolean {
-  const end = view.state.doc.content.size;
-  const needsParagraph = Array.from(anchorPositions).some(
-    (pos) => pos >= end - 1,
-  );
+): void {
   const previous = anchorGapsKey.getState(view.state) ?? [];
   if (
-    !needsParagraph &&
     previous.length === gaps.length &&
     previous.every(
       (gap, i) =>
@@ -73,16 +27,37 @@ export function setAnchorGaps(
         gap.height === gaps[i].height,
     )
   ) {
-    return false;
+    return;
   }
-  const tr = view.state.tr
-    .setMeta(anchorGapsKey, gaps)
-    .setMeta('addToHistory', false);
-  if (needsParagraph) {
-    tr.insert(end, view.state.schema.nodes.paragraph.create());
+  view.dispatch(
+    view.state.tr.setMeta(anchorGapsKey, gaps).setMeta('addToHistory', false),
+  );
+}
+
+/**
+ * A removal from elsewhere can leave a gap as the last thing on a page, with no line to type on below
+ * it. Adds one for a click there, so that only the person who wants it writes it. Returns its position.
+ */
+export function addLineBelowGap(
+  view: EditorView,
+  clientY: number,
+): number | null {
+  const { doc, schema, tr } = view.state;
+  const gaps = anchorGapsKey.getState(view.state);
+  const end = doc.content.size;
+  if (
+    !gaps?.some((gap) => gap.pos === end) ||
+    clientY <= view.dom.getBoundingClientRect().bottom
+  ) {
+    return null;
   }
-  view.dispatch(tr);
-  return needsParagraph;
+  view.dispatch(
+    tr
+      .insert(end, schema.nodes.paragraph.create())
+      // The gaps stay above the new line.
+      .setMeta(anchorGapsKey, gaps),
+  );
+  return end + 1;
 }
 
 export function anchorGapsPlugin(): Plugin {
@@ -98,6 +73,38 @@ export function anchorGapsPlugin(): Plugin {
               pos: tr.mapping.map(gap.pos, 1),
             }))
           : previous),
+    },
+    // Keeps a line to type on when an edit here removes every block below a gap. Added in the same
+    // edit, so core keeps the removed block, emptied: what hangs there stays above it, and two
+    // devices doing this don't add two.
+    appendTransaction(transactions, old, state) {
+      const gaps = anchorGapsKey.getState(old);
+      if (
+        !gaps?.length ||
+        state.doc.childCount >= old.doc.childCount ||
+        transactions.some(isExternal)
+      ) {
+        return null;
+      }
+      const mapping = new Mapping(
+        transactions.flatMap((tr) => tr.mapping.maps),
+      );
+      const starts: number[] = [];
+      old.doc.forEach((_node, start) => {
+        starts.push(start);
+      });
+      const lowest = Math.max(...gaps.map((gap) => gap.pos));
+      const below = starts.slice(old.doc.resolve(lowest).index(0));
+      return below.length > 0 &&
+        below.every((start) => mapping.mapResult(start, 1).deletedAfter)
+        ? state.tr
+            .insert(
+              state.doc.content.size,
+              state.schema.nodes.paragraph.create(),
+            )
+            // The gaps stay above the new line.
+            .setMeta(anchorGapsKey, anchorGapsKey.getState(state))
+        : null;
     },
     props: {
       decorations(state) {

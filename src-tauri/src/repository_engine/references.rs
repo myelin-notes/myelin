@@ -1,8 +1,13 @@
-use super::{document, store::Store, Changes, DocumentNotification};
+use super::{
+    document::{self, Canvas},
+    store::Store,
+    Changes, DocumentNotification,
+};
 use crate::repository_metadata::Node;
+use myelin_core::doc::LinkTarget;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use yrs::{Any, Array, Doc, Map, Out, ReadTxn, Transact, Xml, XmlElementRef, XmlFragment, XmlOut};
 
 #[derive(Deserialize)]
@@ -61,7 +66,23 @@ fn collect<T: ReadTxn>(
     }
 }
 
-fn rewrite(doc: &Doc, target: &str, name: &str, kind: &ReferenceKind) -> usize {
+fn rewrite(canvas: &mut Canvas, target: &str, name: &str, kind: &ReferenceKind) -> usize {
+    match canvas {
+        Canvas::Legacy(doc) => rewrite_legacy(doc, target, name, kind),
+        Canvas::V1(doc) => doc.change_links(|link| {
+            let id = match kind {
+                ReferenceKind::Note => &link.note_id,
+                ReferenceKind::PageFrame => &link.page_frame_id,
+            };
+            (id.as_deref() == Some(target)).then(|| LinkTarget {
+                title: renamed_title(&link.title, name, kind),
+                ..link.clone()
+            })
+        }),
+    }
+}
+
+fn rewrite_legacy(doc: &Doc, target: &str, name: &str, kind: &ReferenceKind) -> usize {
     let mut txn = doc.transact_mut();
     let mut rewrites = Vec::new();
     if let Some(elements) = txn.get_array("elements") {
@@ -92,6 +113,24 @@ fn rewrite(doc: &Doc, target: &str, name: &str, kind: &ReferenceKind) -> usize {
     count
 }
 
+/// The names of the canvases among `ids` that cannot be read. An edit across notes changes nothing
+/// if there are any (P23).
+pub(super) fn unreadable<'a>(
+    state: &mut Store,
+    ids: impl IntoIterator<Item = &'a String>,
+) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for id in ids {
+        let node = state.manifest.node(id).filter(|node| node.is_canvas());
+        if let Some(name) = node.map(|node| node.name.clone()) {
+            if state.doc(id).is_err() {
+                names.insert(name);
+            }
+        }
+    }
+    names
+}
+
 pub(super) fn rename(
     state: &mut Store,
     sources: Vec<String>,
@@ -104,17 +143,22 @@ pub(super) fn rename(
     let mut link_count = 0;
     let mut seen = HashSet::new();
     let mut updates = Vec::new();
+    let unreadable = unreadable(state, &sources);
+    if !unreadable.is_empty() {
+        return Ok((json!({"unreadableNotes": unreadable}), changes));
+    }
     for id in sources {
         if !seen.insert(id.clone()) || !state.manifest.node(&id).is_some_and(Node::is_canvas) {
             continue;
         }
         let before = document::vector(state.doc(&id)?);
         state.transaction_active = true;
-        let count = rewrite(state.doc(&id)?, &target, &name, &kind);
+        let count = rewrite(state.doc_mut(&id)?, &target, &name, &kind);
         if count == 0 {
             continue;
         }
         let (update, _) = document::diff(state.doc(&id)?, Some(&before))?;
+        let lineage = document::lineage(state.doc(&id)?);
         let generation = state
             .sync
             .document_generations
@@ -130,6 +174,7 @@ pub(super) fn rename(
             source_session: None,
             origin: "local".into(),
             generation,
+            lineage,
             replacement: false,
         });
         source_count += 1;

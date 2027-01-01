@@ -117,6 +117,15 @@ class CodeRunStore {
     this.emit(blockId);
   }
 
+  /** Shows the run of `from` under `to` as well. `from` keeps it, for undo. */
+  copy(from: string, to: string): void {
+    const session = this.sessions.get(from);
+    if (session && from !== to) {
+      this.sessions.set(to, { ...session, blockId: to });
+      this.emit(to);
+    }
+  }
+
   remove(blockId: string): void {
     if (this.sessions.delete(blockId)) {
       this.emit(blockId);

@@ -5,6 +5,9 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+
+use crate::repository_engine::{has_canvas_header, load_v1};
+use myelin_core::extract::search_text;
 use yrs::updates::decoder::Decode;
 use yrs::{Any, Array, Doc, GetString, Map, Out, ReadTxn, Transact, Update, XmlFragment, XmlOut};
 
@@ -232,6 +235,9 @@ fn extract_text(bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() {
         return Ok(String::new());
     }
+    if has_canvas_header(bytes) {
+        return load_v1(bytes).map(|doc| search_text(&doc));
+    }
     let doc = Doc::new();
     let update = Update::decode_v1(bytes).map_err(|error| error.to_string())?;
     doc.transact_mut()
@@ -305,6 +311,13 @@ fn extract_flags(bytes: &[u8]) -> Result<Vec<(String, String, String)>, String> 
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
+    if has_canvas_header(bytes) {
+        let doc = load_v1(bytes)?;
+        return Ok(doc
+            .flag_blocks()
+            .map(|(id, kind, label)| (id.to_string(), label.to_owned(), kind.to_owned()))
+            .collect());
+    }
     let doc = Doc::new();
     let update = Update::decode_v1(bytes).map_err(|error| error.to_string())?;
     doc.transact_mut()
@@ -357,31 +370,56 @@ pub struct NoteFlag {
     flag_type_id: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlagListing {
+    flags: Vec<NoteFlag>,
+    /// Notes whose flags are unknown.
+    unread_node_ids: Vec<String>,
+}
+
+fn list_flags(
+    sources: Vec<FlagSource>,
+    cache_file: impl Fn(&str) -> Option<PathBuf>,
+) -> FlagListing {
+    let mut listing = FlagListing {
+        flags: Vec::new(),
+        unread_node_ids: Vec::new(),
+    };
+    for source in sources {
+        let path = Path::new(&source.path);
+        // A legacy note without a file is an empty one.
+        if path.extension().is_some_and(|kind| kind == "mcanvas") && !path.exists() {
+            continue;
+        }
+        let Ok(flags) = flags_at(cache_file(&source.node_id).as_deref(), path) else {
+            listing.unread_node_ids.push(source.node_id);
+            continue;
+        };
+        let flags = flags.into_iter().map(|(id, label, flag_type_id)| NoteFlag {
+            node_id: source.node_id.clone(),
+            id,
+            label,
+            flag_type_id,
+        });
+        listing.flags.extend(flags);
+    }
+    listing
+}
+
 #[tauri::command]
 pub async fn list_note_flags(
     app: AppHandle,
     repo_id: Option<String>,
     sources: Vec<FlagSource>,
-) -> Result<Vec<NoteFlag>, String> {
+) -> Result<FlagListing, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut note_flags = Vec::new();
-        for source in sources {
-            let cache_file = repo_id
-                .as_deref()
-                .and_then(|repo_id| cache_path(&app, repo_id, &source.node_id).ok())
-                .map(flags_cache_path);
-            // An unreadable note contributes no flags rather than failing the whole folder.
-            let Ok(flags) = flags_at(cache_file.as_deref(), Path::new(&source.path)) else {
-                continue;
-            };
-            note_flags.extend(flags.into_iter().map(|(id, label, flag_type_id)| NoteFlag {
-                node_id: source.node_id.clone(),
-                id,
-                label,
-                flag_type_id,
-            }));
-        }
-        note_flags
+        list_flags(sources, |node_id| {
+            let repo_id = repo_id.as_deref()?;
+            cache_path(&app, repo_id, node_id)
+                .ok()
+                .map(flags_cache_path)
+        })
     })
     .await
     .map_err(|error| error.to_string())
@@ -552,6 +590,31 @@ mod tests {
     }
 
     #[test]
+    fn a_flag_listing_says_which_notes_it_could_not_read() {
+        let dir =
+            std::env::temp_dir().join(format!("myelin-flag-listing-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("good.myelin"), flag_note("todo")).unwrap();
+        std::fs::write(dir.join("damaged.myelin"), b"MYELIN\x01\x01damaged").unwrap();
+        let sources = [
+            "good.myelin",
+            "damaged.myelin",
+            "gone.myelin",
+            "empty.mcanvas",
+        ]
+        .map(|name| FlagSource {
+            node_id: name.into(),
+            path: dir.join(name).to_string_lossy().into_owned(),
+        });
+
+        let listing = list_flags(sources.into(), |_| None);
+
+        assert_eq!(listing.flags.len(), 1);
+        assert_eq!(listing.unread_node_ids, ["damaged.myelin", "gone.myelin"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn serves_cached_flags_until_the_note_is_saved() {
         let dir =
             std::env::temp_dir().join(format!("myelin-flag-cache-test-{}", std::process::id()));
@@ -623,6 +686,13 @@ mod tests {
         .unwrap();
         assert_eq!(index_file_at(&cache, &source, false).unwrap(), "Hello Josh");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_note_from_a_newer_version_is_an_error_rather_than_an_empty_index() {
+        let bytes = b"MYELIN\x02\x01\0\0";
+        assert!(extract_text(bytes).is_err());
+        assert!(extract_flags(bytes).is_err());
     }
 
     #[test]

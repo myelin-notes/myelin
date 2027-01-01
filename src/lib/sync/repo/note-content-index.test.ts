@@ -68,7 +68,7 @@ class SearchWorker {
 const handlers = new Map<string, EventListener>();
 const source = {};
 const manifest = createEmptyManifest();
-manifest.nodes.alpha = createFileNode('alpha', 'Alpha', 'mcanvas', null, 1);
+manifest.nodes.alpha = createFileNode('alpha', 'Alpha', 'myelin', null, 1);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -209,8 +209,8 @@ describe('NoteContentIndex', () => {
   it('sends only changed metadata documents to the worker', async () => {
     const index = new NoteContentIndex();
     const withTwo = createEmptyManifest();
-    withTwo.nodes.alpha = createFileNode('alpha', 'Alpha', 'mcanvas', null, 1);
-    withTwo.nodes.bravo = createFileNode('bravo', 'Bravo', 'mcanvas', null, 1);
+    withTwo.nodes.alpha = createFileNode('alpha', 'Alpha', 'myelin', null, 1);
+    withTwo.nodes.bravo = createFileNode('bravo', 'Bravo', 'myelin', null, 1);
     index.start('local', source, async () => []);
     await index.search(withTwo, 0, 'Alpha');
     SearchWorker.messages = [];
@@ -235,7 +235,7 @@ describe('NoteContentIndex', () => {
     items = [{ nodeId: 'bravo', path: '/bravo' }];
     index.reconcile(source);
     const replaced = createEmptyManifest();
-    replaced.nodes.bravo = createFileNode('bravo', 'Bravo', 'mcanvas', null, 1);
+    replaced.nodes.bravo = createFileNode('bravo', 'Bravo', 'myelin', null, 1);
 
     expect(await index.search(replaced, 0, 'Alpha')).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1_200);

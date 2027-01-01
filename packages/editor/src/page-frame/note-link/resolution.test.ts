@@ -7,8 +7,8 @@ import type {
   VFSFolderNode,
   VFSNode,
 } from '../../sync/repo/types';
-import type { YjsSyncSnapshot } from '../../sync/types';
-import { YDocManager } from '../../ydoc-manager';
+import type { DocumentSnapshot } from '../../sync/types';
+import { testDocument } from '../../test/canvas-document';
 import {
   resolveNoteLinkIdByTitle,
   resolveNoteLinkRefByTitle,
@@ -40,7 +40,7 @@ function createFileNode(
     id,
     name,
     type: 'file',
-    fileType: 'mcanvas',
+    fileType: 'myelin',
     parentId,
     tags: [],
     createdAt: 0,
@@ -54,7 +54,7 @@ function toResult(node: VFSNode) {
   return { node, score: 1, contentSnippet: null, matchedTerms: [] };
 }
 
-function createSnapshot(update: Uint8Array | null): YjsSyncSnapshot {
+function createSnapshot(update: Uint8Array | null): DocumentSnapshot {
   return {
     update,
     stateVector: new Uint8Array(),
@@ -62,10 +62,12 @@ function createSnapshot(update: Uint8Array | null): YjsSyncSnapshot {
   };
 }
 
+const FRAME_IDS = Array.from({ length: 4 }, () => crypto.randomUUID());
+
 function createPageFrameUpdate(displayNames: readonly string[]): Uint8Array {
-  const ydoc = new YDocManager();
+  const document = testDocument();
   displayNames.forEach((displayName, index) => {
-    ydoc.createElementMap(ElementType.PAGE_FRAME, `frame-${index}`, {
+    document.add(ElementType.PAGE_FRAME, FRAME_IDS[index], {
       offsetX: 0,
       offsetY: 0,
       scaleX: 1,
@@ -75,7 +77,7 @@ function createPageFrameUpdate(displayNames: readonly string[]): Uint8Array {
       pageHeight: PAGE_HEIGHT,
     });
   });
-  return ydoc.encodeState();
+  return document.encode();
 }
 
 describe('resolveNoteLinkIdByTitle', () => {
@@ -328,7 +330,7 @@ describe('searchNoteLinkAutocompleteItems', () => {
     expect(repository.searchNodes).toHaveBeenCalledWith('Alpha/Beta');
     expect(items[0]).toMatchObject({
       insertText: 'Alpha\\/Beta#Draft',
-      pageFrameId: 'frame-0',
+      pageFrameId: FRAME_IDS[0],
     });
   });
 
@@ -359,7 +361,7 @@ describe('searchNoteLinkAutocompleteItems', () => {
         subtitle: 'Alpha - Root',
         detail: 'Frame',
         insertText: 'Alpha#Research Notes',
-        pageFrameId: 'frame-0',
+        pageFrameId: FRAME_IDS[0],
       },
     ]);
   });
@@ -389,7 +391,7 @@ describe('searchNoteLinkAutocompleteItems', () => {
         subtitle: 'Alpha - Root',
         detail: 'Frame',
         insertText: 'Alpha#Plan \\#2 | draft',
-        pageFrameId: 'frame-0',
+        pageFrameId: FRAME_IDS[0],
       },
     ]);
   });
@@ -420,7 +422,7 @@ describe('searchNoteLinkAutocompleteItems', () => {
         subtitle: 'A#B - Root',
         detail: 'Frame',
         insertText: 'A\\#B#Research Notes',
-        pageFrameId: 'frame-0',
+        pageFrameId: FRAME_IDS[0],
       },
     ]);
   });
@@ -454,7 +456,7 @@ describe('searchNoteLinkAutocompleteItems', () => {
         subtitle: 'Alpha - Projects',
         detail: 'Frame',
         insertText: 'Projects/Alpha#Data Frame',
-        pageFrameId: 'frame-0',
+        pageFrameId: FRAME_IDS[0],
       },
     ]);
   });
@@ -487,7 +489,7 @@ describe('resolveNoteLinkRefByTitle', () => {
 
     await expect(
       resolveNoteLinkRefByTitle(repository, 'Alpha#Draft'),
-    ).resolves.toEqual({ noteId: 'note-alpha', pageFrameId: 'frame-1' });
+    ).resolves.toEqual({ noteId: 'note-alpha', pageFrameId: FRAME_IDS[1] });
   });
 
   it('matches frame names containing hash via escape and pipe as literal', async () => {
@@ -503,7 +505,7 @@ describe('resolveNoteLinkRefByTitle', () => {
 
     await expect(
       resolveNoteLinkRefByTitle(repository, 'Alpha#Plan \\#2 | draft'),
-    ).resolves.toEqual({ noteId: 'note-alpha', pageFrameId: 'frame-0' });
+    ).resolves.toEqual({ noteId: 'note-alpha', pageFrameId: FRAME_IDS[0] });
   });
 
   it('returns null pageFrameId when no displayName matches', async () => {

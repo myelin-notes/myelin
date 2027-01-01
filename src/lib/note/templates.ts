@@ -1,14 +1,31 @@
-import * as Y from 'yjs';
+import { Fragment, type Node as PMNode } from 'prosemirror-model';
 import { ElementType } from '@myelin/editor/elements/element-type';
+import { rewritePage } from '@myelin/editor/page-frame/markdown/import';
+import { schema } from '@myelin/editor/page-frame/pm/schema';
 import { getPlatform } from '@myelin/editor/platform';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import {
+  isCanvasFileType,
+  NOTE_FILE_TYPE,
+} from '@myelin/editor/sync/repo/file-types';
 import type { NativeRepository, VFSFileNode, VFSNodeId } from '@/lib/sync';
+import { withSavedCanvas } from '@/lib/sync/open-canvas';
 import { isTemplatesRoot } from '@/lib/sync/repo/shared';
 import { noteJson } from '@/pages/library/export/workspace-json';
 import { createBlankCanvasFile } from './create';
 import { renderTemplateFields } from './name-pattern';
 
 export const TEMPLATE_EXTENSION = '.myelin-template';
+
+/** A copy of the canvas, in the current format also when the canvas itself is not converted yet. */
+async function canvasBytes(
+  repository: NativeRepository,
+  id: VFSNodeId,
+): Promise<Uint8Array | null> {
+  const node = await repository.getNode(id);
+  const bytes = await repository.readFileBytes(id);
+  const legacy = node?.type === 'file' && node.fileType !== NOTE_FILE_TYPE;
+  return bytes && legacy ? repository.convertLegacyCanvas(bytes) : bytes;
+}
 
 /** Falls back to a blank canvas when `templateId` is null or no longer exists. */
 export async function createCanvasFromTemplate(
@@ -17,11 +34,11 @@ export async function createCanvasFromTemplate(
   parentId: VFSNodeId | null,
   templateId: VFSNodeId | null,
 ): Promise<VFSNodeId> {
-  const bytes = templateId ? await repository.readFileBytes(templateId) : null;
+  const bytes = templateId ? await canvasBytes(repository, templateId) : null;
   if (!bytes) {
     return createBlankCanvasFile(repository, name, parentId);
   }
-  const id = await repository.createFile(name, 'mcanvas', parentId, bytes);
+  const id = await repository.createFile(name, NOTE_FILE_TYPE, parentId, bytes);
   const tags = (await repository.getNode(templateId!))?.tags ?? [];
   if (tags.length > 0) {
     await repository.setTags(id, tags);
@@ -36,7 +53,7 @@ function fillJson(value: unknown, fill: (text: string) => string): unknown {
   if (Array.isArray(value)) {
     return value.map((item) => fillJson(item, fill));
   }
-  // Plain objects only: binary fields and nested Y types stay untouched.
+  // Plain objects only: binary fields stay untouched.
   if (value && Object.getPrototypeOf(value) === Object.prototype) {
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
@@ -50,38 +67,14 @@ function fillJson(value: unknown, fill: (text: string) => string): unknown {
   return value;
 }
 
-function fillXmlText(text: Y.XmlText, fill: (text: string) => string): void {
-  const runs: { index: number; insert: string; attributes?: object }[] = [];
-  let index = 0;
-  for (const op of text.toDelta()) {
-    if (typeof op.insert === 'string') {
-      runs.push({ index, insert: op.insert, attributes: op.attributes });
-      index += op.insert.length;
-    } else {
-      index += 1;
-    }
+function fillPage(node: PMNode, fill: (text: string) => string): PMNode {
+  if (!node.isText) {
+    return node.copy(
+      Fragment.fromArray(node.children.map((child) => fillPage(child, fill))),
+    );
   }
-  // Back to front so earlier offsets survive length changes.
-  for (const run of runs.reverse()) {
-    const filled = fill(run.insert);
-    if (filled !== run.insert) {
-      text.delete(run.index, run.insert.length);
-      text.insert(run.index, filled, run.attributes ?? {});
-    }
-  }
-}
-
-function fillXml(
-  node: Y.XmlFragment | Y.XmlElement,
-  fill: (text: string) => string,
-): void {
-  for (const child of node.toArray()) {
-    if (child instanceof Y.XmlText) {
-      fillXmlText(child, fill);
-    } else if (child instanceof Y.XmlElement) {
-      fillXml(child, fill);
-    }
-  }
+  const filled = fill(node.text ?? '');
+  return filled === node.text ? node : schema.text(filled, node.marks);
 }
 
 /**
@@ -96,65 +89,62 @@ export async function fillTemplateFields(
   date = new Date(),
 ): Promise<void> {
   const node = await repository.getNode(nodeId);
-  if (node?.type !== 'file' || node.fileType !== 'mcanvas') {
+  if (node?.type !== 'file' || !isCanvasFileType(node.fileType)) {
     return;
   }
   const parent = node.parentId ? await repository.getNode(node.parentId) : null;
   if (isTemplatesRoot(parent)) {
     return;
   }
-  const snapshot = await repository.loadDocument(nodeId);
-  if (!snapshot.update) {
-    return;
-  }
-  const ydoc = YDocManager.fromUpdate(snapshot.update);
-  try {
-    const fill = (text: string) =>
-      renderTemplateFields(text, node.name, parent?.name ?? '', date, locale);
-    const before = Y.encodeStateVector(ydoc.doc);
-    ydoc.transact(() => {
-      for (const yMap of ydoc.elements) {
-        for (const [key, value] of [...yMap.entries()]) {
-          const filled =
-            typeof value === 'string'
-              ? FIELD_KEYS.has(key)
-                ? fill(value)
-                : value
-              : fillJson(value, fill);
-          if (JSON.stringify(filled) !== JSON.stringify(value)) {
-            yMap.set(key, filled);
-          }
-        }
-        const uuid = yMap.get('uuid');
-        if (
-          yMap.get('type') === ElementType.PAGE_FRAME &&
-          typeof uuid === 'string'
-        ) {
-          fillXml(ydoc.getXmlFragment(uuid), fill);
+  const fill = (text: string) =>
+    renderTemplateFields(text, node.name, parent?.name ?? '', date, locale);
+  await withSavedCanvas(repository, nodeId, async ({ document }) => {
+    for (const element of document.elements) {
+      const locked = element.get('locked') === true;
+      if (locked) {
+        element.write({ locked: false });
+      }
+      const { fields } = element;
+      const filled = Object.fromEntries(
+        Object.entries(
+          fillJson(fields, fill) as Record<string, unknown>,
+        ).filter(
+          ([key, value]) =>
+            JSON.stringify(value) !== JSON.stringify(fields[key]),
+        ),
+      );
+      if (Object.keys(filled).length > 0) {
+        element.write(filled);
+      }
+      if (element.type === ElementType.PAGE_FRAME) {
+        const { doc } = document.page(element.id);
+        const next = fillPage(doc, fill);
+        if (!next.eq(doc)) {
+          rewritePage(document, element.id, next);
         }
       }
-    });
-    const update = Y.encodeStateAsUpdate(ydoc.doc, before);
-    // An empty update is 2 bytes: no structs, empty delete set.
-    if (update.byteLength > 2) {
+      if (locked) {
+        element.write({ locked: true });
+      }
+    }
+    const update = document.takeUpdate();
+    if (update) {
       await repository.persistDocumentUpdate(nodeId, update);
     }
-  } finally {
-    ydoc.doc.destroy();
-  }
+  });
 }
 
 export async function saveAsTemplate(
   repository: NativeRepository,
   canvas: VFSFileNode,
 ): Promise<void> {
-  const bytes = await repository.readFileBytes(canvas.id);
+  const bytes = await canvasBytes(repository, canvas.id);
   if (!bytes) {
     throw new Error(`Canvas has no stored content: ${canvas.id}`);
   }
   const rootId = await repository.ensureTemplatesRoot();
   const name = await repository.getUniqueFileName(canvas.name, rootId);
-  await repository.createFile(name, 'mcanvas', rootId, bytes);
+  await repository.createFile(name, NOTE_FILE_TYPE, rootId, bytes);
 }
 
 export async function exportTemplate(

@@ -184,7 +184,8 @@ describe('Goodnotes ZIP import', () => {
 
     const session = await repository.openSession(unitFiles[0].id);
     try {
-      const pdfElement = session.ydoc.elements.get(0);
+      const [pdfElement] = session.document.elements;
+      await session.canvas.media.loaded();
       expect(pdfElement.get('type')).toBe(ElementType.PDF);
       expect(pdfElement.get('fileName')).toBe('Week 2.PDF');
       expect(Array.from(pdfElement.get('pdfData') as Uint8Array)).toEqual([

@@ -1,5 +1,4 @@
 import { exitCode } from 'prosemirror-commands';
-import { redo, undo } from 'prosemirror-history';
 import type { Node as PMNode } from 'prosemirror-model';
 import { TextSelection } from 'prosemirror-state';
 import type { EditorView, NodeView } from 'prosemirror-view';
@@ -23,6 +22,7 @@ import {
   forwardNestedContentUpdate,
   forwardNestedSelectionUpdate,
 } from '../nested-editor/pm-sync';
+import { redo, undo } from '../page-source';
 import { PAGE_GEOMETRY_ATTRIBUTE } from '../pagination/invalidation-controller';
 import { blockRunLanguage, collectRunSource } from './concat';
 import type { CodeBlockEditor, CodeBlockEditorBoundaryInput } from './editor';

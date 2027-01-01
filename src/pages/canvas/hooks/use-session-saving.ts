@@ -15,11 +15,8 @@ import { saveSessionAndCreateVersion } from './session-version-history';
 
 const AUTO_SAVE_INTERVAL_MS = 10_000;
 /**
- * Must stay above `POINT_FLUSH_INTERVAL_MS` (the 300ms cadence a live stroke writes points to Yjs
- * at), or the debounce expires between two flushes of one stroke and the save lands mid-stroke.
- * A save reads the note back off disk, decodes it, re-encodes it twice and writes it out, all on
- * the thread that owes the pen its next frame. Nothing is at risk for longer than before — the
- * autosave interval below still bounds what an unclean exit can lose.
+ * Longer than the pause between two strokes, so that a save doesn't land while somebody writes. The
+ * autosave interval bounds what an unclean exit can lose.
  */
 const SAVE_DEBOUNCE_MS = 1_000;
 // Lets the opening viewport animation settle; closing sooner still flushes a render.
@@ -181,7 +178,7 @@ export function useCanvasSessionSaving({
     const cleanupRepository = repository;
     const cleanupSession = noteSession;
     // Empty notes keep the library's placeholder rather than a blank image.
-    if (noteSession.ydoc.elements.length > 0) {
+    if (noteSession.document.order.length > 0) {
       void ensureThumbnail(noteSession.id, {
         delayMs: MISSING_THUMBNAIL_DELAY_MS,
       }).catch((error) => {

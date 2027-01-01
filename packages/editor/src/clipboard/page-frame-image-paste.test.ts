@@ -1,23 +1,12 @@
 import { EditorState, TextSelection } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  initProseMirrorDoc,
-  prosemirrorToYXmlFragment,
-  ySyncPlugin,
-} from 'y-prosemirror';
-import * as Y from 'yjs';
 import type { DrawableCanvas } from '../drawable-canvas';
-import type { PageFrameAnchor } from '../elements/anchorable-element';
 import { ImageElement } from '../elements/image-element';
 import { PageFrameElement } from '../elements/page-frame-element';
 import { getMediaImportHandler } from '../media';
 import { imageImportHandler } from '../media/images';
-import {
-  PageFrameAnchoring,
-  type PageFramePasteTarget,
-} from '../page-frame/anchoring';
-import { resolveAnchorPosition } from '../page-frame/pm/anchoring';
+import type { PageFramePasteTarget } from '../page-frame/anchoring';
 import type { PageFrameEditorState } from '../page-frame/pm/editor-state';
 import { schema } from '../page-frame/pm/schema';
 import { handlePageFrameImagePaste } from './page-frame-image-paste';
@@ -26,26 +15,12 @@ vi.mock('../utils', () => ({ getDevicePixelRatio: () => 1 }));
 afterEach(() => vi.restoreAllMocks());
 
 function fixture() {
-  const doc = new Y.Doc();
-  const fragment = doc.getXmlFragment('page');
-  prosemirrorToYXmlFragment(
-    schema.node('doc', null, [
-      schema.node('paragraph', null, schema.text('some text')),
-    ]),
-    fragment,
-  );
-  function state() {
-    const { doc, mapping } = initProseMirrorDoc(fragment, schema);
-    const state = EditorState.create({
-      doc,
-      plugins: [ySyncPlugin(fragment, { mapping })],
-    });
-    return state.apply(
-      state.tr.setSelection(TextSelection.create(state.doc, 3)),
-    );
-  }
+  const text = schema.node('paragraph', null, schema.text('some text'));
+  const state = EditorState.create({ doc: schema.node('doc', null, [text]) });
   const view = {
-    state: state(),
+    state: state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, 3)),
+    ),
     dom: { contains: () => true },
   } as unknown as EditorView;
   const frame = new PageFrameElement('frame');
@@ -62,13 +37,17 @@ function fixture() {
     },
     removeElement: vi.fn(),
     transact: (fn: () => void) => fn(),
-    anchoring: { attachAtPosition },
     ctx: { canvas: { width: 1000, height: 800 } },
     viewport: {
       zoom: 1,
       screenToWorld: (point: { x: number; y: number }) => point,
     },
   } as unknown as DrawableCanvas;
+  const pasteTarget = (frame: PageFrameElement, position: number) => ({
+    frameId: frame.uuid,
+    position: () => position,
+  });
+  Object.assign(canvas, { anchoring: { attachAtPosition, pasteTarget } });
   function event(type: string, target: EventTarget | null = null) {
     const file = new File(['image'], 'clipboard.webp', { type });
     return {
@@ -82,8 +61,6 @@ function fixture() {
     canvas,
     frame,
     view,
-    fragment,
-    state,
     event,
     images,
     attachAtPosition,
@@ -92,7 +69,7 @@ function fixture() {
 
 describe('page-frame image MIME paste', () => {
   it('captures the text cursor and consumes image MIME data before the text editor handles it', () => {
-    const { canvas, view, event } = fixture();
+    const { canvas, event } = fixture();
     const paste = vi.fn();
     const clipboardEvent = event('image/webp');
     expect(handlePageFrameImagePaste(clipboardEvent, canvas, paste)).toBe(true);
@@ -104,7 +81,7 @@ describe('page-frame image MIME paste', () => {
     ];
     expect(files[0].type).toBe('image/webp');
     expect(target.frameId).toBe('frame');
-    expect(resolveAnchorPosition(view.state, target.position)).toBe(3);
+    expect(target.position()).toBe(3);
     expect(getMediaImportHandler(files[0].type)).toBe(imageImportHandler);
   });
 
@@ -127,67 +104,6 @@ describe('page-frame image MIME paste', () => {
       ),
     ).toBe(false);
     expect(paste).not.toHaveBeenCalled();
-  });
-
-  it('creates a usual image and anchors at the saved position after async loading and edits above', async () => {
-    const {
-      canvas,
-      view,
-      frame,
-      fragment,
-      state,
-      event,
-      images,
-      attachAtPosition,
-    } = fixture();
-    vi.spyOn(ImageElement.prototype, 'setImageData').mockImplementation(
-      async () => {
-        const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText;
-        text.insert(0, 'added ');
-        Object.assign(view, { state: state() });
-      },
-    );
-    let pending: Promise<void> | undefined;
-    handlePageFrameImagePaste(event('image/png'), canvas, (files, target) => {
-      pending = imageImportHandler(files[0], canvas, {
-        pageFramePaste: target,
-      });
-    });
-    await pending;
-    expect(images).toHaveLength(1);
-    expect(images[0]).toBeInstanceOf(ImageElement);
-    expect(images[0].makesSpace).toBe(true);
-    expect(attachAtPosition).toHaveBeenCalledWith(images[0], frame, 9, true);
-  });
-
-  it('attaches at the supplied text position without coordinate hit-testing', () => {
-    const { canvas, frame, view } = fixture();
-    const anchors = new PageFrameAnchoring(canvas);
-    vi.spyOn(anchors, 'refresh').mockImplementation(() => {});
-    Object.assign(view, {
-      coordsAtPos: vi.fn(() => ({ left: 90, top: 70 })),
-      posAtCoords: vi.fn(() => {
-        throw new Error('must use the saved cursor');
-      }),
-    });
-    frame.mountDOM(
-      {} as HTMLDivElement,
-      {
-        offsetWidth: 640,
-        getBoundingClientRect: () => new DOMRect(0, 0, 640, 880),
-      } as HTMLDivElement,
-    );
-    const image = new ImageElement('image');
-    expect(anchors.attachAtPosition(image, frame, 3, true)).toBe(true);
-    expect(image.pageAnchor?.frameId).toBe(frame.uuid);
-    expect(
-      resolveAnchorPosition(
-        view.state,
-        (image.pageAnchor as PageFrameAnchor).position,
-      ),
-    ).toBe(3);
-    expect(image.offset.y).toBe(70);
-    expect(view.posAtCoords).not.toHaveBeenCalled();
   });
 
   it('discards the imported image if its frame is deleted while it loads', async () => {

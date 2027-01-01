@@ -63,6 +63,10 @@ const tr: typeof en = {
     available: (version: string) =>
       `${version} sürümü mevcut. Yükleyin ve yeniden başlatın.`,
     failed: 'Güncelleme başarısız oldu',
+    windowStillOpen:
+      'Başka bir pencere kaydetmeyi bitirmediği için güncelleme yüklenmedi. O pencereyi kontrol edip Güncelle’yi yeniden seçin.',
+    saveTimedOut:
+      'Kaydetme çok uzun sürdü. Yeniden denemek için Güncelle’yi seçin.',
   },
   windowControls: {
     minimize: 'Simge durumuna küçült',
@@ -166,6 +170,7 @@ const tr: typeof en = {
       grid: 'Izgara',
     },
     fileTypes: {
+      myelin: 'Tuval',
       mcanvas: 'Tuval',
     },
     createNew: {
@@ -393,6 +398,8 @@ const tr: typeof en = {
     deleteTitle: (count: number) => `${count} bayrak silinsin mi?`,
     deleteDescription: 'Notlarından kaldırılacaklar.',
     editFailed: 'Bayraklar güncellenemedi',
+    unreadNotes: (names: string) =>
+      `Şu notlar okunamadığı için bayrakları gösterilmiyor: ${names}`,
   },
   graph: {
     title: 'Grafik',
@@ -679,6 +686,8 @@ const tr: typeof en = {
         failed: 'Obsidian kasası dışa aktarılamadı',
         succeeded: (notes: number, media: number) =>
           `${notes} not ve ${media} medya dosyası dışa aktarıldı.`,
+        unreadable: (names: string) =>
+          `Bu notlar açılamadı ve dışarıda bırakıldı: ${names}`,
       },
       exportJson: {
         label: 'Çalışma Alanını JSON olarak dışa aktar',
@@ -1156,6 +1165,9 @@ const tr: typeof en = {
           ? '1 bayrak bu türü kullanıyor. Notlarınızdan da silinecek.'
           : `${count} bayrak bu türü kullanıyor. Notlarınızdan da silinecekler.`,
       removeConfirm: 'Sil',
+      kept: 'Bayrak türü silinmedi',
+      keptDescription: (names: string) =>
+        `Şu notlar okunamadı ve bu türü hâlâ kullanıyor olabilir: ${names}`,
     },
     toolbar: {
       clickForOptions: 'seçenekler için tıklayın',
@@ -1511,24 +1523,49 @@ const tr: typeof en = {
       },
     },
   },
-  mediaMigration: {
-    title: 'Depolama iyileştiriliyor',
+  conversion: {
+    title: 'Kitaplığınızı güncelleyin',
     description:
-      'Lütfen bu işlem bitene kadar Myelin’i açık tutun. Diğer cihazlarınızdaki Myelin’i de güncelleyin, aksi halde görseller, PDF’ler ve sesler orada boş görünebilir.',
+      'Notlarınız eski bir biçimde saklanıyor ve açılabilmeleri için dönüştürülmeleri gerekiyor. Özgün notlar bu cihazda kalır. Diğer cihazlarınızdaki Myelin’i de güncelleyin: eski sürümler dönüştürülmüş notları açamaz.',
+    convert: 'Notları dönüştür',
+    later: 'Şimdi değil',
+    retry: 'Yeniden dene',
+    cancel: 'İptal',
+    converting: 'Notlarınız dönüştürülüyor',
+    keepOpen: 'Lütfen bu işlem bitene kadar Myelin’i açık tutun.',
     preparing: 'Hazırlanıyor…',
     progress: (completed: number, total: number) =>
-      `${completed} / ${total} belge`,
-    finishing: 'Yükleme tamamlanıyor…',
-    unreachable:
-      'Deponuza şu anda ulaşılamıyor. Yeniden erişilebilir olduğunda bu işlem kendiliğinden tamamlanacak.',
-    continueWithoutWaiting: 'Beklemeden devam et',
-  },
-  pageFrameMigration: {
-    title: 'Notlarınız güncelleniyor',
-    description:
-      'Sayfa çerçeveleri yeni bir belge biçimine geçiyor. Bu yalnızca bir kez olur.',
-    progress: (completed: number, total: number) =>
       `${completed} / ${total} not`,
+    finishing: 'Dönüştürülen notlar kaydediliyor…',
+    doneTitle: 'Bazı notlarla ilgilenmeniz gerekiyor',
+    doneDescription:
+      'Bu notlar dışında kitaplığınız hazır. Dönüştürülemeyen notlar olduğu gibi bırakıldı.',
+    done: 'Devam et',
+    needsConnection:
+      'Eşitlenen bir kitaplığı dönüştürmek için GitHub veya Google Drive bağlantısı gerekir. Notlarınız güvende. Bağlantınızı denetleyip yeniden deneyin.',
+    notConverted:
+      'Bu not eski bir biçimde. Açmak için kitaplığınızı dönüştürün.',
+    cannotOpen: 'Bu not açılamıyor',
+    skippedSummary: 'Bazı notlar eşitlenemedi.',
+    skipped:
+      'Bu notlar eşitlenemedi; burada ve deponuzda olduğu gibi bırakıldı:',
+    reasons: {
+      missing: 'Dosyası eksik.',
+      damaged: 'Dosyası hasarlı.',
+      newer: 'Myelin’in daha yeni bir sürümüyle oluşturulmuş.',
+      'would-lose-content': 'Dönüştürülürse içeriğinin bir kısmı kaybolur.',
+      failed: 'Dönüştürülemedi.',
+      crashed:
+        'Myelin, dönüştürme sırasında kapandı. Not bu cihaz için fazla büyük olabilir.',
+      version: 'Kayıtlı sürümlerinden biri dönüştürülemedi.',
+      'missing-media':
+        'Notta veya kayıtlı sürümlerinde bazı resimler veya dosyalar eksik ya da hasarlı.',
+    },
+  },
+  unreadableNotes: {
+    title: 'Hiçbir bağlantı veya bayrak değiştirilmedi',
+    description: (names: string) =>
+      `Şu notlar okunamıyor: ${names}. Önceki bir sürümünü geri yükleyin veya silin, sonra yeniden deneyin.`,
   },
   shutdown: {
     title: 'Değişiklikler kaydediliyor…',
@@ -1537,6 +1574,10 @@ const tr: typeof en = {
     forceQuit: 'Yine de çık',
     forceQuitHint:
       'Eşitlenmemiş değişiklikler sırada kalır ve bir sonraki açılışta yeniden denenir.',
+    failedTitle: 'Değişiklikleriniz kaydedilemedi',
+    failedDescription:
+      'Kaydetme başarısız olduğu için pencere açık kaldı. Şimdi çıkarsanız kaydedilmemiş değişiklikler kaybolur.',
+    back: 'Uygulamaya dön',
   },
 };
 

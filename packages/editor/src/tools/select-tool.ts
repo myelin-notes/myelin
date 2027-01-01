@@ -581,7 +581,6 @@ export class SelectTool implements ITool {
           canvas.anchoring?.finishTransform(this.movingElements);
         }
         canvas.anchoring?.endDrag();
-        // Yjs captures translate() mutations automatically — no command needed
         break;
       }
       case SelectMode.Scaling: {
@@ -590,7 +589,6 @@ export class SelectTool implements ITool {
             this.scaleInteraction.transforms.map((item) => item.element),
           );
         }
-        // Yjs captures mutations automatically — no command needed
         if (this.scaleInteraction?.kind === 'element') {
           this.scaleInteraction.element.endResize();
           canvas.anchoring?.finishTransform([this.scaleInteraction.element]);

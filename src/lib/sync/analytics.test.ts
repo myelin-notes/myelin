@@ -22,7 +22,10 @@ function status(patch: Partial<RepositoryStatus> = {}): RepositoryStatus {
     lastRemoteSyncAt: 1,
     lastError: null,
     syncing: false,
-    mediaMigration: null,
+    legacyNotes: 0,
+    conversion: null,
+    unconvertedNotes: {},
+    skippedNotes: {},
     dataVersion: 0,
     ...patch,
   };

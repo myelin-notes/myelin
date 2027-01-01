@@ -1,23 +1,14 @@
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { TEMPLATE_EXTENSION } from '@/lib/note/templates';
 import type { NativeRepository, VFSNodeId } from '@/lib/sync';
-import type { NoteJson } from '../export/workspace-json-format';
-import { createCanvasFile } from './canvas-file';
 import { getPathBasename } from './import-tree';
-import { rebuildNote } from './workspace-json';
+import { canvasFromNoteJson, parseNoteJson } from './note-json';
 
 export function isTemplateFile(file: Pick<File, 'name'>): boolean {
   return file.name.toLowerCase().endsWith(TEMPLATE_EXTENSION);
-}
-
-function parseTemplate(raw: string): NoteJson {
-  const note = JSON.parse(raw) as NoteJson;
-  if (typeof note?.version !== 'number' || !Array.isArray(note.elements)) {
-    throw new Error('Malformed template file');
-  }
-  return note;
 }
 
 /** Templates always land in the templates folder, whatever folder the import targeted. */
@@ -28,16 +19,13 @@ export async function importTemplateFile({
   file: File;
   repository: NativeRepository;
 }): Promise<VFSNodeId> {
-  const note = parseTemplate(await file.text());
+  const note = parseNoteJson(await file.text(), file.name);
   const rootId = await repository.ensureTemplatesRoot();
   const fallback = file.name.slice(0, -TEMPLATE_EXTENSION.length);
-  return createCanvasFile({
-    repository,
-    parentId: rootId,
-    title: (typeof note.name === 'string' && note.name.trim()) || fallback,
-    label: 'template',
-    build: (ydoc) => rebuildNote(ydoc, note),
-  });
+  const title = (typeof note.name === 'string' && note.name.trim()) || fallback;
+  const name = await repository.getUniqueFileName(title, rootId);
+  const canvas = await canvasFromNoteJson(repository, note);
+  return repository.createFile(name, NOTE_FILE_TYPE, rootId, canvas);
 }
 
 /** Resolves to the templates folder id, or `null` when the picker was cancelled. */

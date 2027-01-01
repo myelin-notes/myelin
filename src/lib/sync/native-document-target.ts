@@ -1,7 +1,7 @@
-import type { YjsSyncSnapshot } from '@myelin/editor/sync/types';
+import type { DocumentSnapshot } from '@myelin/editor/sync/types';
 import type { NativeRepository } from './repo/native';
 
-export interface NativeDocumentSnapshot extends YjsSyncSnapshot {
+export interface NativeDocumentSnapshot extends DocumentSnapshot {
   generation: string;
 }
 
@@ -27,4 +27,9 @@ export type NativeDocumentTarget = Pick<
   | 'persistDocumentUpdate'
   | 'flushDocument'
   | 'subscribeDocument'
+  | 'subscribeData'
+  | 'storeMedia'
+  | 'loadMedia'
+  | 'getNode'
+  | 'createFile'
 >;

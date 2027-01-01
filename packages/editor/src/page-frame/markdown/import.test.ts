@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
 import { ElementType } from '../../elements/element-type';
 import {
   DEFAULT_PAGE_FRAME_DISPLAY_NAME,
@@ -7,19 +6,18 @@ import {
   PAGE_WIDTH,
 } from '../../elements/page-frame-constants';
 import type { Repository, VFSNode } from '../../sync/repo/types';
-import { YDocManager } from '../../ydoc-manager';
-import { schema } from '../pm/schema';
+import { testDocument } from '../../test/canvas-document';
 import {
-  addMarkdownPageFrameToYDoc,
+  addMarkdownPage,
   DEFAULT_MARKDOWN_IMPORT_FRAME_OFFSET,
 } from './import';
 import { serializeDocToMarkdown } from './serializer';
 
 describe('markdown canvas import', () => {
   it('keeps underscores literal through import and serialization', async () => {
-    const ydoc = new YDocManager();
-    const uuid = await addMarkdownPageFrameToYDoc(
-      ydoc,
+    const document = testDocument();
+    const uuid = await addMarkdownPage(
+      document,
       [
         'Answer: ______ and ____',
         '',
@@ -30,10 +28,7 @@ describe('markdown canvas import', () => {
         '___',
       ].join('\n'),
     );
-    const doc = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment(uuid),
-      schema,
-    );
+    const { doc } = document.page(uuid);
 
     expect(doc.child(0).textContent).toBe('Answer: ______ and ____');
     expect(doc.child(1).type.name).toBe('paragraph');
@@ -50,17 +45,15 @@ describe('markdown canvas import', () => {
   });
 
   it('creates a page frame populated with parsed markdown', async () => {
-    const ydoc = new YDocManager();
-    const uuid = await addMarkdownPageFrameToYDoc(
-      ydoc,
+    const document = testDocument();
+    const uuid = await addMarkdownPage(
+      document,
       ['# Imported Note', '', 'Hello **library** import.'].join('\n'),
     );
 
-    expect(typeof uuid).toBe('string');
-    expect(uuid.length).toBeGreaterThan(0);
-    expect(ydoc.elements.length).toBe(1);
+    expect(document.elements).toHaveLength(1);
 
-    const pageFrame = ydoc.elements.get(0);
+    const [pageFrame] = document.elements;
     expect(pageFrame.get('type')).toBe(ElementType.PAGE_FRAME);
     expect(pageFrame.get('uuid')).toBe(uuid);
     expect(pageFrame.get('displayName')).toBe(DEFAULT_PAGE_FRAME_DISPLAY_NAME);
@@ -73,10 +66,7 @@ describe('markdown canvas import', () => {
     expect(pageFrame.get('pageWidth')).toBe(PAGE_WIDTH);
     expect(pageFrame.get('pageHeight')).toBe(PAGE_HEIGHT);
 
-    const doc = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment(uuid),
-      schema,
-    );
+    const { doc } = document.page(uuid);
     expect(doc.textContent).toBe('Imported NoteHello library import.');
     expect(doc.toJSON().content?.[0]).toEqual({
       type: 'heading',
@@ -86,17 +76,16 @@ describe('markdown canvas import', () => {
   });
 
   it('stores a custom page-frame display name when provided', async () => {
-    const ydoc = new YDocManager();
-    const uuid = await addMarkdownPageFrameToYDoc(ydoc, 'Body', {
+    const document = testDocument();
+    const uuid = await addMarkdownPage(document, 'Body', {
       displayName: '  Literature Review  ',
     });
 
-    expect(typeof uuid).toBe('string');
-    expect(ydoc.elements.get(0).get('displayName')).toBe('Literature Review');
+    expect(document.record(uuid)?.get('displayName')).toBe('Literature Review');
   });
 
   it('resolves note links by title and keeps missing note ids null', async () => {
-    const ydoc = new YDocManager();
+    const document = testDocument();
     const repository = {
       getNodesByName: async (name: string): Promise<VFSNode[]> =>
         name === 'Alpha Note'
@@ -105,7 +94,7 @@ describe('markdown canvas import', () => {
                 id: 'note-1',
                 name: 'Alpha Note',
                 type: 'file',
-                fileType: 'mcanvas',
+                fileType: 'myelin',
                 parentId: null,
                 tags: [],
                 createdAt: 0,
@@ -115,7 +104,7 @@ describe('markdown canvas import', () => {
                 id: 'note-2',
                 name: 'Alpha Note',
                 type: 'file',
-                fileType: 'mcanvas',
+                fileType: 'myelin',
                 parentId: null,
                 tags: [],
                 createdAt: 0,
@@ -126,15 +115,12 @@ describe('markdown canvas import', () => {
       getFolderChain: async () => [],
     } satisfies Pick<Repository, 'getNodesByName' | 'getFolderChain'>;
 
-    const uuid = await addMarkdownPageFrameToYDoc(
-      ydoc,
+    const uuid = await addMarkdownPage(
+      document,
       'See [[Alpha Note]] and [[Missing Note]].',
       { repository },
     );
-    const doc = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment(uuid),
-      schema,
-    );
+    const { doc } = document.page(uuid);
 
     expect(doc.toJSON()).toEqual({
       type: 'doc',

@@ -1,6 +1,8 @@
 import * as scoped from 'tauri-plugin-scoped-storage-api';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { testDocument } from '@myelin/editor/test/canvas-document';
 import type { PickedFolder } from '@/lib/folder-picker';
+import { base64EncodeBytes } from '@/pages/library/export/workspace-json-format';
 import { resetRepositoryTestDoubles } from '@/test/repository-test-utils';
 import { TestRepository } from '@/test/test-repository';
 import { importObsidianVault } from './obsidian-vault';
@@ -50,9 +52,9 @@ it.each([
     format === 'obsidian'
       ? '# Hello'
       : JSON.stringify({
-          version: 1,
+          version: 2,
           name: 'Note',
-          elements: [],
+          canvas: { __bytes__: base64EncodeBytes(testDocument().encode()) },
           tags: ['imported'],
         }),
   );

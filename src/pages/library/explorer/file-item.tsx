@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { cn } from '@myelin/editor/utils';
 import { ContextMenu, ContextMenuTrigger } from '@myelin/ui/context-menu';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -66,7 +67,7 @@ export function FileItem({
     initialRenaming: autoRename,
     initialRenameValue: renamePrefill,
     onRenameEnd,
-    renameReferencesOnRename: file.fileType === 'mcanvas',
+    renameReferencesOnRename: isCanvasFileType(file.fileType),
   });
 
   const templateActions = useTemplateActions(file, isTemplate);

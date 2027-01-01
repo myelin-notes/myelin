@@ -44,6 +44,12 @@ export function markdownPastePlugin(): Plugin {
   return new Plugin({
     props: {
       handlePaste(view, event) {
+        // A copy out of an editor carries the blocks themselves in its HTML. Its plain text has
+        // lost them, so a `#` comment in copied code would turn the block into a heading.
+        const html = event.clipboardData?.getData('text/html');
+        if (html?.includes('data-pm-slice')) {
+          return false;
+        }
         const text = event.clipboardData?.getData('text/plain') ?? '';
         const tr = buildMarkdownPasteTransaction(view.state, text);
         if (!tr) {

@@ -48,7 +48,7 @@ import { useCanvasSessionSaving } from './use-session-saving';
 
 interface MockNoteSession {
   id: string;
-  ydoc: { elements: { length: number } };
+  document: { order: { length: number } };
   hasUnsyncedChanges: () => boolean;
   save: () => Promise<void>;
   subscribeLocalChanges: (listener: () => void) => () => void;
@@ -77,7 +77,7 @@ function createSession(
   let localChangeListener = () => {};
   const session: MockNoteSession = {
     id,
-    ydoc: { elements: { length: elementCount } },
+    document: { order: { length: elementCount } },
     hasUnsyncedChanges: vi.fn(() => hasUnsyncedChanges),
     save: vi.fn(async () => {}),
     subscribeLocalChanges: vi.fn((listener) => {

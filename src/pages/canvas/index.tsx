@@ -43,6 +43,7 @@ import type { NoteLinkOpenRequestDetail } from '@myelin/editor/page-frame/pm/mar
 import { usePageFrameAutocomplete } from '@myelin/editor/page-frame/use-page-frame-autocomplete';
 import { PenPresetsProvider } from '@myelin/editor/pen-presets';
 import { getPlatform } from '@myelin/editor/platform';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { regenerateThumbnailNow } from '@myelin/editor/thumbnails';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import { Logger } from '@myelin/shared/logger';
@@ -75,6 +76,7 @@ import { ContextInsertAnchor } from './components/context-insert-anchor';
 import { EmbedComposer } from './components/embed-composer';
 import { ExportDialog } from './components/export-dialog';
 import { FlagsChip } from './components/flags-chip';
+import { OpenError } from './components/open-error';
 import { PageSetupDialog } from './components/page-setup-dialog';
 import { PdfQuoteButton } from './components/pdf-quote-button';
 import { PeerSyncPanel } from './components/peer-sync-panel';
@@ -454,8 +456,8 @@ function CanvasViewInner({
   }, []);
   // A custom canvas color overrides the theme's `bg-page` fill on the surface
   // behind the background pattern.
-  const canvasDoc = engine.drawableCanvas?.ydoc.doc ?? null;
-  const { style: canvasStyle } = useCanvasStyle(canvasDoc);
+  const ownStyle = engine.drawableCanvas?.document.canvasStyle ?? null;
+  const { style: canvasStyle } = useCanvasStyle(ownStyle);
   const surfaceStyle =
     canvasStyle.backgroundColorMode === 'custom'
       ? { backgroundColor: canvasStyle.backgroundColor }
@@ -467,7 +469,11 @@ function CanvasViewInner({
   );
   const openBacklinkSource = useEffectEvent(async (sourceId: VFSNodeId) => {
     await engine.saveBeforeExit();
-    openNote(tabController, { fileType: 'mcanvas', id: sourceId }, undefined);
+    openNote(
+      tabController,
+      { fileType: NOTE_FILE_TYPE, id: sourceId },
+      undefined,
+    );
   });
   const handleOpenBacklinkSource = useCallback((sourceId: VFSNodeId) => {
     void openBacklinkSource(sourceId).catch((error) => {
@@ -583,7 +589,7 @@ function CanvasViewInner({
               </TooltipContent>
             </Tooltip>
           )}
-          <CanvasStyleButton doc={canvasDoc} />
+          <CanvasStyleButton store={ownStyle} />
           <Tooltip>
             <TooltipTrigger
               render={
@@ -612,7 +618,7 @@ function CanvasViewInner({
     onUndo,
     onRedo,
     canvasSearch.openSearch,
-    canvasDoc,
+    ownStyle,
     id,
     engine.ready,
     engine.drawableCanvas,
@@ -763,6 +769,13 @@ function CanvasViewInner({
       {engine.ready && <PdfQuoteButton drawableCanvasRef={drawableCanvasRef} />}
       {IS_DEV && (
         <PeerSyncPanel session={engine.noteSession} status={engine.status} />
+      )}
+      {id && !engine.ready && engine.error && (
+        <OpenError
+          noteId={id}
+          error={engine.error}
+          onRetry={() => void engine.reopenSession()}
+        />
       )}
       <TitleBar trailing={titleTrailing} />
       {template && <TemplateFieldsBar name={template.name} />}

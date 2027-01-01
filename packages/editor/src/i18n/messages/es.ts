@@ -63,6 +63,10 @@ const es: typeof en = {
     available: (version: string) =>
       `La versión ${version} está disponible. Instálala y reinicia.`,
     failed: 'La actualización falló',
+    windowStillOpen:
+      'Otra ventana no terminó de guardar, así que no se instaló la actualización. Revisa esa ventana y vuelve a elegir Actualizar.',
+    saveTimedOut:
+      'El guardado tardó demasiado. Elige Actualizar para volver a intentarlo.',
   },
   windowControls: {
     minimize: 'Minimizar',
@@ -169,6 +173,7 @@ const es: typeof en = {
       grid: 'Cuadrícula',
     },
     fileTypes: {
+      myelin: 'Lienzo',
       mcanvas: 'Lienzo',
     },
     createNew: {
@@ -409,6 +414,8 @@ const es: typeof en = {
       `¿Eliminar ${count} ${count === 1 ? 'bandera' : 'banderas'}?`,
     deleteDescription: 'Se quitarán de sus notas.',
     editFailed: 'No se pudieron actualizar las banderas',
+    unreadNotes: (names: string) =>
+      `No se pudieron leer estas notas, así que sus banderas no se muestran: ${names}`,
   },
   graph: {
     title: 'Grafo',
@@ -693,6 +700,8 @@ const es: typeof en = {
         failed: 'No se pudo exportar la bóveda de Obsidian',
         succeeded: (notes: number, media: number) =>
           `Se exportaron ${notes} nota${notes === 1 ? '' : 's'} y ${media} archivo${media === 1 ? '' : 's'} multimedia.`,
+        unreadable: (names: string) =>
+          `Estas notas no se pueden abrir y se omitieron: ${names}`,
       },
       exportJson: {
         label: 'Exportar espacio de trabajo como JSON',
@@ -1171,6 +1180,9 @@ const es: typeof en = {
           ? '1 bandera usa este tipo. También se eliminará de tus notas.'
           : `${count} banderas usan este tipo. También se eliminarán de tus notas.`,
       removeConfirm: 'Eliminar',
+      kept: 'No se eliminó el tipo de bandera',
+      keptDescription: (names: string) =>
+        `No se pudieron leer estas notas y puede que aún lo usen: ${names}`,
     },
     toolbar: {
       clickForOptions: 'clic para opciones',
@@ -1529,24 +1541,49 @@ const es: typeof en = {
       },
     },
   },
-  mediaMigration: {
-    title: 'Optimizando el almacenamiento',
+  conversion: {
+    title: 'Actualiza tu biblioteca',
     description:
-      'Mantén Myelin abierto hasta que termine. Actualiza también Myelin en tus otros dispositivos; de lo contrario, las imágenes, los PDF y el audio podrían aparecer en blanco.',
+      'Tus notas están guardadas en un formato anterior y hay que convertirlas para poder abrirlas. Los originales se conservan en este dispositivo. Actualiza también Myelin en tus otros dispositivos: las versiones anteriores no pueden abrir notas convertidas.',
+    convert: 'Convertir notas',
+    later: 'Ahora no',
+    retry: 'Reintentar',
+    cancel: 'Cancelar',
+    converting: 'Convirtiendo tus notas',
+    keepOpen: 'Mantén Myelin abierto hasta que termine.',
     preparing: 'Preparando…',
     progress: (completed: number, total: number) =>
-      `${completed} de ${total} documentos`,
-    finishing: 'Terminando la subida…',
-    unreachable:
-      'No se puede acceder a tu repositorio en este momento. Esto terminará por sí solo cuando vuelva a estar disponible.',
-    continueWithoutWaiting: 'Continuar sin esperar',
-  },
-  pageFrameMigration: {
-    title: 'Actualizando tus notas',
-    description:
-      'Los marcos de página pasan a un nuevo formato de documento. Esto solo ocurre una vez.',
-    progress: (completed: number, total: number) =>
       `${completed} de ${total} notas`,
+    finishing: 'Guardando las notas convertidas…',
+    doneTitle: 'Algunas notas necesitan atención',
+    doneDescription:
+      'Tu biblioteca está lista, salvo estas notas. Las notas que no se pudieron convertir se dejaron tal como estaban.',
+    done: 'Continuar',
+    needsConnection:
+      'Para convertir una biblioteca sincronizada se necesita conexión con GitHub o Google Drive. Tus notas están a salvo. Comprueba la conexión y vuelve a intentarlo.',
+    notConverted:
+      'Esta nota está en un formato anterior. Convierte tu biblioteca para abrirla.',
+    cannotOpen: 'No se puede abrir esta nota',
+    skippedSummary: 'Algunas notas no se pudieron sincronizar.',
+    skipped:
+      'Estas notas no se pudieron sincronizar y se dejaron como están, aquí y en tu repositorio:',
+    reasons: {
+      missing: 'Falta su archivo.',
+      damaged: 'Su archivo está dañado.',
+      newer: 'Se creó con una versión más reciente de Myelin.',
+      'would-lose-content': 'Al convertirla se perdería parte de su contenido.',
+      failed: 'No se pudo convertir.',
+      crashed:
+        'Myelin se cerró al convertirla, quizá porque es demasiado grande para este dispositivo.',
+      version: 'Una de sus versiones guardadas no se pudo convertir.',
+      'missing-media':
+        'Faltan o están dañados algunas imágenes o archivos de la nota o de sus versiones guardadas.',
+    },
+  },
+  unreadableNotes: {
+    title: 'No se cambió ningún enlace ni bandera',
+    description: (names: string) =>
+      `No se pueden leer estas notas: ${names}. Restaura una versión anterior o elimínalas y vuelve a intentarlo.`,
   },
   shutdown: {
     title: 'Guardando cambios…',
@@ -1557,6 +1594,10 @@ const es: typeof en = {
     forceQuit: 'Salir de todas formas',
     forceQuitHint:
       'Los cambios sin sincronizar quedan en cola y se reintentarán al iniciar.',
+    failedTitle: 'No se pudieron guardar los cambios',
+    failedDescription:
+      'La ventana sigue abierta porque no se pudo guardar. Si sales ahora, perderás los cambios sin guardar.',
+    back: 'Volver a la app',
   },
 };
 

@@ -17,6 +17,8 @@ export interface CanvasUiServices {
 export interface CanvasElementContext {
   getElements: () => readonly DrawableElement[];
   getZoom?: () => number;
+  /** Ends the current undo step. */
+  endStep?: () => void;
   getFlagColor?: (flagTypeId: string) => string | undefined;
   resolveNoteLink?: ResolveNoteLink;
   resolveMedia?: ResolveMediaSrc;

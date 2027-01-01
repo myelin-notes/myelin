@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { useThumbnailUrl } from '@myelin/editor/use-thumbnail-url';
 import { cn } from '@myelin/editor/utils';
 import { ContextMenu, ContextMenuTrigger } from '@myelin/ui/context-menu';
@@ -84,7 +85,7 @@ export function GridFileItem({
     initialRenaming: autoRename,
     initialRenameValue: renamePrefill,
     onRenameEnd,
-    renameReferencesOnRename: file.fileType === 'mcanvas',
+    renameReferencesOnRename: isCanvasFileType(file.fileType),
   });
 
   const matchedTerms = searchMatch?.matchedTerms ?? [];

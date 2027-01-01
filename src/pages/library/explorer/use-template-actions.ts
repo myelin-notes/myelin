@@ -1,5 +1,6 @@
 import { toast } from 'sonner';
 import { useMessages } from '@myelin/editor/i18n';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
 import { exportTemplate, saveAsTemplate } from '@/lib/note/templates';
 import { useRepository, type VFSFileNode } from '@/lib/sync';
@@ -11,7 +12,7 @@ export function useTemplateActions(file: VFSFileNode, isTemplate: boolean) {
   const repository = useRepository();
   const strings = useMessages().library.templates;
 
-  if (file.fileType !== 'mcanvas') {
+  if (!isCanvasFileType(file.fileType)) {
     return {};
   }
   if (isTemplate) {

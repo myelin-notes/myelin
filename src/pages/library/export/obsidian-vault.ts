@@ -1,11 +1,11 @@
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
 import { ElementType } from '@myelin/editor/elements/element-type';
+import { withEmbeddedMedia } from '@myelin/editor/page-frame/markdown/embed-media';
 import { serializeDocToMarkdownChunked } from '@myelin/editor/page-frame/markdown/serializer';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
 import type { PickedFolder } from '@/lib/folder-picker';
-import type { ReadableRepository, VFSFileNode, VFSNodeId } from '@/lib/sync';
+import type { NativeRepository, VFSFileNode, VFSNodeId } from '@/lib/sync';
+import { withSavedCanvas } from '@/lib/sync/open-canvas';
 import {
   type ExportPlan,
   type ExportProgress,
@@ -22,10 +22,12 @@ export interface ExportObsidianVaultResult {
   vaultPath: string;
   notesExported: number;
   filesCopied: number;
+  /** Names of the notes that cannot be opened and were left out. */
+  unreadable: string[];
 }
 
 export interface ExportObsidianVaultOptions {
-  repository: ReadableRepository;
+  repository: NativeRepository;
   /** Selected destination; the vault is created as a subfolder. */
   destDir: PickedFolder;
   /** Name of the root vault folder created under {@link destDir}. */
@@ -57,45 +59,34 @@ function buildFrontmatter(node: VFSFileNode): string {
 
 // Non-page-frame elements (embedded media, canvas text, drawings) are ignored.
 async function noteMarkdownBody(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   noteId: VFSNodeId,
 ): Promise<string> {
-  const snapshot = await repository.loadDocument(noteId);
-  const ydoc = snapshot.update
-    ? YDocManager.fromUpdate(snapshot.update)
-    : new YDocManager();
-
-  const frames: string[] = [];
-  for (let index = 0; index < ydoc.elements.length; index++) {
-    const yMap = ydoc.elements.get(index);
-    if (yMap.get('type') !== ElementType.PAGE_FRAME) {
-      continue;
+  return withSavedCanvas(repository, noteId, async ({ document }) => {
+    const pages: string[] = [];
+    for (const element of document.elements) {
+      if (element.type !== ElementType.PAGE_FRAME) {
+        continue;
+      }
+      const { doc } = document.page(element.id);
+      const complete = await withEmbeddedMedia(doc, document);
+      const markdown = (await serializeDocToMarkdownChunked(complete)).trim();
+      if (markdown.length > 0) {
+        pages.push(markdown);
+      }
     }
-    const uuid = yMap.get('uuid');
-    if (typeof uuid !== 'string') {
-      continue;
-    }
-    const doc = yXmlFragmentToProseMirrorRootNode(
-      ydoc.getXmlFragment(uuid),
-      schema,
-    );
-    const markdown = (await serializeDocToMarkdownChunked(doc)).trim();
-    if (markdown.length > 0) {
-      frames.push(markdown);
-    }
-  }
-
-  return frames.join('\n\n');
+    return pages.join('\n\n');
+  });
 }
 
 /** Build the markdown body / source path a single file contributes, or null to skip. */
 async function buildFileEntry(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   file: PlannedFile,
 ): Promise<{ entry: VaultFileEntry; isNote: boolean } | null> {
   const relPath = [...file.segments, file.fileName].join('/');
 
-  if (file.node.fileType === 'mcanvas') {
+  if (isCanvasFileType(file.node.fileType)) {
     const body = await noteMarkdownBody(repository, file.node.id);
     return {
       entry: { relPath, text: `${buildFrontmatter(file.node)}${body}\n` },
@@ -126,6 +117,7 @@ export async function exportObsidianVault({
   await planFolder(repository, null, [], plan, 'md');
 
   const entries: VaultFileEntry[] = [];
+  const unreadable: string[] = [];
   let notesExported = 0;
   let filesCopied = 0;
   const total = plan.files.length;
@@ -133,7 +125,14 @@ export async function exportObsidianVault({
 
   for (const file of plan.files) {
     onProgress?.({ current: ++current, total, name: file.node.name });
-    const built = await buildFileEntry(repository, file);
+    let built: Awaited<ReturnType<typeof buildFileEntry>>;
+    try {
+      built = await buildFileEntry(repository, file);
+    } catch (error) {
+      logger.error('Could not export a file', error, { nodeId: file.node.id });
+      unreadable.push(file.node.name);
+      continue;
+    }
     if (!built) {
       continue;
     }
@@ -152,5 +151,5 @@ export async function exportObsidianVault({
     files: entries,
   });
 
-  return { vaultPath, notesExported, filesCopied };
+  return { vaultPath, notesExported, filesCopied, unreadable };
 }

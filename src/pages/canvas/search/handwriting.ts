@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { DrawableCanvas } from '@myelin/editor/drawable-canvas';
-import { StrokeElement } from '@myelin/editor/elements/stroke-element';
+import { InkElement } from '@myelin/editor/elements/ink-element';
 import { isPro } from '@myelin/editor/plan';
 import { Logger } from '@myelin/shared/logger';
 import type { NativeRepository, VFSNodeId } from '@/lib/sync';
@@ -19,7 +19,7 @@ const BACKGROUND_IDLE_MS = 3_000;
 // of a paragraph, while a blank line or separate note starts a new block.
 const BLOCK_GAP_RATIO = 1;
 
-function groupNearbyStrokes(strokes: StrokeElement[]): StrokeElement[][] {
+function groupNearbyStrokes(strokes: InkElement[]): InkElement[][] {
   const boxes = strokes.map((stroke) => stroke.boundingBox);
   const heights = boxes.map((box) => box.height).sort((a, b) => a - b);
   const reach = (heights[heights.length >> 1] ?? 0) * BLOCK_GAP_RATIO;
@@ -49,7 +49,7 @@ function groupNearbyStrokes(strokes: StrokeElement[]): StrokeElement[][] {
     }
   }
 
-  const groups = new Map<number, StrokeElement[]>();
+  const groups = new Map<number, InkElement[]>();
   strokes.forEach((stroke, index) => {
     const key = root(index);
     const group = groups.get(key);
@@ -62,17 +62,20 @@ function groupNearbyStrokes(strokes: StrokeElement[]): StrokeElement[][] {
   return [...groups.values()];
 }
 
-function toWorldStroke(stroke: StrokeElement): HandwritingStroke {
+function toWorldStroke(stroke: InkElement): HandwritingStroke {
+  const samples = stroke.samples();
+  const points: number[] = [];
+  for (let i = 0; i < samples.length; i += 4) {
+    const world = stroke.localToWorld(samples[i], samples[i + 1]);
+    points.push(world.x, world.y);
+  }
   return {
-    points: stroke.xyPoints.flatMap(([x, y]) => {
-      const world = stroke.localToWorld(x, y);
-      return [world.x, world.y];
-    }),
+    points,
     width: stroke.strokeStyle.size * Math.abs(stroke.scale.x),
   };
 }
 
-function unionRect(strokes: StrokeElement[]): CanvasSearchRect {
+function unionRect(strokes: InkElement[]): CanvasSearchRect {
   const boxes = strokes.map((stroke) => stroke.boundingBox);
   const left = Math.min(...boxes.map((box) => box.left));
   const top = Math.min(...boxes.map((box) => box.top));
@@ -82,7 +85,7 @@ function unionRect(strokes: StrokeElement[]): CanvasSearchRect {
 }
 
 interface StrokeBlock {
-  members: StrokeElement[];
+  members: InkElement[];
   key: string;
 }
 
@@ -122,7 +125,7 @@ export class HandwritingIndex {
       return [];
     }
     const strokes = dc.elements.filter(
-      (element): element is StrokeElement => element instanceof StrokeElement,
+      (element): element is InkElement => element instanceof InkElement,
     );
     const sources: CanvasSearchSource[] = [];
     await this.read(strokes, (blocks) => {
@@ -150,14 +153,14 @@ export class HandwritingIndex {
    * as it's recognized. Rejects once recognition fails, after saving what was recognized before it.
    */
   async read(
-    strokes: StrokeElement[],
+    strokes: InkElement[],
     onBlocks: (blocks: HandwritingBlock[]) => void = () => {},
   ): Promise<HandwritingBlock[]> {
     const texts = await this.load();
     const blocks = groupNearbyStrokes(strokes).map((members) => ({
       members,
       key: members
-        .map((stroke) => `${stroke.uuid}:${stroke.xyPoints.length}`)
+        .map((stroke) => `${stroke.uuid}:${stroke.samples().length / 4}`)
         .sort()
         .join(','),
     }));
@@ -254,10 +257,10 @@ export function useBackgroundHandwriting(
       );
     };
     schedule();
-    dc.ydoc.elements.observeDeep(schedule);
+    const unsubscribe = dc.document.onChange(schedule);
     return () => {
       clearTimeout(timer);
-      dc.ydoc.elements.unobserveDeep(schedule);
+      unsubscribe();
     };
   }, [dc, handwriting]);
 }

@@ -1,4 +1,5 @@
 import {
+  hasAudioRecordingsForOwner,
   stopAllAudioRecordings,
   stopAudioRecordingsForOwner,
   waitForAudioRecordingsForOwner,
@@ -32,6 +33,25 @@ async function closeIfStillPreserved(
   }
   preservedSessions.delete(recordingOwnerId);
   await session.close();
+}
+
+/** For a session without a canvas: closes it, unless its tab still records into it. */
+export async function releaseCanvasSession(
+  recordingOwnerId: TabId,
+  session: NoteSession,
+): Promise<void> {
+  if (!hasAudioRecordingsForOwner(recordingOwnerId)) {
+    await session.close();
+  } else if (session.documentReplaced) {
+    // Closing saves the recording with the other unsaved edits, as recovered edits.
+    trackDetachedSessionClosure(
+      Promise.resolve(stopAudioRecordingsForOwner(recordingOwnerId)).then(() =>
+        session.close(),
+      ),
+    );
+  } else {
+    preserveCanvasSession(recordingOwnerId, session);
+  }
 }
 
 export function preserveCanvasSession(

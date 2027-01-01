@@ -7,10 +7,11 @@ import {
   type Transaction,
 } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
-import type * as Y from 'yjs';
+import { COMPOSITION_END_MS } from '../../canvas-core/page/binding';
 import { resolveInkColor } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { DrawableCanvas } from '../../drawable-canvas';
+import type { ElementRecord } from '../../element-record';
 import { ensureDisplayFont, fetchFontTtfBase64 } from '../../google-fonts';
 import { comboMatches, comboToPMKey, registry } from '../../keybinds';
 import { parseCssColor } from '../../pdf-export/color';
@@ -23,6 +24,7 @@ import type {
   SearchableElement,
 } from '../canvas-searchable-element';
 import { ElementType } from '../element-type';
+import { remoteChange } from './remote-change';
 import {
   applyDocumentStyle,
   applySelectionStyle,
@@ -76,6 +78,7 @@ export class TextElement
 
   private _richText = docFromText('');
   private _view: EditorView | null = null;
+  private _releaseRemote: (() => void) | null = null;
   // Inputs of the inline styles `syncDOM` last wrote. It runs on every canvas frame, and WebKit
   // dirties style on any assignment, even of an identical value.
   private _domStyleKey = '';
@@ -100,7 +103,7 @@ export class TextElement
     this._boxHeight = boxHeight;
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       text: this._text,
       color: this._style.color,
@@ -119,12 +122,12 @@ export class TextElement
     return text ? { kind: 'text', text } : null;
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       text: (v) => {
         this._text = v as string;
-        if (!yMap.has('richText')) {
+        if (!record.has('richText')) {
           this._richText = docFromText(this._text);
           this.updateViewDocument();
         }
@@ -160,9 +163,9 @@ export class TextElement
     this.recomputeBox();
   }
 
-  public override syncFromYMap(keys: Iterable<string>): void {
+  public override syncFromRecord(keys: Iterable<string>): void {
     const changedKeys = Array.from(keys);
-    super.syncFromYMap(changedKeys);
+    super.syncFromRecord(changedKeys);
     if (changedKeys.includes('text') && !changedKeys.includes('richText')) {
       this._richText = docFromText(this._text);
       this.updateViewDocument();
@@ -301,6 +304,15 @@ export class TextElement
           : [],
       }),
       editable: () => owner._editing,
+      // Changing text under an input method would end its composition.
+      handleDOMEvents: {
+        compositionstart: () => {
+          owner._releaseRemote ??= owner._canvas?.document.holdRemote() ?? null;
+        },
+        compositionend: () => {
+          setTimeout(() => owner.composed(), COMPOSITION_END_MS);
+        },
+      },
       handleKeyDown(view, event) {
         if (event.key === 'Enter') {
           event.preventDefault();
@@ -338,11 +350,12 @@ export class TextElement
         owner._richText = next.doc;
         owner._text = getDocText(next.doc);
         if (transaction.docChanged) {
-          owner.syncToYMap({
+          owner.updateBounds();
+          owner.writeFields({
             text: owner._text,
             richText: owner._richText.toJSON(),
+            boxHeight: owner._boxHeight,
           });
-          owner.updateBounds();
         }
         if (
           transaction.docChanged ||
@@ -360,7 +373,26 @@ export class TextElement
     return editor;
   }
 
+  private composed(): void {
+    if (this._view?.composing) {
+      setTimeout(() => this.composed(), COMPOSITION_END_MS);
+      return;
+    }
+    this._releaseRemote?.();
+    this._releaseRemote = null;
+  }
+
+  // For leaving mid-composition: the view still has to read what was composed, and this may run
+  // while the document is reporting a change.
+  private releaseRemoteSoon(): void {
+    if (this._releaseRemote) {
+      setTimeout(this._releaseRemote, COMPOSITION_END_MS);
+      this._releaseRemote = null;
+    }
+  }
+
   public override disposeDOM(): void {
+    this.releaseRemoteSoon();
     this._view?.destroy();
     this._view = null;
     this._domStyleKey = '';
@@ -393,6 +425,7 @@ export class TextElement
 
   public override exitEditMode(): void {
     this._editing = false;
+    this.releaseRemoteSoon();
 
     const view = this._view;
     const canvas = this._canvas;
@@ -422,14 +455,14 @@ export class TextElement
     this._richText = docFromText(text);
     this.updateViewDocument();
     this.recomputeBox();
-    this.syncToYMap({ text, richText: this._richText.toJSON() });
+    this.writeFields({ text, richText: this._richText.toJSON() });
   }
 
   public setBoxSize(width: number, height: number) {
     this._boxWidth = width;
     this._boxHeight = height;
     this.recomputeBox();
-    this.syncToYMap({ boxWidth: width, boxHeight: height });
+    this.writeFields({ boxWidth: width, boxHeight: height });
   }
 
   public setStyle(updates: Partial<TextStyle>) {
@@ -466,7 +499,7 @@ export class TextElement
       this._richText = state.apply(applyDocumentStyle(state, updates)).doc;
     }
     this.recomputeBox();
-    this.syncToYMap({
+    this.writeFields({
       color: this._style.color,
       fontSize: this._style.fontSize,
       fontFamily: this._style.fontFamily,
@@ -480,17 +513,12 @@ export class TextElement
   }
 
   private updateViewDocument(): void {
-    if (!this._view || this._view.state.doc.eq(this._richText)) {
+    const view = this._view;
+    if (!view || view.state.doc.eq(this._richText)) {
       return;
     }
-    const selection = TextSelection.atEnd(this._richText);
-    this._view.updateState(
-      EditorState.create({
-        schema: textSchema,
-        doc: this._richText,
-        selection,
-        plugins: this._view.state.plugins,
-      }),
+    view.updateState(
+      view.state.apply(remoteChange(view.state, this._richText)),
     );
   }
 

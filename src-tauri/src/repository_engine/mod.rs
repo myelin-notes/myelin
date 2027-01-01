@@ -1,5 +1,7 @@
+mod conversion;
 mod document;
 mod flags;
+mod live;
 mod media;
 mod media_cleanup;
 mod onenote;
@@ -12,19 +14,25 @@ mod tests;
 mod transfer;
 mod version_history;
 
+pub(crate) use document::{has_canvas_header, load_v1};
+pub(crate) use live::document_message;
+
 use crate::import_files::FileImportSource;
-use crate::repository_bootstrap::{download::RepositorySource, CachePaths};
-use crate::repository_metadata::Node;
+use crate::repository_bootstrap::{download::RepositorySource, local, CachePaths};
+use crate::repository_metadata::{Node, CANVAS_FILE_TYPE};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use conversion::Conversion;
+use myelin_core::doc::Lineage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex,
     },
+    time::Instant,
 };
 use store::{file_name, revision, FileWrite, Store};
 use tauri::{AppHandle, Emitter, Manager};
@@ -35,10 +43,14 @@ pub struct RepositoryManager {
     engines: AsyncMutex<HashMap<String, Arc<RepositoryEngine>>>,
     handles: AsyncMutex<HashMap<String, RepositoryHandle>>,
     auth: AsyncMutex<HashMap<String, oneshot::Sender<Result<String, String>>>>,
+    /// How many pages each window has started to load.
+    pages: Mutex<HashMap<String, u64>>,
 }
 
 struct RepositoryHandle {
     engine: Arc<RepositoryEngine>,
+    window: String,
+    page: u64,
     notes: HashMap<String, HashSet<String>>,
     transfers: HashMap<String, Vec<u8>>,
 }
@@ -59,9 +71,11 @@ pub(crate) struct RepositoryEngine {
     // Millis of the last sync that confirmed the remote, including no-op checks; 0 = none yet.
     last_checked_at: AtomicU64,
     error: Mutex<Option<String>>,
-    media_migration: Mutex<Option<MediaMigration>>,
+    conversion: Mutex<Option<Arc<Conversion>>>,
     // Last error reported per background task, so a retry loop reports each failure once.
     reported_errors: Mutex<HashMap<&'static str, String>>,
+    // When live peers were last asked for more of a note, or a sync for the copy they have.
+    asked: Mutex<HashMap<String, Instant>>,
     cache_dir: PathBuf,
 }
 
@@ -110,20 +124,6 @@ pub struct OpenRepositoryRequest {
     source: Option<RepositorySource>,
 }
 
-// How much one sync may have to hold in memory while existing documents migrate.
-const MEDIA_BATCH_BYTES: usize = if cfg!(test) {
-    8 * 1024
-} else {
-    64 * 1024 * 1024
-};
-
-// A `total` of 0 means the documents to migrate are still being counted.
-#[derive(Clone, Serialize)]
-struct MediaMigration {
-    completed: usize,
-    total: usize,
-}
-
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeStatus {
@@ -134,7 +134,13 @@ struct NativeStatus {
     last_error: Option<String>,
     data_version: u64,
     syncing: bool,
-    media_migration: Option<MediaMigration>,
+    /// Canvases from before version 1 that a conversion would take.
+    legacy_notes: usize,
+    conversion: Option<conversion::Progress>,
+    /// Why the last conversion left each of these notes as it was, by ID.
+    unconverted_notes: std::collections::BTreeMap<String, String>,
+    /// Why each note that could not be synced was left out, by ID.
+    skipped_notes: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -265,6 +271,8 @@ struct DocumentNotification {
     source_session: Option<String>,
     origin: String,
     generation: String,
+    /// Of the document with `bytes` in it. `None` when `bytes` are all of it.
+    lineage: Option<Lineage>,
     replacement: bool,
 }
 
@@ -285,6 +293,75 @@ impl RepositoryManager {
             .map(|handle| handle.engine.clone())
             .ok_or_else(|| "Repository handle is closed".into())
     }
+
+    fn page(&self, window: &str) -> u64 {
+        self.pages.lock().unwrap().get(window).copied().unwrap_or(0)
+    }
+
+    fn next_page(&self, window: &str) -> u64 {
+        let mut pages = self.pages.lock().unwrap();
+        let page = pages.entry(window.into()).or_default();
+        *page += 1;
+        *page
+    }
+
+    /// Stores `handle` under a new ID. When the page that asked for it is gone, forgets it instead and
+    /// returns the repository to settle.
+    async fn attach(&self, handle: RepositoryHandle) -> Result<String, Arc<RepositoryEngine>> {
+        let mut handles = self.handles.lock().await;
+        if handle.page != self.page(&handle.window) {
+            return Err(forget(handle).0);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        handles.insert(id.clone(), handle);
+        Ok(id)
+    }
+
+    /// Releases what the pages before `page` left in `window`.
+    async fn release_older<R: tauri::Runtime>(
+        &self,
+        app: Option<&AppHandle<R>>,
+        window: &str,
+        page: u64,
+    ) {
+        let engines: Vec<_> = {
+            let mut handles = self.handles.lock().await;
+            let older: Vec<String> = (handles.iter())
+                .filter(|(_, handle)| handle.window == window && handle.page < page)
+                .map(|(id, _)| id.clone())
+                .collect();
+            (older.iter().filter_map(|id| handles.remove(id)))
+                .map(|handle| forget(handle).0)
+                .collect()
+        };
+        for engine in engines {
+            let settled = self.settle(app, &engine).await;
+            if let Some(app) = app {
+                engine.report_background_error(app, "Releasing a reloaded page failed", &settled);
+            }
+        }
+    }
+
+    /// Saves what is pending for a repository that lost a handle, and closes it after the last one.
+    async fn settle<R: tauri::Runtime>(
+        &self,
+        app: Option<&AppHandle<R>>,
+        engine: &RepositoryEngine,
+    ) -> Result<(), String> {
+        engine.wake.notify_one();
+        let checkpoint = engine.checkpoint_pending().await;
+        if let (Ok(changes), Some(app)) = (&checkpoint, app) {
+            let _ = app.emit("repository-status", engine.status().await);
+            let _ = app.emit("repository-data", json!({"repositoryId": engine.id, "changed": changes.changed, "deleted": changes.deleted}));
+        }
+        let _network = engine.network_lock.lock().await;
+        let mut engines = self.engines.lock().await;
+        if engine.references.load(Ordering::SeqCst) == 0 {
+            engines.remove(&engine.id);
+        }
+        checkpoint.map(|_| ())
+    }
+
     async fn token(
         &self,
         app: &AppHandle,
@@ -307,6 +384,64 @@ impl RepositoryManager {
     }
 }
 
+/// Closes what a removed handle kept open, and says whether it was its repository's last.
+/// `RepositoryManager::settle` finishes the release.
+fn forget(handle: RepositoryHandle) -> (Arc<RepositoryEngine>, bool) {
+    let mut notes = handle.engine.open_notes.lock().unwrap();
+    for (id, removed) in handle.notes {
+        if let Some(sessions) = notes.get_mut(&id) {
+            sessions.retain(|session| !removed.contains(session));
+            if sessions.is_empty() {
+                notes.remove(&id);
+            }
+        }
+    }
+    drop(notes);
+    let last = handle.engine.references.fetch_sub(1, Ordering::SeqCst) == 1;
+    (handle.engine, last)
+}
+
+/// A window's page has started to load, which is before it can ask for anything.
+pub(crate) fn page_started(app: &AppHandle, window: &str) {
+    crate::iroh_transport::page_started(app, window);
+    let page = app.state::<RepositoryManager>().next_page(window);
+    let (app, window) = (app.clone(), window.to_owned());
+    tauri::async_runtime::spawn(async move {
+        let manager = app.state::<RepositoryManager>();
+        manager.release_older(Some(&app), &window, page).await;
+    });
+}
+
+/// The app is quitting, so a note it is converting is not to blame.
+pub(crate) fn app_exiting(app: &AppHandle) {
+    let manager = app.state::<RepositoryManager>();
+    let Ok(engines) = manager.engines.try_lock() else {
+        return;
+    };
+    for engine in engines.values() {
+        if let Some(run) = &*engine.conversion.lock().unwrap() {
+            run.abandon();
+        }
+    }
+}
+
+/// Reads the store back from disk after a failed write, and blocks it if that fails too.
+fn reopen(state: &mut Store) -> Result<(), String> {
+    match Store::open(state.root.clone(), state.remote) {
+        Ok(mut restored) => {
+            restored.open_media = std::mem::take(&mut state.open_media);
+            restored.data_version = state.data_version + 1;
+            *state = restored;
+            Ok(())
+        }
+        Err(error) => {
+            let error = format!("Repository durability requires recovery: {error}");
+            state.blocked = Some(error.clone());
+            Err(error)
+        }
+    }
+}
+
 impl RepositoryEngine {
     async fn with_store<T: Send + 'static>(
         &self,
@@ -318,31 +453,23 @@ impl RepositoryEngine {
             let mut state = store
                 .lock()
                 .map_err(|_| "Repository storage lock unavailable")?;
-            if let Some(error) = &state.blocked {
-                return Err(error.clone());
+            // What blocked it may have passed, such as a full disk, and quitting instead would lose
+            // the edits still waiting in the page.
+            if state.blocked.is_some() {
+                reopen(&mut state)?;
             }
             let result = action(&mut state);
             if result.is_err() && state.transaction_active {
-                let root = state.root.clone();
-                let remote = state.remote;
-                let version = state.data_version;
-                match Store::open(root, remote) {
-                    Ok(mut restored) => {
-                        restored.data_version = version + 1;
-                        *state = restored;
-                    }
-                    Err(error) => {
-                        state.blocked =
-                            Some(format!("Repository durability requires recovery: {error}"));
-                    }
-                }
+                let _ = reopen(&mut state);
             }
             let notes = open_notes.lock().unwrap();
             let Store {
                 documents,
                 delta_counts,
+                open_media,
                 ..
             } = &mut *state;
+            open_media.retain(|id, _| notes.contains_key(id));
             documents.retain(|id, _| notes.contains_key(id) || delta_counts.contains_key(id));
             result
         })
@@ -350,22 +477,54 @@ impl RepositoryEngine {
         .map_err(|error| error.to_string())?
     }
 
-    async fn status(&self) -> NativeStatus {
-        let state = self.store.clone();
-        let (pending, last, recovery, version) = tauri::async_runtime::spawn_blocking(move || {
-            let store = state.lock().unwrap();
-            (
-                store.outbox.len(),
-                store.sync.last_remote_sync_at,
-                store
-                    .blocked
-                    .clone()
-                    .or_else(|| store.recovery_error.clone()),
-                store.data_version,
-            )
+    /// The media's bytes, empty when this device does not have them intact. Sync then fetches them.
+    async fn load_media(&self, hash: String) -> Result<Vec<u8>, String> {
+        let name = hash.clone();
+        let path = self
+            .with_store(move |store| Ok(store.media_path(&name)))
+            .await?;
+        let (bytes, hash) = tauri::async_runtime::spawn_blocking(move || {
+            let bytes = match path {
+                Some(path) => std::fs::read(path).map_err(|error| error.to_string())?,
+                None => Vec::new(),
+            };
+            let intact = media::hash(&bytes) == hash;
+            Ok::<_, String>((intact.then_some(bytes), hash))
         })
         .await
-        .unwrap();
+        .map_err(|error| error.to_string())??;
+        if let Some(bytes) = bytes {
+            return Ok(bytes);
+        }
+        if self
+            .with_store(move |store| Ok(store.want_media(&hash)))
+            .await?
+        {
+            self.wake.notify_one();
+        }
+        Ok(Vec::new())
+    }
+
+    async fn status(&self) -> NativeStatus {
+        let state = self.store.clone();
+        let (pending, last, recovery, version, skipped, legacy, unconverted) =
+            tauri::async_runtime::spawn_blocking(move || {
+                let store = state.lock().unwrap();
+                (
+                    store.outbox.len(),
+                    store.sync.last_remote_sync_at,
+                    store
+                        .blocked
+                        .clone()
+                        .or_else(|| store.recovery_error.clone()),
+                    store.data_version,
+                    store.sync.skipped.clone(),
+                    conversion::legacy_notes(&store),
+                    conversion::unconverted_notes(&store),
+                )
+            })
+            .await
+            .unwrap();
         NativeStatus {
             repository_id: self.id.clone(),
             online: self.online.load(Ordering::Relaxed) && recovery.is_none(),
@@ -376,7 +535,15 @@ impl RepositoryEngine {
             last_error: recovery.or_else(|| self.error.lock().unwrap().clone()),
             data_version: version,
             syncing: self.syncing.load(Ordering::Relaxed),
-            media_migration: self.media_migration.lock().unwrap().clone(),
+            legacy_notes: legacy,
+            conversion: self
+                .conversion
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|run| run.progress()),
+            unconverted_notes: unconverted,
+            skipped_notes: skipped,
         }
     }
 
@@ -397,6 +564,7 @@ impl RepositoryEngine {
                         &id,
                         &notification.node_id,
                         notification.bytes,
+                        notification.lineage,
                     )
                     .await;
                 });
@@ -458,118 +626,6 @@ impl RepositoryEngine {
         }
     }
 
-    async fn set_media_migration(&self, app: Option<&AppHandle>, progress: Option<MediaMigration>) {
-        *self.media_migration.lock().unwrap() = progress;
-        if let Some(app) = app {
-            let _ = app.emit("repository-status", self.status().await);
-        }
-    }
-
-    // Documents written before media storage keep their bytes until something rewrites them. A sync
-    // holds every queued document in memory with its media restored, so this uploads what it has
-    // rewritten before rewriting more. That also keeps a device that cannot sync from queueing the
-    // whole repository. Taking the store once per document keeps it available in between.
-    async fn migrate_media(
-        engine: std::sync::Weak<Self>,
-        app: Option<AppHandle>,
-    ) -> Result<(), String> {
-        let result = Self::migrate_media_documents(&engine, app.as_ref()).await;
-        if let Some(owner) = engine.upgrade() {
-            owner.set_media_migration(app.as_ref(), None).await;
-        }
-        result
-    }
-
-    async fn migrate_media_documents(
-        engine: &std::sync::Weak<Self>,
-        app: Option<&AppHandle>,
-    ) -> Result<(), String> {
-        let Some(owner) = engine.upgrade() else {
-            return Ok(());
-        };
-        let candidates = owner
-            .with_store(|state| state.documents_large_enough_for_media())
-            .await?;
-        drop(owner);
-        let mut documents = Vec::new();
-        for (id, path) in candidates {
-            let holds_media = tauri::async_runtime::spawn_blocking(move || {
-                std::fs::read(path).is_ok_and(|stored| media::has_inline_media(&stored))
-            })
-            .await
-            .map_err(|error| error.to_string())?;
-            if !holds_media {
-                continue;
-            }
-            let Some(owner) = engine.upgrade() else {
-                return Ok(());
-            };
-            // Shown as soon as there is work, before the total is known.
-            if documents.is_empty() {
-                let progress = MediaMigration {
-                    completed: 0,
-                    total: 0,
-                };
-                owner.set_media_migration(app, Some(progress)).await;
-            }
-            documents.push(id);
-        }
-        if documents.is_empty() {
-            return Ok(());
-        }
-        let total = documents.len();
-        let mut queued = 0;
-        for (index, id) in documents.into_iter().enumerate() {
-            let Some(owner) = engine.upgrade() else {
-                return Ok(());
-            };
-            let progress = MediaMigration {
-                completed: index,
-                total,
-            };
-            owner.set_media_migration(app, Some(progress)).await;
-            queued += owner
-                .with_store(move |state| state.extract_document_media(&id))
-                .await?;
-            drop(owner);
-            if queued >= MEDIA_BATCH_BYTES {
-                Self::wait_for_upload(engine).await?;
-                queued = 0;
-            }
-        }
-        if let Some(owner) = engine.upgrade() {
-            let progress = MediaMigration {
-                completed: total,
-                total,
-            };
-            owner.set_media_migration(app, Some(progress)).await;
-        }
-        Self::wait_for_upload(engine).await
-    }
-
-    // Retries are the scheduler's: it syncs every 30 seconds whatever this is waiting for.
-    async fn wait_for_upload(engine: &std::sync::Weak<Self>) -> Result<(), String> {
-        let mut woken = false;
-        loop {
-            let Some(owner) = engine.upgrade() else {
-                return Ok(());
-            };
-            if owner.references.load(Ordering::SeqCst) == 0
-                || owner
-                    .with_store(|state| Ok(state.outbox.is_empty()))
-                    .await?
-            {
-                return Ok(());
-            }
-            if !woken {
-                owner.wake.notify_one();
-                woken = true;
-            }
-            drop(owner);
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        }
-    }
-
     fn schedule(engine: &Arc<Self>, app: &AppHandle) {
         let weak = Arc::downgrade(engine);
         let app = app.clone();
@@ -623,7 +679,7 @@ impl RepositoryEngine {
                     _ = tokio::time::sleep(std::time::Duration::from_secs(30)) => {}
                 }
                 if engine.references.load(Ordering::SeqCst) != 0 {
-                    let result = engine.synchronize(&app, true).await;
+                    let result = engine.synchronize(&app, true, None).await;
                     engine.report_background_error(&app, "Background sync failed", &result);
                 }
             }
@@ -717,6 +773,7 @@ impl RepositoryOperation {
                         changes.changed.push(id.clone());
                     }
                     let is_plain_canvas = record.node.is_canvas() && record.node.system.is_none();
+                    let is_v1 = record.node.file_type.as_deref() == Some(CANVAS_FILE_TYPE);
                     state.manifest.nodes.insert(id.clone(), record.node);
                     if record.links.is_empty() {
                         state.manifest.links_by_source.remove(&id);
@@ -729,9 +786,15 @@ impl RepositoryOperation {
                     if new_file {
                         let name = file_name(&state.manifest.nodes[&id])?;
                         if !state.root.join("files").join(&name).exists() {
+                            let mut bytes = Vec::new();
+                            if is_v1 {
+                                let empty = document::empty_v1();
+                                bytes = document::bytes(&empty);
+                                state.documents.insert(id.clone(), empty);
+                            }
                             files.push(FileWrite {
                                 name,
-                                bytes: Some(String::new()),
+                                bytes: Some(STANDARD.encode(bytes)),
                             });
                         }
                         if is_plain_canvas {
@@ -908,7 +971,7 @@ impl RepositoryOperation {
                     .map(|vector| {
                         STANDARD
                             .decode(vector)
-                            .map_err(|_| "Invalid Yjs state vector")
+                            .map_err(|_| "Invalid document state")
                     })
                     .transpose()?;
                 let (update, vector) = document::diff(state.doc(&node_id)?, vector.as_deref())?;
@@ -952,7 +1015,7 @@ impl RepositoryOperation {
                 }
                 let update = STANDARD
                     .decode(update_base64)
-                    .map_err(|_| "Invalid Yjs document update")?;
+                    .map_err(|_| "Invalid document update")?;
                 state.doc(&node_id)?;
                 let had_generation = state.sync.document_generations.contains_key(&node_id);
                 let generation = state
@@ -962,14 +1025,14 @@ impl RepositoryOperation {
                     .cloned()
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                 if expected.is_some_and(|expected| expected != generation) {
-                    return Err("Native document replaced".into());
+                    return Err(document::REPLACED.into());
                 }
                 state.transaction_active = true;
                 state
                     .sync
                     .document_generations
                     .insert(node_id.clone(), generation.clone());
-                let changed = document::apply(state.doc(&node_id)?, &update)?;
+                let changed = document::apply(state.doc_mut(&node_id)?, &update)?;
                 if changed {
                     changes.wake_remote = state.remote;
                     state.touch_document(&node_id, true)?;
@@ -980,6 +1043,7 @@ impl RepositoryOperation {
                         source_session,
                         origin,
                         generation: generation.clone(),
+                        lineage: document::lineage(state.doc(&node_id)?),
                         replacement: false,
                     });
                 } else if !had_generation {
@@ -989,7 +1053,13 @@ impl RepositoryOperation {
                 state.transaction_active = false;
                 json!({"accepted": true, "changed": changed, "revision": format!("native:{}", state.data_version), "stateVectorBase64": STANDARD.encode(vector), "generation": generation})
             }
-            Self::Subscribe { .. } | Self::Unsubscribe { .. } => Value::Null,
+            Self::Subscribe { node_id, .. } => {
+                let shown = state.doc(&node_id).map(document::bytes).unwrap_or_default();
+                state.open_media.entry(node_id.clone()).or_default();
+                state.pin_media(&node_id, &shown);
+                Value::Null
+            }
+            Self::Unsubscribe { .. } => Value::Null,
         };
         Ok((result, changes))
     }
@@ -1011,14 +1081,18 @@ fn write_file(
     changes.wake_remote = known && state.remote;
     let result = if node.is_canvas() {
         let doc = if replace {
-            document::decode(&bytes)?
+            let mut doc = document::decode_new(&node, &bytes)?;
+            if known && overwrite_remote {
+                document::restore_over(&mut doc, state.doc(&id).ok())?;
+            }
+            doc
         } else {
             let old = if known {
                 document::bytes(state.doc(&id)?)
             } else {
                 state.read_file(&node)?
             };
-            document::decode(&document::merge(&old, &bytes)?)?
+            document::merge(&old, &bytes)?.0
         };
         let bytes = document::bytes(&doc);
         state.documents.insert(id.clone(), doc);
@@ -1050,6 +1124,7 @@ fn write_file(
             source_session: None,
             origin: "local".into(),
             generation,
+            lineage: None,
             replacement: replace && known,
         });
         json!({"revision": revision(&bytes)})
@@ -1080,12 +1155,28 @@ fn write_file(
     Ok((result, changes))
 }
 
+/// Opens the files behind `storage_root`, which is empty for the local library.
+fn open_storage(app_data: &Path, storage_root: &str, remote: bool) -> Result<Store, String> {
+    if remote == storage_root.is_empty() {
+        return Err("Invalid native repository configuration".into());
+    }
+    let path = if storage_root.is_empty() {
+        local::resolve(app_data)?
+    } else {
+        CachePaths::new(app_data, storage_root)?.cache
+    };
+    conversion::open_store(path, remote)
+}
+
 #[tauri::command]
 pub async fn repository_open(
     app: AppHandle,
+    webview: tauri::Webview,
     manager: tauri::State<'_, RepositoryManager>,
     request: OpenRepositoryRequest,
 ) -> Result<Value, String> {
+    // Before anything is awaited, during which the page may be reloaded.
+    let page = manager.page(webview.label());
     let id = if request.storage_root.is_empty() {
         "local".to_owned()
     } else {
@@ -1101,19 +1192,10 @@ pub async fn repository_open(
             .map_err(|error| error.to_string())?;
         let root = request.storage_root.clone();
         let remote = request.source.is_some();
-        if remote != !root.is_empty() {
-            return Err("Invalid native repository configuration".into());
-        }
-        let store = tauri::async_runtime::spawn_blocking(move || {
-            let path = if root.is_empty() {
-                app_data
-            } else {
-                CachePaths::new(&app_data, &root)?.cache
-            };
-            Store::open(path, remote)
-        })
-        .await
-        .map_err(|error| error.to_string())??;
+        let store =
+            tauri::async_runtime::spawn_blocking(move || open_storage(&app_data, &root, remote))
+                .await
+                .map_err(|error| error.to_string())??;
         let engine = Arc::new(RepositoryEngine {
             id: id.clone(),
             store: Arc::new(Mutex::new(store)),
@@ -1129,8 +1211,9 @@ pub async fn repository_open(
             syncing: AtomicBool::new(false),
             last_checked_at: AtomicU64::new(0),
             error: Mutex::new(None),
-            media_migration: Mutex::new(None),
+            conversion: Mutex::new(None),
             reported_errors: Mutex::new(HashMap::new()),
+            asked: Mutex::new(HashMap::new()),
             cache_dir: app
                 .path()
                 .app_cache_dir()
@@ -1140,17 +1223,22 @@ pub async fn repository_open(
         engines.insert(id, engine.clone());
         engine
     };
-    let first_handle = engine.references.fetch_add(1, Ordering::SeqCst) == 0;
+    engine.references.fetch_add(1, Ordering::SeqCst);
     drop(engines);
-    let handle_id = uuid::Uuid::new_v4().to_string();
-    manager.handles.lock().await.insert(
-        handle_id.clone(),
-        RepositoryHandle {
-            engine: engine.clone(),
-            notes: HashMap::new(),
-            transfers: HashMap::new(),
-        },
-    );
+    let handle = RepositoryHandle {
+        engine: engine.clone(),
+        window: webview.label().into(),
+        page,
+        notes: HashMap::new(),
+        transfers: HashMap::new(),
+    };
+    let handle_id = match manager.attach(handle).await {
+        Ok(handle_id) => handle_id,
+        Err(engine) => {
+            manager.settle(Some(&app), &engine).await?;
+            return Err("The page that opened the repository was reloaded".into());
+        }
+    };
     if request.source.is_some() {
         *engine.credential_id.lock().unwrap() = request.credential_id;
         *engine.source.lock().await = request.source;
@@ -1163,26 +1251,12 @@ pub async fn repository_open(
         })
         .await?;
     if !has_local_state {
-        let result = engine.synchronize(&app, false).await;
+        let result = engine.synchronize(&app, false, None).await;
         engine.report_background_error(&app, "Background sync failed", &result);
     }
     RepositoryEngine::schedule(&engine, &app);
     if has_local_state {
         engine.wake.notify_one();
-    }
-    if first_handle {
-        let weak = Arc::downgrade(&engine);
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(error) = RepositoryEngine::migrate_media(weak, Some(app.clone())).await {
-                crate::error_report::report_error(
-                    &app,
-                    "RepositoryEngine",
-                    "Media migration failed",
-                    error,
-                );
-            }
-        });
     }
     Ok(json!({"handle": handle_id, "status": engine.status().await}))
 }
@@ -1202,16 +1276,24 @@ pub async fn repository_operation(
             session_id,
         } => {
             let mut handles = manager.handles.lock().await;
-            let handle = handles
+            handles
                 .get_mut(&handle)
-                .ok_or("Repository handle is closed")?;
-            handle
+                .ok_or("Repository handle is closed")?
                 .notes
                 .entry(node_id.clone())
                 .or_default()
                 .insert(session_id.clone());
             drop(handles);
-            return engine.operate(operation).await.map(|(result, _)| result);
+            let undo = RepositoryOperation::Unsubscribe {
+                node_id: node_id.clone(),
+                session_id: session_id.clone(),
+            };
+            let result = engine.operate(operation).await.map(|(result, _)| result);
+            // A release in between took the handle before the note was open.
+            if !manager.handles.lock().await.contains_key(&handle) {
+                engine.operate(undo).await?;
+            }
+            return result;
         }
         RepositoryOperation::Unsubscribe {
             node_id,
@@ -1288,7 +1370,11 @@ pub async fn repository_sync(
     manager: tauri::State<'_, RepositoryManager>,
     handle: String,
 ) -> Result<(), String> {
-    manager.engine(&handle).await?.synchronize(&app, true).await
+    manager
+        .engine(&handle)
+        .await?
+        .synchronize(&app, true, None)
+        .await
 }
 
 #[tauri::command]
@@ -1299,30 +1385,12 @@ pub async fn repository_release(
 ) -> Result<(), String> {
     let removed = manager.handles.lock().await.remove(&handle);
     if let Some(handle) = removed {
-        {
-            let mut notes = handle.engine.open_notes.lock().unwrap();
-            for (id, removed) in handle.notes {
-                if let Some(sessions) = notes.get_mut(&id) {
-                    sessions.retain(|session| !removed.contains(session));
-                    if sessions.is_empty() {
-                        notes.remove(&id);
-                    }
-                }
-            }
+        // Not on a reload, after which the new page takes over a running conversion.
+        let (engine, last) = forget(handle);
+        if last {
+            engine.cancel_conversion();
         }
-        handle.engine.references.fetch_sub(1, Ordering::SeqCst);
-        handle.engine.wake.notify_one();
-        let checkpoint = handle.engine.checkpoint_pending().await;
-        if let Ok(changes) = checkpoint.as_ref() {
-            let _ = app.emit("repository-status", handle.engine.status().await);
-            let _ = app.emit("repository-data", json!({"repositoryId": handle.engine.id, "changed": changes.changed, "deleted": changes.deleted}));
-        }
-        let _network = handle.engine.network_lock.lock().await;
-        let mut engines = manager.engines.lock().await;
-        if handle.engine.references.load(Ordering::SeqCst) == 0 {
-            engines.remove(&handle.engine.id);
-        }
-        checkpoint?;
+        manager.settle(Some(&app), &engine).await?;
     }
     Ok(())
 }
@@ -1342,38 +1410,114 @@ pub async fn repository_auth_response(
     Ok(())
 }
 
-pub(crate) async fn peer_update(
+/// Returns the messages to answer with, or `None` when the message is not for the engine.
+pub(crate) async fn receive_live_message(
     app: &AppHandle,
     handle: &str,
     node_id: &str,
-    update: Vec<u8>,
-) -> Result<(), String> {
+    message: &[u8],
+) -> Result<Option<Vec<Vec<u8>>>, String> {
     let manager = app.state::<RepositoryManager>();
     let engine = manager.engine(handle).await?;
-    let (_, changes) = engine
-        .operate(RepositoryOperation::UpdateDocument {
-            node_id: node_id.into(),
-            update_base64: STANDARD.encode(update),
-            origin: "peer".into(),
-            generation: None,
-            source_session: None,
-        })
-        .await?;
-    engine.emit_changes(app, changes).await;
-    Ok(())
+    let Some((changes, answers)) = engine.receive(node_id, message).await? else {
+        return Ok(None);
+    };
+    if !changes.documents.is_empty() || !changes.changed.is_empty() || changes.wake_remote {
+        engine.emit_changes(app, changes).await;
+    }
+    Ok(Some(answers))
 }
 
-pub(crate) async fn initial_peer_state(
+pub(crate) async fn live_state_message(
     app: &AppHandle,
     handle: &str,
     node_id: &str,
 ) -> Result<Vec<u8>, String> {
     let manager = app.state::<RepositoryManager>();
     let engine = manager.engine(handle).await?;
-    let node = node_id.to_owned();
-    engine
-        .with_store(move |state| Ok(document::bytes(state.doc(&node)?)))
-        .await
+    engine.state_message(node_id).await
+}
+
+fn raw_request<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<(&'a str, Vec<u8>), String> {
+    let handle = request
+        .headers()
+        .get("x-repository-handle")
+        .and_then(|handle| handle.to_str().ok())
+        .ok_or("Missing repository handle")?;
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        // Android's webview cannot send raw bodies.
+        tauri::ipc::InvokeBody::Json(Value::Array(bytes)) => bytes
+            .iter()
+            .map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+            .collect::<Option<_>>()
+            .ok_or("Invalid bytes")?,
+        _ => return Err("Expected raw bytes".into()),
+    };
+    Ok((handle, bytes))
+}
+
+/// Stores the raw request body as media of the repository named in `x-repository-handle`, durable
+/// on return, and returns its hash.
+#[tauri::command]
+pub async fn repository_store_media(
+    app: AppHandle,
+    manager: tauri::State<'_, RepositoryManager>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, String> {
+    let (handle, bytes) = raw_request(&request)?;
+    // Android stages a large file in chunks first and sends an empty body.
+    let transfer_id = (request.headers().get("x-transfer-id")).and_then(|id| id.to_str().ok());
+    let (engine, hash) = manager.store_media(handle, transfer_id, bytes).await?;
+    let _ = app.emit("repository-status", engine.status().await);
+    Ok(hash)
+}
+
+/// Turns every canvas from before version 1 into a version 1 canvas, on the remote too. Ends without
+/// an error when it was cancelled; progress and what is left are in the status.
+#[tauri::command]
+pub async fn repository_convert_library(
+    app: AppHandle,
+    manager: tauri::State<'_, RepositoryManager>,
+    handle: String,
+    retry: bool,
+) -> Result<(), String> {
+    let engine = manager.engine(&handle).await?;
+    engine.convert_library(&app, retry).await
+}
+
+#[tauri::command]
+pub async fn repository_cancel_conversion(
+    manager: tauri::State<'_, RepositoryManager>,
+    handle: String,
+) -> Result<(), String> {
+    manager.engine(&handle).await?.cancel_conversion();
+    Ok(())
+}
+
+/// Turns the raw request body, a canvas from before version 1, into a version 1 canvas. The media it
+/// had inside is durable on return.
+#[tauri::command]
+pub async fn repository_convert_canvas(
+    manager: tauri::State<'_, RepositoryManager>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let (handle, bytes) = raw_request(&request)?;
+    let engine = manager.engine(handle).await?;
+    Ok(tauri::ipc::Response::new(
+        engine.convert_canvas(bytes).await?,
+    ))
+}
+
+/// The media's bytes, empty when this device does not have it.
+#[tauri::command]
+pub async fn repository_load_media(
+    manager: tauri::State<'_, RepositoryManager>,
+    handle: String,
+    hash: String,
+) -> Result<tauri::ipc::Response, String> {
+    let engine = manager.engine(&handle).await?;
+    Ok(tauri::ipc::Response::new(engine.load_media(hash).await?))
 }
 
 pub(crate) async fn repository_identity(app: &AppHandle, handle: &str) -> Result<String, String> {

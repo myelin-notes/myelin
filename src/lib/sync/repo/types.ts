@@ -40,6 +40,12 @@ export interface RenameReferencesResult {
   linkCount: number;
 }
 
+export interface FlagListing {
+  flags: NoteFlag[];
+  /** Names of notes that could not be read, so their flags are unknown. */
+  unreadNotes: string[];
+}
+
 export type FileImportSource =
   | { kind: 'path'; path: string }
   | { kind: 'scoped'; folderId: string; path: string };

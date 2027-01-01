@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CoreCanvasStore } from './canvas-core/store';
 import type { DrawableElement } from './elements/drawable-element';
-import { StrokeElement } from './elements/stroke-element';
+import type { InkElement } from './elements/ink-element';
 import {
   InkTileCache,
   type InkTileFrame,
   MIN_TILED_STROKES,
 } from './ink-tile-cache';
+import { testStore } from './test/canvas-document';
 
 const TILE = 512;
 const CANVAS_WIDTH = 1024;
@@ -48,21 +50,32 @@ class FakeCanvas {
   }
 }
 
-function strokeAt(x: number, y: number, uuid = `${x},${y}`): StrokeElement {
-  const stroke = new StrokeElement(
-    uuid,
-    [x, y, 0.5, x + 2, y, 0.5, x + 4, y + 1, 0.5],
-    false,
-    { color: '#ff0000', size: 2 },
-  );
-  stroke.updateBounds();
-  return stroke;
+const STYLE = {
+  color: '#ff0000',
+  size: 2,
+  stabilization: 0,
+  pressure: false,
+  dashed: false,
+};
+
+let store: CoreCanvasStore;
+
+function strokeAt(x: number, y: number): InkElement {
+  const pen = store.startStroke(STYLE);
+  for (const [dx, dy] of [
+    [0, 0],
+    [2, 0],
+    [4, 1],
+  ]) {
+    pen.add({ x: x + dx, y: y + dy }, 0.5, 1);
+  }
+  return pen.finish() as InkElement;
 }
 
 // Enough far-away ink to turn tiling on without landing in any tile these tests look at.
-function withFiller(...strokes: StrokeElement[]): DrawableElement[] {
+function withFiller(...strokes: InkElement[]): DrawableElement[] {
   const filler = Array.from({ length: MIN_TILED_STROKES }, (_, i) =>
-    strokeAt(1e7 + i, 1e7, `filler-${i}`),
+    strokeAt(1e5 + i, 1e5),
   );
   return [...filler, ...strokes];
 }
@@ -73,6 +86,7 @@ describe('InkTileCache', () => {
 
   beforeEach(() => {
     created = [];
+    store = testStore().store;
     vi.stubGlobal('document', {
       createElement: () => {
         const canvas = new FakeCanvas();
@@ -234,41 +248,18 @@ describe('InkTileCache', () => {
       expectPainted(tileAt(0, 0), [neighbour.paintPath]);
     });
 
-    it('when its points are replaced', () => {
+    it('when part of it is erased', () => {
       const stroke = strokeAt(10, 10);
       const elements = withFiller(stroke);
       settled(elements);
       const before = stroke.paintPath;
 
-      stroke.replacePoints([10, 10, 0.5, 40, 10, 0.5, 80, 20, 0.5]);
+      store.erase({ x: 14, y: 11 }, 1, true);
+      expect(store.elements).toContain(stroke);
       settled(elements);
 
       expectPainted(tileAt(0, 0), [stroke.paintPath]);
       expect(stroke.paintPath).not.toBe(before);
-    });
-
-    it('when its anchor moves with no signal at all', () => {
-      const stroke = strokeAt(0, 0);
-      stroke.setPageAnchor({
-        kind: 'pdf',
-        frameId: 'pdf',
-        page: 0,
-        x: 0,
-        y: 0,
-        scaleX: 1,
-        scaleY: 1,
-      });
-      let origin = { x: 10, y: 10 };
-      stroke.anchorOrigin = () => origin;
-      const elements = withFiller(stroke);
-      settled(elements);
-      expect(tileAt(0, 0)?.fills).toContain(stroke.paintPath);
-
-      origin = { x: 300, y: 10 };
-      settled(elements);
-
-      expect(tileAt(0, 0)).toBeUndefined();
-      expect(tileAt(TILE, 0)?.fills).toContain(stroke.paintPath);
     });
 
     it('in the new order when strokes swap, and without a removed one', () => {
@@ -316,37 +307,34 @@ describe('InkTileCache', () => {
 
   it('keeps live ink out of the tiles until the pen lifts', () => {
     const under = strokeAt(10, 10);
-    const live = new StrokeElement('live', [], false, {
-      color: '#0000ff',
-      size: 2,
-    });
-    const elements = withFiller(under, live);
-    live.addPoint(12, 10, 0.5);
-    live.addPoint(14, 10, 0.5);
-    live.addPoint(16, 11, 0.5);
+    const filler = withFiller(under);
+    const pen = store.startStroke(STYLE);
+    for (const x of [12, 14, 16]) {
+      pen.add({ x, y: 10 }, 0.5, 1);
+    }
+    const drawing = [...filler, store.elements.at(-1) as InkElement];
 
-    const during = settled(elements);
+    const during = settled(drawing);
     const tile = tileAt(0, 0)!;
     const clears = tile.clears;
-    expect(during.end).toBe(elements.length - 1);
+    expect(during.end).toBe(filler.length);
     expectPainted(tile, [under.paintPath]);
 
-    live.addPoint(18, 11, 0.5);
-    settled(elements);
+    pen.add({ x: 18, y: 11 }, 0.5, 1);
+    settled(drawing);
     expect(tile.clears).toBe(clears);
 
-    live.updateBounds();
-    live.commit();
-    const after = settled(elements);
-    expect(after.end).toBe(elements.length);
-    expectPainted(tileAt(0, 0), [under.paintPath, live.paintPath]);
+    const lifted = pen.finish() as InkElement;
+    const drawn = [...filler, lifted];
+    expect(settled(drawn).end).toBe(drawn.length);
+    expectPainted(tileAt(0, 0), [under.paintPath, lifted.paintPath]);
   });
 
   it('tiles only the longest stroke run, so z-order with other elements holds', () => {
     const shape = { type: 99 } as unknown as DrawableElement;
-    const lower = strokeAt(10, 10, 'lower');
+    const lower = strokeAt(10, 10);
     const filler = withFiller();
-    const upper = strokeAt(10, 10, 'upper');
+    const upper = strokeAt(10, 10);
 
     const result = settled([lower, shape, ...filler, shape, upper]);
 

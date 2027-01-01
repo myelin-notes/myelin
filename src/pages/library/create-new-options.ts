@@ -6,6 +6,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { useMessages } from '@myelin/editor/i18n';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import { useTemplates } from '@/lib/note/use-templates';
 import { type FileType, useRepositoryStatus, type VFSNodeId } from '@/lib/sync';
 import { useExplorerSetupState } from './explorer/use-explorer-setup-state';
@@ -47,7 +48,7 @@ export function useCreateNewOptions({
   const newCanvas = (templateId?: VFSNodeId | null) =>
     onNewFile?.(
       strings.library.createNew.untitledCanvas,
-      'mcanvas',
+      NOTE_FILE_TYPE,
       templateId,
     );
 

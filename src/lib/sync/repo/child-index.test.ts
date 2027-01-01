@@ -17,13 +17,7 @@ function seedFolderWithFile(): {
   const manifest = createEmptyManifest();
   const now = 1;
   manifest.nodes.folder = createFolderNode('folder', 'Folder', null, now);
-  manifest.nodes.file = createFileNode(
-    'file',
-    'Note',
-    'mcanvas',
-    'folder',
-    now,
-  );
+  manifest.nodes.file = createFileNode('file', 'Note', 'myelin', 'folder', now);
   return { manifest, folderId: 'folder', fileId: 'file' };
 }
 
@@ -60,18 +54,18 @@ describe('child index', () => {
 
   it('ignores a node whose parent is missing or is not a folder', () => {
     const manifest = createEmptyManifest();
-    manifest.nodes.file = createFileNode('file', 'Note', 'mcanvas', null, 1);
+    manifest.nodes.file = createFileNode('file', 'Note', 'myelin', null, 1);
     manifest.nodes.orphan = createFileNode(
       'orphan',
       'Orphan',
-      'mcanvas',
+      'myelin',
       'gone',
       1,
     );
     manifest.nodes.nested = createFileNode(
       'nested',
       'Nested',
-      'mcanvas',
+      'myelin',
       'file',
       1,
     );

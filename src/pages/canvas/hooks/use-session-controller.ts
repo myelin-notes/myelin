@@ -8,7 +8,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { DrawableCanvas } from '@myelin/editor/drawable-canvas';
-import { hasAudioRecordingsForOwner } from '@myelin/editor/elements/audio/recording';
 import type { CanvasUiServices } from '@myelin/editor/elements/canvas-element-context';
 import { ensureCodeOutputCard } from '@myelin/editor/elements/code-output/bridge';
 import { PageFrameElement } from '@myelin/editor/elements/page-frame-element';
@@ -22,10 +21,10 @@ import { schema as pageFrameSchema } from '@myelin/editor/page-frame/pm/schema';
 import { settleThumbnail } from '@myelin/editor/thumbnails';
 import type { ITool } from '@myelin/editor/tools/tool';
 import { UserPrefs } from '@myelin/editor/user-prefs';
-import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import { Logger } from '@myelin/shared/logger';
+import { warnUnreadableNotes } from '@/components/unreadable-notes-toast';
 import {
-  preserveCanvasSession,
+  releaseCanvasSession,
   takePreservedCanvasSession,
 } from '@/lib/audio-recording-lifecycle';
 import type { NoteBacklink, NoteSession, VFSNodeId } from '@/lib/sync';
@@ -69,7 +68,6 @@ const logger = new Logger('CanvasSessionController');
 
 export interface CanvasSessionSnapshot {
   noteSession: NoteSession | null;
-  ydoc: YDocManager | null;
   fileName: string;
   status: NoteSessionStatus | null;
   error: Error | null;
@@ -78,7 +76,6 @@ export interface CanvasSessionSnapshot {
 
 const EMPTY_SNAPSHOT: CanvasSessionSnapshot = {
   noteSession: null,
-  ydoc: null,
   fileName: '',
   status: null,
   error: null,
@@ -189,7 +186,7 @@ export class CanvasSessionController {
       const frameNameCache: PageFrameNameCache = new Map();
       drawableCanvas = new DrawableCanvas(
         canvas,
-        session.ydoc,
+        session.document,
         this.canvasToolsRef.current,
         async (title) =>
           resolveNoteLinkRefByTitle(this.repository, title, frameNameCache),
@@ -300,16 +297,11 @@ export class CanvasSessionController {
         activeSession.noteSession.id,
       );
 
-      if (
-        !activeSession.noteSession.documentReplaced &&
-        hasAudioRecordingsForOwner(this.recordingOwnerId)
-      ) {
-        preserveCanvasSession(this.recordingOwnerId, activeSession.noteSession);
-        return;
-      }
-
       try {
-        await activeSession.noteSession.close();
+        await releaseCanvasSession(
+          this.recordingOwnerId,
+          activeSession.noteSession,
+        );
       } catch (error) {
         logger.error('Failed to close canvas session', error, {
           id: activeSession.noteSession.id,
@@ -400,7 +392,6 @@ export class CanvasSessionController {
 
     this.updateSnapshot({
       noteSession,
-      ydoc: noteSession.ydoc,
       fileName: options.fileName,
       error: null,
       ready: true,
@@ -435,7 +426,7 @@ export class CanvasSessionController {
     }
 
     try {
-      await noteSession.close();
+      await releaseCanvasSession(this.recordingOwnerId, noteSession);
     } catch (error) {
       logger.error('Failed to close abandoned canvas session', error, {
         id: noteSession.id,
@@ -548,10 +539,12 @@ export function useCanvasSessionController({
             backlinks,
           );
         } catch (error) {
-          logger.error('Failed to rename page-frame references', error, {
-            ownerNoteId,
-            pageFrameId,
-          });
+          if (!warnUnreadableNotes(error)) {
+            logger.error('Failed to rename page-frame references', error, {
+              ownerNoteId,
+              pageFrameId,
+            });
+          }
         }
       }
     } finally {

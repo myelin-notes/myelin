@@ -1,32 +1,32 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as Y from 'yjs';
-import { persistTryCanvas } from './try-canvas-storage';
+import { ElementType } from '@myelin/editor/elements/element-type';
+import { openTryCanvas, type TryCanvas } from './try-canvas-storage';
 
-function addElement(doc: Y.Doc, uuid: string): void {
-  const element = new Y.Map<unknown>();
-  element.set('uuid', uuid);
-  doc.getArray<Y.Map<unknown>>('elements').push([element]);
+vi.mock('@myelin/editor/elements/latex/measure', () => ({
+  loadFormulaFonts: async () => {},
+  measureFormula: () => ({ width: 10, height: 10, top: 0 }),
+}));
+vi.mock('@myelin/editor/canvas-core', async (load) => ({
+  ...(await load<object>()),
+  // The test setup has loaded it; Node can't fetch it by URL.
+  loadCanvasCore: async () => {},
+}));
+
+function addText({ document }: TryCanvas, text: string): void {
+  document.add(ElementType.TEXT, crypto.randomUUID(), {
+    offsetX: 0,
+    offsetY: 0,
+    scaleX: 1,
+    scaleY: 1,
+    text,
+  });
 }
 
-function elementUuids(doc: Y.Doc): string[] {
-  return doc
-    .getArray<Y.Map<unknown>>('elements')
-    .toArray()
-    .map((element) => element.get('uuid') as string)
-    .sort();
-}
+const texts = ({ document }: TryCanvas) =>
+  document.elements.map((element) => element.get('text')).sort();
 
-// Opens the canvas as a fresh page load would, once the saved state is in.
-async function reload(expectedUuids: string[]): Promise<Y.Doc> {
-  const doc = new Y.Doc();
-  const stop = persistTryCanvas(doc);
-  await vi.waitFor(() => expect(elementUuids(doc)).toEqual(expectedUuids));
-  stop();
-  return doc;
-}
-
-describe('persistTryCanvas', () => {
+describe('openTryCanvas', () => {
   beforeEach(() => {
     vi.stubGlobal('indexedDB', new IDBFactory());
   });
@@ -35,56 +35,45 @@ describe('persistTryCanvas', () => {
     vi.unstubAllGlobals();
   });
 
-  it('restores elements and page text after a reload', async () => {
-    const doc = new Y.Doc();
-    const stop = persistTryCanvas(doc);
-    addElement(doc, 'a');
-    doc.getXmlFragment('pf-a').insert(0, [new Y.XmlText('hello')]);
-    stop();
+  it('restores the canvas and its media after a reload', async () => {
+    const first = await openTryCanvas();
+    addText(first, 'hello');
+    const bytes = new Uint8Array([1, 2, 3]);
+    const digest = first.document.media.put(bytes);
+    addText(first, 'with media');
+    first.close();
 
-    const reloaded = await reload(['a']);
-    expect(reloaded.getXmlFragment('pf-a').toString()).toBe('hello');
+    const second = await openTryCanvas();
+    expect(texts(second)).toEqual(['hello', 'with media']);
+    expect(await second.document.media.load(digest)).toEqual(bytes);
+    second.close();
   });
 
-  it('keeps edits made while the saved canvas is still loading', async () => {
-    const first = new Y.Doc();
-    const stopFirst = persistTryCanvas(first);
-    addElement(first, 'old');
-    stopFirst();
-
-    const second = new Y.Doc();
-    const stopSecond = persistTryCanvas(second);
-    addElement(second, 'early');
-    await vi.waitFor(() =>
-      expect(elementUuids(second)).toEqual(['early', 'old']),
-    );
-    stopSecond();
-
-    await reload(['early', 'old']);
-  });
-
-  it('shares edits between open tabs and keeps both after a reload', async () => {
-    const seed = new Y.Doc();
-    const stopSeed = persistTryCanvas(seed);
-    addElement(seed, 'seed');
-    stopSeed();
-
-    const tabA = new Y.Doc();
-    const tabB = new Y.Doc();
-    const stopA = persistTryCanvas(tabA);
-    const stopB = persistTryCanvas(tabB);
+  it('shares edits between new tabs and keeps both after a reload', async () => {
+    const [a, b] = await Promise.all([openTryCanvas(), openTryCanvas()]);
+    addText(a, 'from a');
+    addText(b, 'from b');
     await vi.waitFor(() => {
-      expect(elementUuids(tabA)).toEqual(['seed']);
-      expect(elementUuids(tabB)).toEqual(['seed']);
+      expect(texts(a)).toEqual(['from a', 'from b']);
+      expect(texts(b)).toEqual(['from a', 'from b']);
     });
-    addElement(tabA, 'from-a');
-    addElement(tabB, 'from-b');
-    await vi.waitFor(() =>
-      expect(elementUuids(tabB)).toEqual(['from-a', 'from-b', 'seed']),
-    );
-    stopA();
-    stopB();
+    a.close();
+    b.close();
 
-    await reload(['from-a', 'from-b', 'seed']);
+    const reloaded = await openTryCanvas();
+    expect(texts(reloaded)).toEqual(['from a', 'from b']);
+    reloaded.close();
+  });
+
+  it('still opens a canvas when the browser blocks storage', async () => {
+    vi.stubGlobal('indexedDB', {
+      open: () => {
+        throw new Error('blocked');
+      },
+    });
+    const canvas = await openTryCanvas();
+    addText(canvas, 'unsaved');
+    expect(texts(canvas)).toEqual(['unsaved']);
+    canvas.close();
   });
 });

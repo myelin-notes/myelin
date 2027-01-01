@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { resolveFlagType } from '@myelin/editor/elements/flag-element';
 import { useLocale, useMessages } from '@myelin/editor/i18n';
 import { formatNumber } from '@myelin/editor/i18n/format';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import type { FlagType } from '@myelin/editor/sync/repo/types';
 import { cn } from '@myelin/editor/utils';
 import { Logger } from '@myelin/shared/logger';
@@ -36,6 +37,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { warnUnreadableNotes } from '@/components/unreadable-notes-toast';
 import { openNote } from '@/lib/note/navigation';
 import { useRepository, useRepositoryStatus } from '@/lib/sync';
 import { isTemplatesRoot } from '@/lib/sync/repo/shared';
@@ -82,6 +84,7 @@ export function FlagsPage() {
   const tabController = useTabController();
   const filter = useFlagsFilter();
   const [flags, setFlags] = useState<NoteFlag[] | null>(null);
+  const [unreadNotes, setUnreadNotes] = useState<string[]>([]);
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const flagTypes = useFlagTypeActions(() => setReloadKey((key) => key + 1));
@@ -99,7 +102,8 @@ export function FlagsPage() {
     repository.listFlags().then(
       (next) => {
         if (!cancelled) {
-          setFlags(next);
+          setFlags(next.flags);
+          setUnreadNotes(next.unreadNotes);
           setFailed(false);
         }
       },
@@ -194,10 +198,12 @@ export function FlagsPage() {
         setReloadKey((key) => key + 1);
       },
       (error) => {
-        logger.error('Failed to edit flags', error, { action: edit.action });
-        toast.error(labels.editFailed, {
-          description: errorDescription(error),
-        });
+        if (!warnUnreadableNotes(error)) {
+          logger.error('Failed to edit flags', error, { action: edit.action });
+          toast.error(labels.editFailed, {
+            description: errorDescription(error),
+          });
+        }
         setReloadKey((key) => key + 1);
       },
     );
@@ -260,7 +266,11 @@ export function FlagsPage() {
                   onOpen={() =>
                     openNote(
                       tabController,
-                      { fileType: 'mcanvas', id: flag.noteId, flagId: flag.id },
+                      {
+                        fileType: NOTE_FILE_TYPE,
+                        id: flag.noteId,
+                        flagId: flag.id,
+                      },
                       flag.note.name,
                     )
                   }
@@ -508,6 +518,11 @@ export function FlagsPage() {
             {failed && (
               <p className="m-0 px-2 text-destructive text-sm">
                 {labels.loadFailed}
+              </p>
+            )}
+            {!failed && unreadNotes.length > 0 && (
+              <p className="wrap-anywhere m-0 px-2 text-destructive text-sm">
+                {labels.unreadNotes(unreadNotes.join(', '))}
               </p>
             )}
             {!failed && flags?.length === 0 && (

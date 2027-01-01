@@ -1,20 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  prosemirrorToYXmlFragment,
-  yXmlFragmentToProseMirrorRootNode,
-} from 'y-prosemirror';
-import * as Y from 'yjs';
-import {
-  getCanvasStyleOverride,
-  setCanvasStyle,
-} from '@myelin/editor/canvas-style';
 import { ElementType } from '@myelin/editor/elements/element-type';
+import { PageFrameElement } from '@myelin/editor/elements/page-frame-element';
 import {
   docFromJson,
   docFromText,
 } from '@myelin/editor/elements/text/rich-text';
+import { rewritePage } from '@myelin/editor/page-frame/markdown/import';
 import { schema } from '@myelin/editor/page-frame/pm/schema';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { buildCanvas, withSavedCanvas } from '@/lib/sync/open-canvas';
 import { noteJson } from '@/pages/library/export/workspace-json';
 import { importTemplateFile } from '@/pages/library/import/template';
 import { TestRepository } from '@/test/test-repository';
@@ -34,18 +27,44 @@ async function createStyledCanvas(
   repository: TestRepository,
   name: string,
 ): Promise<string> {
-  const ydoc = new YDocManager();
-  setCanvasStyle(ydoc.doc, { pattern: 'dots', patternColor: '#112233' });
-  return repository.createFile(name, 'mcanvas', null, ydoc.encodeState());
+  const bytes = await buildCanvas(repository, (document) => {
+    document.canvasStyle.set({ pattern: 'dots', patternColor: '#112233' });
+  });
+  return repository.createFile(name, 'myelin', null, bytes);
 }
 
-async function styleOf(repository: TestRepository, id: string) {
-  const doc = new Y.Doc();
-  Y.applyUpdate(doc, (await repository.readFileBytes(id))!);
-  return getCanvasStyleOverride(doc);
-}
+const styleOf = (repository: TestRepository, id: string) =>
+  withSavedCanvas(repository, id, ({ document }) => document.canvasStyle.own);
 
 describe('templates', () => {
+  it('converts a template from before version 1 when a note is made from it', async () => {
+    const repository = new TestRepository('repositories/old-template');
+    const converted = await buildCanvas(repository, (document) => {
+      document.canvasStyle.set({ pattern: 'dots', patternColor: '#112233' });
+    });
+    // The test repository reads every canvas, so only the type says that this one is old.
+    const old = await buildCanvas(repository, () => {});
+    const templateId = await repository.createFile(
+      'Old',
+      'mcanvas',
+      await repository.ensureTemplatesRoot(),
+      old,
+    );
+    const convert = vi
+      .spyOn(repository, 'convertLegacyCanvas')
+      .mockResolvedValue(converted);
+
+    const id = await createCanvasFromTemplate(
+      repository,
+      'New',
+      null,
+      templateId,
+    );
+
+    expect(convert).toHaveBeenCalledWith(old);
+    expect((await styleOf(repository, id))?.patternColor).toBe('#112233');
+  });
+
   it('keeps templates out of listings, recents and search, and copies the canvas style into new canvases', async () => {
     const repository = new TestRepository('repositories/templates');
     const canvasId = await createStyledCanvas(repository, 'Weekly review');
@@ -110,27 +129,33 @@ describe('templates', () => {
 describe('fillTemplateFields', () => {
   it('fills tokens in text boxes and page frames with the final name, keeping formatting and the template intact', async () => {
     const repository = new TestRepository('repositories/template-fields');
-    const ydoc = new YDocManager();
-    ydoc.createElementMap(ElementType.TEXT, 'text-1', {
-      text: '{title} – {weekday} ({folder})',
-      richText: docFromText('{title} – {weekday}').toJSON(),
-    });
-    ydoc.createElementMap(ElementType.PAGE_FRAME, 'frame-1', {});
     const page = schema.node('doc', null, [
       schema.node('heading', { level: 1 }, [
         schema.text('{title}', [schema.marks.bold.create()]),
       ]),
       schema.node('paragraph', null, [schema.text('Price: {cost}')]),
     ]);
-    ydoc.transact(() =>
-      prosemirrorToYXmlFragment(page, ydoc.getXmlFragment('frame-1')),
-    );
+    const textId = crypto.randomUUID();
+    const pageId = crypto.randomUUID();
+    const bytes = await buildCanvas(repository, (document) => {
+      const text = '{title} – {weekday} ({folder})';
+      document.add(ElementType.TEXT, textId, {
+        text,
+        richText: docFromText(text).toJSON(),
+      });
+      document.add(
+        ElementType.PAGE_FRAME,
+        pageId,
+        new PageFrameElement(pageId).initialFields(),
+      );
+      rewritePage(document, pageId, page);
+    });
     const rootId = await repository.ensureTemplatesRoot();
     const templateId = await repository.createFile(
       'Meeting',
-      'mcanvas',
+      'myelin',
       rootId,
-      ydoc.encodeState(),
+      bytes,
     );
 
     const folderId = await repository.createFolder('{title} Work', null);
@@ -150,23 +175,18 @@ describe('fillTemplateFields', () => {
     // Inside the templates folder tokens must survive.
     await fillTemplateFields(repository, templateId, 'en-US');
 
-    const read = async (id: string) => {
-      const doc = YDocManager.fromUpdate(
-        (await repository.loadDocument(id)).update!,
-      );
-      const text = doc.elements.get(0);
-      return {
-        text: text.get('text'),
-        richText: docFromJson(text.get('richText'), '').textContent,
-        page: yXmlFragmentToProseMirrorRootNode(
-          doc.getXmlFragment('frame-1'),
-          schema,
-        ),
-      };
-    };
+    const read = (id: string) =>
+      withSavedCanvas(repository, id, ({ document }) => {
+        const text = document.record(textId)!;
+        return {
+          text: text.get('text'),
+          richText: docFromJson(text.get('richText'), '').textContent,
+          page: document.page(pageId).doc,
+        };
+      });
     const created = await read(createdId);
     expect(created.text).toBe('Standup $& notes – Friday ({title} Work)');
-    expect(created.richText).toBe('Standup $& notes – Friday');
+    expect(created.richText).toBe('Standup $& notes – Friday ({title} Work)');
     expect(created.page.child(0).textContent).toBe('Standup $& notes');
     expect(created.page.child(0).firstChild!.marks[0].type.name).toBe('bold');
     expect(created.page.child(1).textContent).toBe('Price: {cost}');

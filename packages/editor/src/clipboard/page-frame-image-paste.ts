@@ -1,7 +1,6 @@
 import type { DrawableCanvas } from '../drawable-canvas';
 import { PageFrameElement } from '../elements/page-frame-element';
 import type { PageFramePasteTarget } from '../page-frame/anchoring';
-import { encodeAnchorPosition } from '../page-frame/pm/anchoring';
 
 export function handlePageFrameImagePaste(
   event: ClipboardEvent,
@@ -25,17 +24,7 @@ export function handlePageFrameImagePaste(
   if (!files.length) {
     return false;
   }
-  const { state } = view;
-  const pos = state.selection.from;
-  const resolved = state.doc.resolve(pos);
-  const target: PageFramePasteTarget = {
-    frameId: frame.uuid,
-    position: encodeAnchorPosition(state, pos),
-    blockPosition: encodeAnchorPosition(
-      state,
-      resolved.depth > 0 ? resolved.before(1) : pos,
-    ),
-  };
+  const target = canvas.anchoring.pasteTarget(frame, view.state.selection.from);
   event.preventDefault();
   event.stopPropagation();
   paste(files, target);

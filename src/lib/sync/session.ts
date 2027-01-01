@@ -1,40 +1,37 @@
-import { mergeUpdates } from 'yjs';
-import { summarizeYDocManager } from '@myelin/editor/note/state-summary';
+import type { CanvasDocument } from '@myelin/editor/canvas-core';
 import {
   noopTransport,
   type Transport,
 } from '@myelin/editor/sync/live/transport';
+import { NOTE_FILE_TYPE } from '@myelin/editor/sync/repo/file-types';
 import type { NoteSessionStatus, VFSNodeId } from '@myelin/editor/sync/types';
-import {
-  FRAGMENT_SWEEP_ORIGIN,
-  PEER_ORIGIN,
-  REPOSITORY_SYNC_ORIGIN,
-  type SyncOrigin,
-  YDocManager,
-} from '@myelin/editor/ydoc-manager';
 import { Logger } from '@myelin/shared/logger';
+import { registerShutdownTask } from '@/lib/shutdown-tasks';
 import { createEphemeralPeerId, getOrCreatePeerId } from './identity';
 import { type PeerSnapshot, PeerState } from './live/peer-state';
 import {
   decodeMessage,
   encodeMessage,
+  type PeerControlMessage,
   type PeerMessageKind,
   type PeerMode,
-  type SyncMessage,
 } from './live/protocol';
 import type {
   NativeDocumentSnapshot,
   NativeDocumentTarget,
 } from './native-document-target';
+import { type OpenCanvas, openCanvas, prepareCanvasCore } from './open-canvas';
 
 const HEARTBEAT_INTERVAL_MS = 5_000;
 const PEER_TIMEOUT_MS = 15_000;
+const CLOSE_RETRY_MS = 10_000;
 const logger = new Logger('NoteSession');
 type HeartbeatTimer = number | NodeJS.Timeout;
 
 export class NoteSession {
   private closed = false;
   private closing: Promise<void> | null = null;
+  private closeRetry: HeartbeatTimer | undefined;
   private changeEpoch = 0;
   private flushedEpoch = 0;
   private transport: Transport = noopTransport;
@@ -54,7 +51,10 @@ export class NoteSession {
   // browser/Tauri runtime, so timers intentionally go through globalThis.
   private heartbeatTimer: HeartbeatTimer | null = null;
   private operationQueue: Promise<void> = Promise.resolve();
+  // The engine keeps an open note's media for undo, so no edit may reach it before this settles.
+  private readonly subscribed: Promise<void>;
   private status: NoteSessionStatus;
+  /** Taken from the document, but not known to be saved. */
   private nativeQueue: Uint8Array[] = [];
   private readonly nativeGeneration: string;
   private readonly nativeSessionId = createEphemeralPeerId();
@@ -62,10 +62,12 @@ export class NoteSession {
   private readonly replacementListeners = new Set<() => void>();
   private nativeSaving: Promise<void> | null = null;
   private unsubscribeNative: (() => Promise<void>) | null = null;
+  private readonly unsubscribeData: () => void;
+  private readonly unregisterShutdownTask: () => void;
 
   private constructor(
     public readonly id: VFSNodeId,
-    public readonly ydoc: YDocManager,
+    public readonly canvas: OpenCanvas,
     private readonly syncTarget: NativeDocumentTarget,
     initial: NativeDocumentSnapshot,
   ) {
@@ -82,43 +84,54 @@ export class NoteSession {
     };
     this.nativeGeneration = initial.generation;
 
-    this.ydoc.doc.on('update', (update: Uint8Array, origin: unknown) => {
+    this.document.onLocalEdit(() => {
       if (this.closed || this.replaced) {
         return;
       }
-
-      if (origin !== PEER_ORIGIN && origin !== REPOSITORY_SYNC_ORIGIN) {
-        this.nativeQueue.push(new Uint8Array(update));
-        void this.drainNative().catch((error) =>
-          this.setStatus({
-            lastError:
-              error instanceof Error ? error : new Error(String(error)),
-          }),
-        );
-      }
-
-      if (!isRemoteSyncOrigin(origin)) {
-        this.changeEpoch += 1;
-        for (const listener of this.localChangeListeners) {
-          listener();
-        }
+      this.changeEpoch += 1;
+      void this.drainNative().catch((error) =>
+        this.setStatus({
+          lastError: error instanceof Error ? error : new Error(String(error)),
+        }),
+      );
+      for (const listener of this.localChangeListeners) {
+        listener();
       }
     });
+    // Not only for this note's id: media can arrive alone, named by its hash.
+    this.unsubscribeData = this.syncTarget.subscribeData(() => {
+      void canvas.media.retryMissing().catch((error) => {
+        logger.error('Could not look for missing media', error);
+      });
+    });
+    this.subscribed = this.subscribeNative();
+    // An edit waits for its media to be stored, which a large file can still be doing at quit.
+    this.unregisterShutdownTask = registerShutdownTask(async () => {
+      await this.save();
+    });
+  }
+
+  get document(): CanvasDocument {
+    return this.canvas.document;
   }
 
   static async open(
     nodeId: VFSNodeId,
     syncTarget: NativeDocumentTarget,
   ): Promise<NoteSession> {
-    const initial = await syncTarget.loadDocument(nodeId);
-    const ydoc = initial.update
-      ? YDocManager.fromUpdate(initial.update)
-      : new YDocManager();
-    const session = new NoteSession(nodeId, ydoc, syncTarget, initial);
+    const [initial] = await Promise.all([
+      syncTarget.loadDocument(nodeId),
+      prepareCanvasCore(),
+    ]);
+    const canvas = openCanvas(syncTarget, initial.update);
+    const session = new NoteSession(nodeId, canvas, syncTarget, initial);
     // Two IPC round trips the loaded document doesn't need to render; queued so save() and
-    // close() still wait for them.
+    // close() still wait for them. The pull catches updates landed between the load and the subscription.
     void session
-      .enqueueOperation(() => session.subscribeNativeAndPull())
+      .enqueueOperation(async () => {
+        await session.subscribed;
+        await session.pullInternal();
+      })
       .catch((error) => {
         logger.error('Failed to subscribe note session', error, { nodeId });
       });
@@ -127,7 +140,7 @@ export class NoteSession {
       revision: initial.revision,
       updateByteLength: initial.update?.byteLength ?? 0,
       stateVectorByteLength: initial.stateVector.byteLength,
-      ...summarizeYDocManager(session.ydoc),
+      elementCount: canvas.document.order.length,
     });
     return session;
   }
@@ -138,8 +151,6 @@ export class NoteSession {
 
   private invalidateNativeDocument(): void {
     this.replaced = true;
-    this.nativeQueue = [];
-    this.flushedEpoch = this.changeEpoch;
     for (const listener of this.replacementListeners) {
       listener();
     }
@@ -233,20 +244,8 @@ export class NoteSession {
     this.setTransport(noopTransport);
   }
 
-  encodeStateVector(): Uint8Array {
-    return this.ydoc.encodeStateVector();
-  }
-
-  encodeUpdate(stateVector?: Uint8Array | null): Uint8Array {
-    return this.ydoc.encodeDiff(stateVector);
-  }
-
-  applyUpdate(update: Uint8Array, origin?: SyncOrigin): void {
-    this.ydoc.applyUpdate(update, origin);
-  }
-
-  async pull(): Promise<Uint8Array | null> {
-    return this.enqueueOperation(() => this.pullInternal());
+  async pull(): Promise<void> {
+    await this.enqueueOperation(() => this.pullInternal());
   }
 
   async save(): Promise<boolean> {
@@ -265,8 +264,7 @@ export class NoteSession {
     await this.closing;
   }
 
-  // The pull catches updates landed between the initial load and the subscription.
-  private async subscribeNativeAndPull(): Promise<void> {
+  private async subscribeNative(): Promise<void> {
     try {
       this.unsubscribeNative = await this.syncTarget.subscribeDocument(
         this.id,
@@ -282,10 +280,7 @@ export class NoteSession {
             return;
           }
           if (change.update) {
-            this.applyUpdate(
-              change.update,
-              change.origin === 'peer' ? PEER_ORIGIN : REPOSITORY_SYNC_ORIGIN,
-            );
+            this.document.applyRemote(change.update);
           }
         },
         this.nativeSessionId,
@@ -296,26 +291,17 @@ export class NoteSession {
       });
       throw error;
     }
-    await this.pullInternal();
   }
 
-  private async pullInternal(): Promise<Uint8Array | null> {
+  private async pullInternal(): Promise<void> {
     if (this.closed) {
-      return null;
+      return;
     }
 
-    let pulledUpdate: Uint8Array | null = null;
-    let pulledUpdateByteLength = 0;
-    logger.debug('Pulling note session updates', {
-      nodeId: this.id,
-      remoteRevision: this.status.remoteRevision,
-      localStateVectorByteLength: this.ydoc.encodeStateVector().byteLength,
-      ...summarizeYDocManager(this.ydoc),
-    });
     await this.runWithPhase('pulling', async () => {
       const result = await this.syncTarget.pullUpdates(
         this.id,
-        this.ydoc.encodeStateVector(),
+        this.document.core.stateVector(),
       );
 
       if (result.generation !== this.nativeGeneration) {
@@ -324,30 +310,35 @@ export class NoteSession {
       }
 
       if (result.update && result.update.byteLength > 0) {
-        this.ydoc.applyUpdate(result.update, REPOSITORY_SYNC_ORIGIN);
-        pulledUpdate = result.update;
-        pulledUpdateByteLength = result.update.byteLength;
+        this.document.applyRemote(result.update);
       }
 
       this.setStatus({ remoteRevision: result.revision });
+      logger.debug('Pulled note session updates', {
+        nodeId: this.id,
+        remoteRevision: result.revision,
+        updateByteLength: result.update?.byteLength ?? 0,
+      });
     });
-    logger.debug('Pulled note session updates', {
-      nodeId: this.id,
-      remoteRevision: this.status.remoteRevision,
-      pulledUpdateByteLength,
-      ...summarizeYDocManager(this.ydoc),
-    });
-    return pulledUpdate;
   }
 
   private async saveInternal(): Promise<boolean> {
-    if (this.closed || this.replaced) {
+    if (this.closed) {
+      return false;
+    }
+    if (this.replaced) {
+      await this.keepUnsaved();
       return false;
     }
 
+    this.document.settle();
     const targetChangeEpoch = this.changeEpoch;
-    this.ydoc.sweepOrphanPageFrameFragments();
     await this.runWithPhase('pushing', () => this.drainNative());
+    // Replaced while its edits waited, which ends the drain without saving them.
+    if (this.replaced) {
+      await this.keepUnsaved();
+      return false;
+    }
     await this.syncTarget.flushDocument(this.id);
     const changed = targetChangeEpoch !== this.flushedEpoch;
     this.flushedEpoch = Math.max(this.flushedEpoch, targetChangeEpoch);
@@ -356,16 +347,9 @@ export class NoteSession {
 
   private onTransportMessage = (data: Uint8Array) => {
     const message = decodeMessage(data);
-    if (!message) {
-      return;
+    if (message) {
+      this.updatePeerSnapshot(this.peerState.applyMessage(message, Date.now()));
     }
-
-    if (message.type === 'yjs-update') {
-      this.ydoc.applyUpdate(message.data, PEER_ORIGIN);
-      return;
-    }
-
-    this.updatePeerSnapshot(this.peerState.applyMessage(message, Date.now()));
   };
 
   private onTransportConnected = () => {
@@ -385,20 +369,37 @@ export class NoteSession {
       flushedEpoch: this.flushedEpoch,
       hasUnsyncedChanges: this.hasUnsyncedChanges(),
       remoteRevision: this.status.remoteRevision,
-      ...summarizeYDocManager(this.ydoc),
     });
 
     try {
       await this.saveInternal();
     } catch (error) {
       closeError = error;
+      if (this.nativeQueue.length > 0) {
+        // Stays open, and a shutdown task, until its queue is saved.
+        this.closing = null;
+        this.clearTransport();
+        globalThis.clearTimeout(this.closeRetry);
+        this.closeRetry = globalThis.setTimeout(() => {
+          void this.close().catch((retryError) => {
+            logger.error('Still could not save a closed note', retryError, {
+              nodeId: this.id,
+            });
+          });
+        }, CLOSE_RETRY_MS);
+        throw error;
+      }
     }
 
+    globalThis.clearTimeout(this.closeRetry);
     this.clearTransport();
     await this.unsubscribeNative?.();
     this.unsubscribeNative = null;
+    this.unsubscribeData();
+    this.unregisterShutdownTask();
     this.stopHeartbeat();
     this.closed = true;
+    this.document.close();
     this.setStatus({ phase: 'closed' });
     logger.info('Closed note session', {
       nodeId: this.id,
@@ -406,7 +407,6 @@ export class NoteSession {
       flushedEpoch: this.flushedEpoch,
       hadCloseError: closeError !== null,
       remoteRevision: this.status.remoteRevision,
-      ...summarizeYDocManager(this.ydoc),
     });
 
     if (closeError) {
@@ -445,38 +445,70 @@ export class NoteSession {
     if (this.nativeSaving) {
       return this.nativeSaving;
     }
-    const target = this.syncTarget;
-    this.nativeSaving = (async () => {
-      while (this.nativeQueue.length && !this.replaced) {
-        const count = this.nativeQueue.length;
-        const result = await target.persistDocumentUpdate(
+    if (!this.queueEdits()) {
+      return Promise.resolve();
+    }
+    this.nativeSaving = this.saveQueued();
+    return this.nativeSaving;
+  }
+
+  private async saveQueued(): Promise<void> {
+    try {
+      do {
+        await this.canvas.media.stored();
+        // A failed subscription must not keep edits from being saved.
+        await this.subscribed.catch(() => {});
+        if (this.replaced) {
+          return;
+        }
+        const result = await this.syncTarget.persistDocumentUpdate(
           this.id,
-          count === 1
-            ? this.nativeQueue[0]
-            : mergeUpdates(this.nativeQueue.slice(0, count)),
+          this.nativeQueue[0],
           this.nativeGeneration,
           this.nativeSessionId,
         );
-        this.nativeQueue.splice(0, count);
+        this.nativeQueue.shift();
         this.setStatus({
           remoteRevision: result.revision,
           lastError: null,
           lastSyncedAt: Date.now(),
         });
-      }
-    })().then(
-      () => {
-        this.nativeSaving = null;
-        if (this.nativeQueue.length) {
-          return this.drainNative();
-        }
-      },
-      (error) => {
-        this.nativeSaving = null;
-        throw error;
-      },
-    );
-    return this.nativeSaving;
+      } while (this.queueEdits());
+    } finally {
+      this.nativeSaving = null;
+    }
+  }
+
+  /** Edits to a note that has been replaced fit no other document, so they become a note of their own. */
+  private async keepUnsaved(): Promise<void> {
+    // Fails if the replacement came first. Whatever was saved before it has left the queue.
+    await this.nativeSaving?.catch(() => {});
+    this.document.settle();
+    if (this.takeEdits()) {
+      await this.canvas.media.stored();
+      const node = await this.syncTarget.getNode(this.id);
+      await this.syncTarget.createFile(
+        `${node?.name ?? 'Untitled'} (Recovered edits)`,
+        NOTE_FILE_TYPE,
+        node?.parentId ?? null,
+        this.document.encode(),
+      );
+      this.nativeQueue = [];
+    }
+    this.flushedEpoch = this.changeEpoch;
+  }
+
+  /** Takes what was edited since the last call and tells whether anything waits to be saved. */
+  private queueEdits(): boolean {
+    return !this.closed && !this.replaced && this.takeEdits();
+  }
+
+  private takeEdits(): boolean {
+    const update = this.document.takeStored();
+    if (update) {
+      this.nativeQueue.push(update);
+    }
+    return this.nativeQueue.length > 0;
   }
 
   private enqueueOperation<T>(operation: () => Promise<T>): Promise<T> {
@@ -515,7 +547,7 @@ export class NoteSession {
   }
 
   private sendMessage(
-    message: SyncMessage,
+    message: PeerControlMessage,
     transport: Transport = this.transport,
   ): void {
     if (!transport.connected) {
@@ -533,7 +565,6 @@ export class NoteSession {
   ): void {
     this.sendMessage(
       {
-        type: 'peer',
         peerId: this.localPeer.peerId,
         kind,
         mode: this.localPeer.mode,
@@ -563,12 +594,4 @@ export class NoteSession {
       listener(this.status);
     }
   }
-}
-
-function isRemoteSyncOrigin(origin: unknown): origin is SyncOrigin {
-  return (
-    origin === PEER_ORIGIN ||
-    origin === REPOSITORY_SYNC_ORIGIN ||
-    origin === FRAGMENT_SWEEP_ORIGIN
-  );
 }

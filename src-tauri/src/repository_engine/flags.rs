@@ -1,12 +1,14 @@
 use super::{
-    document,
+    document::{self, Canvas},
+    references,
     store::{file_name, FileWrite, Store},
     Changes, DocumentNotification,
 };
 use crate::repository_metadata::Node;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use myelin_core::doc as core;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use yrs::{Any, Array, Doc, Map, Out, ReadTxn, Transact};
 
@@ -22,7 +24,22 @@ pub enum FlagEdit {
     Rename { label: String },
 }
 
-fn apply(doc: &Doc, ids: &HashSet<String>, edit: &FlagEdit) -> usize {
+fn apply(canvas: &mut Canvas, ids: &HashSet<String>, edit: &FlagEdit) -> usize {
+    match canvas {
+        Canvas::Legacy(doc) => apply_legacy(doc, ids, edit),
+        Canvas::V1(doc) => {
+            let ids = ids.iter().filter_map(|id| id.parse().ok()).collect();
+            let edit = match edit {
+                FlagEdit::Remove => core::FlagEdit::Remove,
+                FlagEdit::SetType { flag_type_id } => core::FlagEdit::SetType(flag_type_id.clone()),
+                FlagEdit::Rename { label } => core::FlagEdit::Rename(label.clone()),
+            };
+            doc.edit_flags(&ids, &edit)
+        }
+    }
+}
+
+fn apply_legacy(doc: &Doc, ids: &HashSet<String>, edit: &FlagEdit) -> usize {
     let mut txn = doc.transact_mut();
     let Some(elements) = txn.get_array("elements") else {
         return 0;
@@ -64,16 +81,21 @@ pub(super) fn edit(
 ) -> Result<(Value, Changes), String> {
     let mut changes = Changes::default();
     let mut files = Vec::new();
+    let unreadable = references::unreadable(state, flag_ids.keys());
+    if !unreadable.is_empty() {
+        return Ok((json!({"unreadableNotes": unreadable}), changes));
+    }
     for (id, ids) in flag_ids {
         if !state.manifest.node(&id).is_some_and(Node::is_canvas) {
             continue;
         }
         let before = document::vector(state.doc(&id)?);
         state.transaction_active = true;
-        if apply(state.doc(&id)?, &ids, &edit) == 0 {
+        if apply(state.doc_mut(&id)?, &ids, &edit) == 0 {
             continue;
         }
         let (update, _) = document::diff(state.doc(&id)?, Some(&before))?;
+        let lineage = document::lineage(state.doc(&id)?);
         let generation = state
             .sync
             .document_generations
@@ -93,6 +115,7 @@ pub(super) fn edit(
             source_session: None,
             origin: "local".into(),
             generation,
+            lineage,
             replacement: false,
         });
     }

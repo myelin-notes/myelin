@@ -1,12 +1,12 @@
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import type * as Y from 'yjs';
+import type { CanvasDocument } from '../../canvas-core/document';
 import { getCanvasPalette } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
+import type { ElementRecord } from '../../element-record';
 import { I18nProvider } from '../../i18n';
 import type { TranscriptSegment } from '../../platform/types';
 import type { LivePeer, LivePeersSnapshot } from '../../sync/live/peers';
-import { ASYNC_RESULT_ORIGIN } from '../../ydoc-manager';
 import { AnchorableElement } from '../anchorable-element';
 import type { CanvasElementContext } from '../canvas-element-context';
 import type {
@@ -16,12 +16,25 @@ import type {
 import { ResizeHandles } from '../drawable-element';
 import { ElementType } from '../element-type';
 import { AudioPlayerView } from './player-view';
-import { discardAudioRecording } from './recording';
+import {
+  attachAudioRecording,
+  discardAudioRecording,
+  getAudioRecordingStatus,
+} from './recording';
 import { segmentsToText, toSegments } from './segments';
 import { decodeAudio, drawWaveform } from './waveform';
 
 export const AUDIO_NATURAL_WIDTH = 280;
 export const AUDIO_NATURAL_HEIGHT = 64;
+
+const RECORDED_FIELDS = [
+  'fileName',
+  'duration',
+  'mimeType',
+  'transcriptSegments',
+  'transcribingPeerId',
+  'audioData',
+];
 
 /** Stable fallback so renders without a live session don't churn props. */
 const NO_REMOTE_PEERS: readonly LivePeer[] = [];
@@ -53,6 +66,9 @@ export class AudioElement
   // prop and used by drawThumbnail.
   private _waveform: Float32Array | null = null;
   private _waveformForData: Uint8Array | null = null;
+
+  private _document: CanvasDocument | null = null;
+  private _unfollowRecording: (() => void) | null = null;
 
   private _root: HTMLDivElement | null = null;
   private _reactRoot: Root | null = null;
@@ -99,12 +115,34 @@ export class AudioElement
     this.setLivePeers(context.livePeers);
   }
 
+  public override bindDocument(document: CanvasDocument): void {
+    this._document = document;
+    const { state, isTranscribing } = getAudioRecordingStatus(this.uuid);
+    // A recording begun before this canvas writes to the record, not to this element.
+    if (state !== 'idle' || isTranscribing) {
+      this._unfollowRecording = attachAudioRecording(this.uuid, {
+        onStatusChange: () => this.syncFromRecord(RECORDED_FIELDS),
+      });
+    }
+  }
+
   public override disposeCanvas(): void {
-    this.discardRecording();
+    this._unfollowRecording?.();
+    // Also disposed when the canvas closes, and a recording carries on then.
+    if (!this._document?.order.includes(this.uuid)) {
+      this.discardRecording();
+    } else if (getAudioRecordingStatus(this.uuid).state !== 'idle') {
+      // Removed by another device while the canvas is closed, nothing could stop it.
+      this._document.onChange(({ removed }) => {
+        if (removed.includes(this.uuid)) {
+          this.discardRecording();
+        }
+      });
+    }
     super.disposeCanvas();
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     const props: Record<string, unknown> = {
       fileName: this._fileName,
       duration: this._duration,
@@ -119,9 +157,9 @@ export class AudioElement
     return props;
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       fileName: (v) => {
         this._fileName = typeof v === 'string' ? v : '';
       },
@@ -223,12 +261,7 @@ export class AudioElement
       return;
     }
     this._transcribingPeerId = this._localPeerId;
-    // Like the transcript itself, claim writes arrive outside any user edit
-    // and must not enter the undo stack.
-    this.syncToYMap(
-      { transcribingPeerId: this._localPeerId },
-      ASYNC_RESULT_ORIGIN,
-    );
+    this.writeFields({ transcribingPeerId: this._localPeerId });
     this.render();
   }
 
@@ -243,7 +276,7 @@ export class AudioElement
       return;
     }
     this._transcribingPeerId = '';
-    this.syncToYMap({ transcribingPeerId: '' }, ASYNC_RESULT_ORIGIN);
+    this.writeFields({ transcribingPeerId: '' });
     this.render();
   }
 
@@ -268,7 +301,7 @@ export class AudioElement
     this._duration = duration;
     this._mimeType = mimeType;
     this._segments = [];
-    this.syncToYMap({
+    this.writeFields({
       audioData: this._audioData,
       fileName,
       duration,
@@ -287,9 +320,7 @@ export class AudioElement
   /** Called by the player view once on-demand transcription completes. */
   public setTranscript(segments: TranscriptSegment[]): void {
     this._segments = segments;
-    // Lands seconds or minutes after the click that triggered it, so it must not be undoable or merge
-    // into the undo capture window of whatever the user is editing when it arrives.
-    this.syncToYMap({ transcriptSegments: segments }, ASYNC_RESULT_ORIGIN);
+    this.writeFields({ transcriptSegments: segments });
     this.render();
   }
 
@@ -396,6 +427,16 @@ export class AudioElement
     return root;
   }
 
+  public override setLocked(locked: boolean): void {
+    super.setLocked(locked);
+    this.render();
+  }
+
+  public override syncFromRecord(keys: Iterable<string>): void {
+    super.syncFromRecord(keys);
+    this.render();
+  }
+
   /** No-op until the React root is mounted lazily in syncDOM. */
   private render(): void {
     if (!this._reactRoot) {
@@ -419,6 +460,7 @@ export class AudioElement
             localPeerId={this._localPeerId}
             localMode={this._livePeers?.localMode ?? 'owner-device'}
             remotePeers={this._livePeers?.peers ?? NO_REMOTE_PEERS}
+            locked={this.locked}
             onRecorded={this._onRecorded}
             onTranscribed={this._onTranscribed}
             onTranscriptionClaimed={this._onTranscriptionClaimed}

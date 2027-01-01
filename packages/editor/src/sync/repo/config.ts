@@ -19,6 +19,18 @@ export type RepositoryConfig =
       credentialId: string;
     };
 
+export type UnconvertedReason =
+  | 'missing'
+  | 'damaged'
+  | 'newer'
+  | 'would-lose-content'
+  | 'failed'
+  // The app died while converting it; only a retry takes it again.
+  | 'crashed'
+  // These two can be said of a note that was converted.
+  | 'version'
+  | 'missing-media';
+
 export interface RepositoryRuntimeStatus {
   online: boolean;
   pendingRemoteWrites: number;
@@ -27,8 +39,14 @@ export interface RepositoryRuntimeStatus {
   lastError: Error | null;
   /** True while a sync has been running for over a second; quick checks never set it. */
   syncing: boolean;
-  /** Set while existing documents move to media storage. A `total` of 0 means still counting. */
-  mediaMigration: { completed: number; total: number } | null;
+  /** How many canvases from before version 1 a conversion would take. */
+  legacyNotes: number;
+  /** Set while the library is converted. A `total` of 0 means still preparing. */
+  conversion: { completed: number; total: number } | null;
+  /** Notes that conversion could not do completely, by id. */
+  unconvertedNotes: Readonly<Record<string, UnconvertedReason>>;
+  /** Why each note that a sync left out could not take part, by id. */
+  skippedNotes: Readonly<Record<string, string>>;
   /**
    * Incremented on every local repository mutation — including ones made outside the current view,
    * such as the tab bar creating a file for a new tab. Unlike `lastRemoteSyncAt`, this advances for

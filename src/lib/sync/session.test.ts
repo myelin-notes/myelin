@@ -1,99 +1,69 @@
-import { describe, expect, it, vi } from 'vitest';
-import * as Y from 'yjs';
-import { ElementType } from '@myelin/editor/elements/element-type';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  REPOSITORY_SYNC_ORIGIN,
-  YDocManager,
-} from '@myelin/editor/ydoc-manager';
-import type {
-  NativeDocumentSnapshot,
-  NativeDocumentTarget,
-  NativeDocumentWriteResult,
-} from './native-document-target';
+  closeWhenSaved,
+  registerShutdownTask,
+  runShutdownTasks,
+} from '@/lib/shutdown-tasks';
+import {
+  canvasWith,
+  nativeCanvasTarget,
+  writeFormula,
+} from '@/test/native-canvas-target';
 import { NoteSession } from './session';
 
-function createSyncTarget(doc = new Y.Doc()) {
-  const snapshot = (): NativeDocumentSnapshot => ({
-    update: Y.encodeStateAsUpdate(doc),
-    stateVector: Y.encodeStateVector(doc),
-    revision: 'test',
-    generation: 'original',
-  });
-  const persistDocumentUpdate = vi.fn(
-    async (
-      _id: string,
-      update: Uint8Array,
-    ): Promise<NativeDocumentWriteResult> => {
-      Y.applyUpdate(doc, update);
-      return {
-        ...snapshot(),
-        accepted: true,
-        changed: true,
-      };
-    },
-  );
-  const target = {
-    nativeRepositoryHandle: 'test',
-    loadDocument: async () => snapshot(),
-    pullUpdates: async () => snapshot(),
-    persistDocumentUpdate,
-    flushDocument: vi.fn(async () => {}),
-    subscribeDocument: async () => async () => {},
-  } satisfies NativeDocumentTarget;
-  return { doc, target };
-}
-
 describe('NoteSession', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('fires local change listeners for edits and ignores repository updates', async () => {
-    const native = createSyncTarget();
+    const native = nativeCanvasTarget();
     const session = await NoteSession.open('note', native.target);
     const listener = vi.fn();
     const unsubscribe = session.subscribeLocalChanges(listener);
-    session.ydoc.doc.getMap('test').set('value', 1);
-    const remoteDoc = new Y.Doc();
-    remoteDoc.getMap('remote').set('value', 2);
-    session.applyUpdate(
-      Y.encodeStateAsUpdate(remoteDoc),
-      REPOSITORY_SYNC_ORIGIN,
-    );
+    writeFormula(session.document, 'local');
+    session.document.applyRemote(await canvasWith('remote'));
     expect(listener).toHaveBeenCalledOnce();
     unsubscribe();
-    session.ydoc.doc.getMap('test').set('value', 3);
+    writeFormula(session.document, 'unheard');
     expect(listener).toHaveBeenCalledOnce();
     await session.close();
-    remoteDoc.destroy();
-    native.doc.destroy();
+  });
+
+  it('shows media that arrives alone, named by its own hash', async () => {
+    let stored: Uint8Array | null = null;
+    let announce!: (changed: readonly string[]) => void;
+    const session = await NoteSession.open('note', {
+      ...nativeCanvasTarget().target,
+      loadMedia: async () => stored,
+      subscribeData: (listener) => {
+        announce = listener;
+        return () => {};
+      },
+    });
+    const arrived = vi.fn();
+    expect(
+      await session.document.resolveMedia('blob:picture', arrived),
+    ).toBeNull();
+    stored = new Uint8Array([1, 2, 3]);
+    announce(['picture']);
+    await vi.waitFor(() => expect(arrived).toHaveBeenCalledOnce());
+    await session.close();
   });
 
   it('persists delete-only canvas edits and marks them saved after checkpointing', async () => {
-    const ydoc = new YDocManager();
-    ydoc.createElementMap(ElementType.PAGE_FRAME, 'frame', {
-      offsetX: 0,
-      offsetY: 0,
-      scaleX: 1,
-      scaleY: 1,
-      pageWidth: 100,
-      pageHeight: 100,
-    });
-    const native = createSyncTarget();
-    Y.applyUpdate(native.doc, ydoc.encodeState());
+    const native = nativeCanvasTarget(await canvasWith('x'));
     const session = await NoteSession.open('note', native.target);
-    session.ydoc.removeElementMap(session.ydoc.elements.get(0));
+    session.document.remove([...session.document.order]);
     expect(session.hasUnsyncedChanges()).toBe(true);
     expect(await session.save()).toBe(true);
-    const stored = YDocManager.fromUpdate(Y.encodeStateAsUpdate(native.doc));
-    expect(stored.elements.length).toBe(0);
+    expect(native.formulas()).toEqual([]);
     expect(session.hasUnsyncedChanges()).toBe(false);
     expect(native.target.flushDocument).toHaveBeenCalledWith('note');
     expect(await session.save()).toBe(false);
     await session.close();
-    stored.doc.destroy();
-    ydoc.doc.destroy();
-    native.doc.destroy();
   });
 
   it('waits for persistence before save and close checkpoint without sending edits twice', async () => {
-    const native = createSyncTarget();
+    const native = nativeCanvasTarget();
     const persist =
       native.target.persistDocumentUpdate.getMockImplementation()!;
     let resolve!: () => void;
@@ -116,17 +86,73 @@ describe('NoteSession', () => {
         saving();
       }
     });
-    session.ydoc.doc.getText('content').insert(0, 'queued');
+    writeFormula(session.document, 'queued');
     const save = session.save();
     const close = session.close();
     await started;
     expect(native.target.flushDocument).not.toHaveBeenCalled();
     resolve();
     await Promise.all([save, close]);
-    expect(native.doc.getText('content').toString()).toBe('queued');
+    expect(native.formulas()).toEqual(['queued']);
     expect(native.target.persistDocumentUpdate).toHaveBeenCalledOnce();
     expect(session.hasUnsyncedChanges()).toBe(false);
     expect(native.target.flushDocument).toHaveBeenCalledTimes(2);
-    native.doc.destroy();
+  });
+
+  it('saves an edit whose media is still being stored when the app quits', async () => {
+    const native = nativeCanvasTarget();
+    let stored!: () => void;
+    const storeMedia = () =>
+      new Promise<string>((done) => {
+        stored = () => done('');
+      });
+    const session = await NoteSession.open('note', {
+      ...native.target,
+      storeMedia,
+    });
+    session.canvas.media.put(new Uint8Array([1, 2, 3]));
+    writeFormula(session.document, 'with media');
+    const quitting = runShutdownTasks();
+    setTimeout(stored, 20);
+    await quitting;
+    expect(native.formulas()).toEqual(['with media']);
+    await session.close();
+  });
+
+  it('keeps the edits of a note that could not be saved on close, and saves them later', async () => {
+    vi.useFakeTimers();
+    const native = nativeCanvasTarget();
+    const persist = native.persist.getMockImplementation()!;
+    native.persist.mockRejectedValue(new Error('disk full'));
+    const session = await NoteSession.open('note', native.target);
+    writeFormula(session.document, 'kept');
+    await expect(session.close()).rejects.toThrow('disk full');
+    native.persist.mockImplementation(persist);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(native.formulas()).toEqual(['kept']);
+    expect(await runShutdownTasks()).toEqual([]);
+  });
+
+  it('keeps the window open when an edit made while quitting cannot be saved', async () => {
+    const native = nativeCanvasTarget();
+    const persist = native.persist.getMockImplementation()!;
+    native.persist.mockRejectedValue(new Error('disk full'));
+    const session = await NoteSession.open('note', native.target);
+    // As a recording does: it adds its element only once it has stopped.
+    const unregister = registerShutdownTask(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      writeFormula(session.document, 'recorded');
+    });
+    const destroy = vi.fn(async () => {});
+
+    expect(await closeWhenSaved(destroy)).toBe(false);
+    expect(destroy).not.toHaveBeenCalled();
+
+    unregister();
+    native.persist.mockImplementation(persist);
+    expect(await closeWhenSaved(destroy)).toBe(true);
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(native.formulas()).toContain('recorded');
+    await session.close();
   });
 });

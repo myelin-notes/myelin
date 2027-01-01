@@ -4,10 +4,10 @@ import {
   Rows3 as RowsIcon,
 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type * as Y from 'yjs';
 import { Logger } from '@myelin/shared/logger';
 import type { CanvasViewport } from '../../canvas-viewport';
 import type { ChromeMenuItem } from '../../chrome-menu';
+import type { ElementRecord } from '../../element-record';
 import type {
   ExportOptions,
   ExportResult,
@@ -17,7 +17,6 @@ import type { Vector2 } from '../../geometry';
 import { getMessages } from '../../i18n';
 import {
   buildPdfElementRequest,
-  type PdfElementExportPage,
   type PdfElementExportPdfPage,
   type PdfElementExportSource,
   prepareExportOverlays,
@@ -37,12 +36,6 @@ import {
 import { getPlatform } from '../../platform';
 import { quantizeRasterZoom } from '../../raster-zoom';
 import { setStyleIfChanged } from '../../utils/style-cache';
-import { ASYNC_RESULT_ORIGIN, type YDocManager } from '../../ydoc-manager';
-import type {
-  AnchorOrigin,
-  PageAnchor,
-  PdfPageKey,
-} from '../anchorable-element';
 import type {
   CanvasElementContext,
   CanvasUiServices,
@@ -73,10 +66,8 @@ import {
 } from './export-adapter';
 import {
   findPdfPageAt,
-  getPdfPageKey,
   isPdfPageVisible,
   PDF_PAGE_RENDER_MARGIN,
-  type PdfLayout,
 } from './layout';
 import { PdfPageView, type PdfSearchHighlight } from './page-view';
 import type { PdfQuote, PdfQuoteTarget } from './quote';
@@ -111,11 +102,6 @@ export class PdfElement
   private _pageTexts: string[] = [];
   private _editing = false;
   private _searchHighlight: PdfSearchHighlight | null = null;
-  private _ydoc: YDocManager | null = null;
-  private _pagesByKey: {
-    layout: PdfLayout;
-    pages: Map<PdfPageKey, PdfElementExportPage>;
-  } | null = null;
 
   public constructor(uuid: string, pageLayout: PageLayout = 'vertical') {
     super(uuid, ElementType.PDF);
@@ -155,10 +141,6 @@ export class PdfElement
   public override configureCanvas(context: CanvasElementContext): void {
     this.setExportElementsProvider(context.getElements);
     this._uiServices = context.uiServices;
-  }
-
-  public override bindSharedYState(ydoc: YDocManager): void {
-    this._ydoc = ydoc;
   }
 
   public override get editable(): boolean {
@@ -243,13 +225,13 @@ export class PdfElement
     return true;
   }
 
-  public override getYMapProps(): Record<string, unknown> {
-    return this.model.getYMapProps();
+  public override initialFields(): Record<string, unknown> {
+    return this.model.initialFields();
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       pageSizes: (value) => {
         this.setPageSizes(normalizePdfPageSizes(value), false);
       },
@@ -258,9 +240,12 @@ export class PdfElement
       },
       pageOrder: (value) => {
         const allowMissing =
-          yMap.get('pageOrderCustom') === true ||
+          record.get('pageOrderCustom') === true ||
           this.model.metadata.pageOrderCustom;
         this.applyPageOrder(value, allowMissing);
+        // A page that comes back has its text in the document only.
+        const texts = record.get('pdfText') as string[] | undefined;
+        this._pageTexts = texts ?? this._pageTexts;
       },
       pageLayout: (value) => {
         this.setPageLayoutInternal(
@@ -301,7 +286,7 @@ export class PdfElement
     this.model.setFileName(fileName);
     this._chrome?.setFileName(fileName || null);
     this.setPageSizes(pageSizes, false);
-    this.syncToYMap({
+    this.writeFields({
       pdfData: cloneBytes(bytes),
       ...this.model.metadata,
       fileName,
@@ -394,61 +379,6 @@ export class PdfElement
       },
       band,
     );
-  }
-
-  /** The key anchors store for the page at `position`; persists an id for a blank page lacking one. */
-  public getAnchorPageKey(position: number): PdfPageKey | null {
-    const page = this.model.layout.pages[position];
-    if (!page) {
-      return null;
-    }
-    const key = getPdfPageKey(page);
-    if (key !== undefined) {
-      return key;
-    }
-    const id = this.model.ensureBlankPageId(position);
-    this.syncToYMap({
-      pageOrder: this.model.pageEntries,
-      pageOrderCustom: true,
-    });
-    return id;
-  }
-
-  public getAnchorOrigin(
-    anchor: PageAnchor | null,
-  ): Required<AnchorOrigin> | null {
-    return anchor?.kind === 'pdf' && anchor.frameId === this.uuid
-      ? this.getPageOrigin(anchor.page)
-      : null;
-  }
-
-  /** The page's world top-left and the PDF's scale; `null` if `key` isn't a current page. */
-  public getPageOrigin(key: PdfPageKey): Required<AnchorOrigin> | null {
-    const layout = this.model.layout;
-    if (this._pagesByKey?.layout !== layout) {
-      this._pagesByKey = {
-        layout,
-        pages: new Map(
-          layout.pages.flatMap((page) => {
-            const key = getPdfPageKey(page);
-            return key === undefined ? [] : [[key, page] as const];
-          }),
-        ),
-      };
-    }
-    const page = this._pagesByKey.pages.get(key);
-    if (!page) {
-      return null;
-    }
-    const scale = {
-      x: getPositiveScale(this._scale.x),
-      y: getPositiveScale(this._scale.y),
-    };
-    return {
-      x: this.offset.x + page.localLeft * scale.x,
-      y: this.offset.y + page.localTop * scale.y,
-      scale,
-    };
   }
 
   public get localBoundingBox(): DOMRect {
@@ -777,7 +707,7 @@ export class PdfElement
     }
     this.chromeController.clear();
     if (sync) {
-      this.syncToYMap({ pageLayout: this.model.pageLayout });
+      this.writeFields({ pageLayout: this.model.pageLayout });
     }
   }
 
@@ -786,16 +716,16 @@ export class PdfElement
     this.pageView.invalidate();
     if (
       sync &&
-      this._yMap &&
+      this._record &&
       this.model.differsFromStoredMetadata({
-        hasPageSizes: this._yMap.has('pageSizes'),
-        hasPageOrder: this._yMap.has('pageOrder'),
-        pageSizes: this._yMap.get('pageSizes'),
-        pageOrder: this._yMap.get('pageOrder'),
-        pageOrderCustom: this._yMap.get('pageOrderCustom'),
+        hasPageSizes: this._record.has('pageSizes'),
+        hasPageOrder: this._record.has('pageOrder'),
+        pageSizes: this._record.get('pageSizes'),
+        pageOrder: this._record.get('pageOrder'),
+        pageOrderCustom: this._record.get('pageOrderCustom'),
       })
     ) {
-      this.syncToYMap({ ...this.model.metadata });
+      this.writeFields({ ...this.model.metadata });
     }
   }
 
@@ -821,7 +751,7 @@ export class PdfElement
       this._pdfDocument,
     );
     this.chromeController.clear();
-    this.syncToYMap({
+    this.writeFields({
       pageOrder: this.model.pageEntries,
       pageOrderCustom: true,
     });
@@ -829,8 +759,6 @@ export class PdfElement
 
   private deletePage(position: number): void {
     const previousPages = this.model.layout.pages;
-    const deleted = previousPages[position];
-    const key = deleted && getPdfPageKey(deleted);
     if (!this.model.deletePage(position)) {
       return;
     }
@@ -840,13 +768,10 @@ export class PdfElement
       this._pdfDocument,
     );
     this.chromeController.clear();
-    this.syncToYMap({
+    this.writeFields({
       pageOrder: this.model.pageEntries,
       pageOrderCustom: true,
     });
-    if (key !== undefined) {
-      this._ydoc?.removeAnchoredElements(this.uuid, key);
-    }
   }
 
   private async loadPdfBytes(
@@ -867,14 +792,14 @@ export class PdfElement
       }
       this._pdfDocument = document;
       this.onRedrawNeeded?.();
-      if (forceMetadata || !this._yMap?.has('pdfText')) {
+      if (forceMetadata || !this._record?.has('pdfText')) {
         void this.storePageTexts(document, generation);
       }
       if (
         !forceMetadata &&
         !this.model.shouldLoadPageMetadata({
-          hasPageSizes: this._yMap?.has('pageSizes') ?? false,
-          hasPageOrder: this._yMap?.has('pageOrder') ?? false,
+          hasPageSizes: this._record?.has('pageSizes') ?? false,
+          hasPageOrder: this._record?.has('pageOrder') ?? false,
           pageCount: document.numPages,
         })
       ) {
@@ -906,7 +831,7 @@ export class PdfElement
         return;
       }
       this._pageTexts = texts;
-      this.syncToYMap({ pdfText: texts }, ASYNC_RESULT_ORIGIN);
+      this.writeFields({ pdfText: texts });
     } catch (error) {
       if (generation === this._loadGeneration) {
         logger.error('Failed to extract PDF text', error, {

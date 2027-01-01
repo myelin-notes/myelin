@@ -216,7 +216,7 @@ export function buildRenamePageFrameLinkReferencesTransaction(
   if (!result) {
     return null;
   }
-  // The frame rename itself is a Y.Map mutation (syncToYMap), not PM history, so undo would revert
+  // The frame rename itself is stored outside PM history, so undo would revert
   // the link title while the frame stays renamed. Same fix as buildResolvedNoteLinkTransaction.
   result.tr.setMeta(PM_ADD_TO_HISTORY, false);
   return result;

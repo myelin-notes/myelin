@@ -1,7 +1,6 @@
 import type { DrawableCanvas } from '../drawable-canvas';
 import { ImageElement } from '../elements/image-element';
 import { PageFrameElement } from '../elements/page-frame-element';
-import { resolveAnchorPosition } from '../page-frame/pm/anchoring';
 import { getDevicePixelRatio } from '../utils';
 import type { MediaImportOptions } from './index';
 
@@ -26,11 +25,7 @@ export async function imageImportHandler(
       canvas.removeElement(img);
       return;
     }
-    const pos = resolveAnchorPosition(
-      frame.pmEditor.view.state,
-      target.position,
-      target.blockPosition,
-    );
+    const pos = target.position();
     canvas.transact(() => {
       const scale = Math.min(
         1,

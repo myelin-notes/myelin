@@ -170,7 +170,14 @@
     }
   },
   "files": {
-    "includes": ["**/*.ts", "**/*.tsx", "**/*.jsx", "**/*.mjs", "**/*.cjs"],
+    "includes": [
+      "**/*.ts",
+      "**/*.tsx",
+      "**/*.jsx",
+      "**/*.mjs",
+      "**/*.cjs",
+      "!packages/editor/src/canvas-core/generated"
+    ],
     "ignoreUnknown": false
   },
   "overrides": [

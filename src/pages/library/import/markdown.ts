@@ -1,4 +1,4 @@
-import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
+import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
 import type { NativeRepository, VFSNodeId } from '@/lib/sync';
 import { createCanvasFile } from './canvas-file';
 
@@ -35,8 +35,8 @@ export async function importMarkdownFile({
     parentId,
     title: getMarkdownCanvasTitle(file.name, fallbackTitle),
     label: 'Markdown',
-    build: async (ydoc) => {
-      await addMarkdownPageFrameToYDoc(ydoc, markdown, { repository });
+    build: async (document) => {
+      await addMarkdownPage(document, markdown, { repository });
     },
   });
 }

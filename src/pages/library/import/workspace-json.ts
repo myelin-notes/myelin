@@ -1,15 +1,8 @@
-import { Node as PMNode } from 'prosemirror-model';
-import { prosemirrorToYXmlFragment } from 'y-prosemirror';
-import * as Y from 'yjs';
-import { restoreCanvasStyleOverride } from '@myelin/editor/canvas-style';
-import { ElementType } from '@myelin/editor/elements/element-type';
 import { parseNoteLinkTarget } from '@myelin/editor/note/link-target';
 import {
-  CONTENT_FORMAT_KEY,
-  PAGE_FRAME_CONTENT_FORMAT,
-} from '@myelin/editor/page-frame/content-format';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+  isCanvasFileType,
+  NOTE_FILE_TYPE,
+} from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
 import type { PickedFolder } from '@/lib/folder-picker';
 import { createFolderReader, type FolderReader } from '@/lib/folder-reader';
@@ -19,18 +12,11 @@ import {
   type NativeRepository,
   type VFSNodeId,
 } from '@/lib/sync';
-import { schemaV2 } from '@/lib/sync/page-frame-migration/schema-v2';
-import { migrateDoc } from '@/lib/sync/page-frame-migration/transform';
 import { MAX_PEN_PRESETS } from '@/lib/sync/repo/config';
 import { normalizeCustomColor } from '@/lib/sync/repo/shared';
 import {
-  BYTES_MARKER,
-  base64DecodeBytes,
   CUSTOM_COLOR_TOOLS,
-  isEncodedBytes,
-  NOTE_JSON_VERSION,
   type NodeMetaJson,
-  type NoteJson,
   WORKSPACE_JSON_FILE,
   WORKSPACE_JSON_VERSION,
   type WorkspaceJson,
@@ -42,6 +28,12 @@ import {
   getImportParentId,
   getPathBasename,
 } from './import-tree';
+import {
+  type AnyNoteJson,
+  canvasFromNoteJson,
+  type NoteIdResolver,
+  parseNoteJson,
+} from './note-json';
 
 const logger = new Logger('WorkspaceJsonImport');
 
@@ -97,123 +89,6 @@ export function getPathName(path: string | PickedFolder): string {
   return getPathBasename(path, 'Workspace');
 }
 
-/** Convert a base64-marked binary back to bytes; otherwise recurse structurally. */
-function decodeJsonValue(value: unknown): unknown {
-  if (isEncodedBytes(value)) {
-    return base64DecodeBytes(value[BYTES_MARKER]);
-  }
-  if (Array.isArray(value)) {
-    return value.map(decodeJsonValue);
-  }
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, inner] of Object.entries(value)) {
-      out[key] = decodeJsonValue(inner);
-    }
-    return out;
-  }
-  return value;
-}
-
-/** Resolves a note-link title to the imported note's new id, or null. */
-export type NoteIdResolver = (title: string) => VFSNodeId | null;
-
-/**
- * Rewrite the `noteId` on every note link in a page frame's ProseMirror JSON to the id of the
- * same-named note in *this* import. Links are nodes, or marks in exports older than format 3.
- *
- * Exported ids are meaningless in the destination workspace, so baked-in ids would dangle: the
- * graph drops links whose target id is unknown, and the editor treats a set id as authoritative.
- * An unresolved link is cleared to null so live title resolution can reconnect it later; its stale
- * `pageFrameId` is dropped for the same reason.
- */
-function remapNoteLinkIds(
-  content: unknown,
-  resolveNoteId: NoteIdResolver,
-): void {
-  if (Array.isArray(content)) {
-    for (const child of content) {
-      remapNoteLinkIds(child, resolveNoteId);
-    }
-    return;
-  }
-  if (!content || typeof content !== 'object') {
-    return;
-  }
-
-  const node = content as { marks?: unknown; content?: unknown };
-  for (const link of [node, ...(Array.isArray(node.marks) ? node.marks : [])]) {
-    if (!link || typeof link !== 'object') {
-      continue;
-    }
-    const { type, attrs } = link as {
-      type?: unknown;
-      attrs?: Record<string, unknown>;
-    };
-    if (type !== 'noteLink' || !attrs || typeof attrs.title !== 'string') {
-      continue;
-    }
-    const noteId = resolveNoteId(attrs.title);
-    attrs.noteId = noteId;
-    if (noteId === null) {
-      attrs.pageFrameId = null;
-    }
-  }
-
-  remapNoteLinkIds(node.content, resolveNoteId);
-}
-
-/**
- * Rebuild every element of a note into a freshly opened session's Y.Doc.
- *
- * `type`/`uuid` are the element identity; `content` is the reserved key holding page-frame
- * ProseMirror JSON (written to the XmlFragment, not the Y.Map). Every other field is a Y.Map prop,
- * assumed scalar or base64-marked binary — nested Yjs types are not reconstructed (none exist on
- * elements today). `resolveNoteId` remaps note-link ids to the imported notes.
- */
-export function rebuildNote(
-  ydoc: YDocManager,
-  note: NoteJson,
-  resolveNoteId?: NoteIdResolver,
-): void {
-  restoreCanvasStyleOverride(ydoc.doc, note.canvasStyle);
-  for (const element of note.elements) {
-    const { type, uuid, content, ...rest } = element as {
-      type?: unknown;
-      uuid?: unknown;
-      content?: unknown;
-    } & Record<string, unknown>;
-
-    if (typeof type !== 'number' || typeof uuid !== 'string') {
-      logger.warn('Skipping element with missing type/uuid', { type, uuid });
-      continue;
-    }
-
-    const props = decodeJsonValue(rest) as Record<string, unknown>;
-    const yMap = ydoc.createElementMap(type, uuid, props);
-
-    // Page-frame text lives in the XmlFragment keyed by uuid, mirroring export.
-    if (type === ElementType.PAGE_FRAME && content) {
-      if (resolveNoteId) {
-        remapNoteLinkIds(content, resolveNoteId);
-      }
-      const fragment = ydoc.getXmlFragment(uuid);
-      const format = props[CONTENT_FORMAT_KEY];
-      const doc =
-        typeof format === 'number' && format >= PAGE_FRAME_CONTENT_FORMAT
-          ? PMNode.fromJSON(schema, content)
-          : migrateDoc(
-              PMNode.fromJSON(schemaV2, content),
-              typeof format === 'number' ? format : 1,
-            );
-      ydoc.transact(() => {
-        prosemirrorToYXmlFragment(doc, fragment);
-        yMap.set(CONTENT_FORMAT_KEY, PAGE_FRAME_CONTENT_FORMAT);
-      });
-    }
-  }
-}
-
 async function scanDirectory(
   reader: FolderReader,
   sourcePath: string,
@@ -259,7 +134,7 @@ async function scanDirectory(
     }
 
     const fileType = getFileTypeForName(entry.name);
-    if (fileType && fileType !== 'mcanvas') {
+    if (fileType && !isCanvasFileType(fileType)) {
       scanned.media.push({
         sourcePath: childPath,
         folderPath,
@@ -271,19 +146,6 @@ async function scanDirectory(
 
     scanned.skippedFiles += 1;
   }
-}
-
-function parseNote(raw: string, sourcePath: string): NoteJson {
-  const note = JSON.parse(raw) as NoteJson;
-  if (note.version !== NOTE_JSON_VERSION) {
-    throw new Error(
-      `Unsupported note version ${note.version} in ${sourcePath}`,
-    );
-  }
-  if (!Array.isArray(note.elements)) {
-    throw new Error(`Malformed note (no elements) in ${sourcePath}`);
-  }
-  return note;
 }
 
 function isStringArray(value: unknown): value is string[] {
@@ -374,7 +236,7 @@ async function mergeWorkspaceSettings(
 }
 
 interface PreparedNote {
-  note: NoteJson;
+  note: AnyNoteJson;
   nodeId: VFSNodeId;
   /** Name links target this note by, before any uniqueness renaming. */
   baseName: string;
@@ -389,7 +251,7 @@ async function createImportedNote({
   folderPath,
   fallbackName,
 }: {
-  note: NoteJson;
+  note: AnyNoteJson;
   repository: NativeRepository;
   parentId: VFSNodeId | null;
   folderPath: string;
@@ -397,33 +259,21 @@ async function createImportedNote({
 }): Promise<PreparedNote> {
   const baseName = note.name?.trim() || fallbackName;
   const name = await repository.getUniqueFileName(baseName, parentId);
-  const nodeId = await repository.createFile(name, 'mcanvas', parentId);
+  const nodeId = await repository.createFile(name, NOTE_FILE_TYPE, parentId);
   return { note, nodeId, baseName, folderPath };
 }
 
-/**
- * Build the note document in memory, then write it once.
- *
- * The target is a file this run just created, so there is no remote revision to reconcile and no
- * peer to sync with. Opening a session would read the empty placeholder back twice before writing
- * the same bytes. Mirrors what `NoteSession.save` does — sweep orphans, then encode — without the
- * round trips.
- */
-async function rebuildImportedNote(
+async function writeImportedNote(
   repository: NativeRepository,
-  prepared: PreparedNote,
+  { note, nodeId }: PreparedNote,
   resolveNoteId: NoteIdResolver,
 ): Promise<void> {
-  const ydoc = new YDocManager();
-  rebuildNote(ydoc, prepared.note, resolveNoteId);
-  ydoc.sweepOrphanPageFrameFragments();
   await repository.writeFileBytes(
-    prepared.nodeId,
-    Y.encodeStateAsUpdate(ydoc.doc),
+    nodeId,
+    await canvasFromNoteJson(repository, note, resolveNoteId),
   );
-
-  if (prepared.note.tags?.length > 0) {
-    await repository.setTags(prepared.nodeId, prepared.note.tags);
+  if (note.tags?.length > 0) {
+    await repository.setTags(nodeId, note.tags);
   }
 }
 
@@ -551,7 +401,7 @@ export async function importWorkspaceJson({
             .pop()
             ?.replace(JSON_EXTENSION_RE, '') || 'Untitled';
         try {
-          const note = parseNote(
+          const note = parseNoteJson(
             await reader.readTextFile(file.sourcePath),
             file.sourcePath,
           );
@@ -584,7 +434,7 @@ export async function importWorkspaceJson({
           fileName: preparedNote.baseName,
         });
         try {
-          await rebuildImportedNote(repository, preparedNote, resolveNoteId);
+          await writeImportedNote(repository, preparedNote, resolveNoteId);
           timestamps.set(preparedNote.nodeId, preparedNote.note);
           notesImported += 1;
         } catch (error) {
@@ -593,6 +443,8 @@ export async function importWorkspaceJson({
             nodeId: preparedNote.nodeId,
             error,
           });
+          // Left in place it would be a blank note under the name of the one that failed.
+          await repository.deleteNode(preparedNote.nodeId);
         }
       }
 

@@ -1,7 +1,6 @@
 import { MYELIN_CANVAS_CLIPBOARD_LABEL } from './formats';
 import { createCanvasPastePlacementTracker } from './placement';
 import {
-  buildCanvasClipboardSnapshot,
   parseCanvasClipboardSnapshot,
   serializeCanvasClipboardSnapshot,
 } from './snapshot';
@@ -53,14 +52,8 @@ export class CanvasClipboardController {
       return null;
     }
 
-    const selection = port.getSelection();
-    if (!selection) {
-      return null;
-    }
-
-    return serializeCanvasClipboardSnapshot(
-      buildCanvasClipboardSnapshot(selection),
-    );
+    const snapshot = port.copySelection();
+    return snapshot && serializeCanvasClipboardSnapshot(snapshot);
   }
 
   public handleCut(event: ClipboardEvent, port: CanvasClipboardPort): boolean {

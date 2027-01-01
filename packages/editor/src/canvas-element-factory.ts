@@ -1,19 +1,21 @@
-import type * as Y from 'yjs';
+import type { CanvasDocument } from './canvas-core/document';
+import type { ElementRecord } from './element-record';
 import type {
   CanvasElementContext,
   CanvasUiServices,
 } from './elements/canvas-element-context';
 import type { DrawableElement } from './elements/drawable-element';
 import { getElementDescriptor } from './elements/element-descriptors';
+import type { ElementType } from './elements/element-type';
 import type { ResolveMediaSrc } from './page-frame/pm/embed/renderer';
 import type { ResolveNoteLink } from './page-frame/pm/markdown/note-links';
 import type { LivePeersSnapshot } from './sync/live/peers';
-import type { YDocManager } from './ydoc-manager';
 
 export interface CanvasElementFactoryOptions {
-  ydoc: YDocManager;
+  document: CanvasDocument;
   getElements: () => readonly DrawableElement[];
   getZoom?: () => number;
+  endStep?: () => void;
   getFlagColor?: (flagTypeId: string) => string | undefined;
   onChange: () => void;
   invalidateContentBounds: () => void;
@@ -36,25 +38,21 @@ export class CanvasElementFactory {
 
   public constructor(private readonly options: CanvasElementFactoryOptions) {}
 
-  public createFromYMap(yMap: Y.Map<unknown>): DrawableElement | null {
-    const type = yMap.get('type');
-    const uuid = yMap.get('uuid');
-    if (typeof type !== 'number' || typeof uuid !== 'string') {
-      return null;
+  public createFromRecord(
+    record: ElementRecord & { type: ElementType },
+    uuid: string,
+  ): DrawableElement | null {
+    const element = getElementDescriptor(record.type)?.create(uuid) ?? null;
+    if (element) {
+      this.bind(element, record);
     }
-    const descriptor = getElementDescriptor(type);
-    if (!descriptor) {
-      return null;
-    }
-    const element = descriptor.create(uuid);
-    this.initialize(element, yMap);
     return element;
   }
 
-  public initialize(element: DrawableElement, yMap: Y.Map<unknown>): void {
+  public bind(element: DrawableElement, record: ElementRecord): void {
     this.configure(element);
-    element.bindToYMap(yMap);
-    element.bindSharedYState(this.options.ydoc);
+    element.bindRecord(record);
+    element.bindDocument(this.options.document);
   }
 
   public setLivePeers(snapshot: LivePeersSnapshot | null): void {
@@ -95,6 +93,7 @@ export class CanvasElementFactory {
     return {
       getElements: this.options.getElements,
       getZoom: this.options.getZoom,
+      endStep: this.options.endStep,
       getFlagColor: this.options.getFlagColor,
       resolveNoteLink: this.options.resolveNoteLink,
       resolveMedia: this.options.resolveMedia,

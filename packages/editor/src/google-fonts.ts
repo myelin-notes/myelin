@@ -45,7 +45,7 @@ function normalize(family: string): string {
   return family.trim().toLowerCase();
 }
 
-// `fontFamily` is read from the shared Y.Map without validation, so a malformed document could
+// `fontFamily` is read from the shared document without validation, so a malformed document could
 // carry `/`, `\`, `..`, `:`. Collapsing everything outside `[a-z0-9]` keeps the key inside the
 // `fonts/` keyspace and valid on Windows; Google family names are ASCII, so real families stay distinct.
 function fontCacheKey(family: string): string {

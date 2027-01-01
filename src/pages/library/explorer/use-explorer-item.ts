@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMessages } from '@myelin/editor/i18n';
 import { UserPrefs } from '@myelin/editor/user-prefs';
 import { Logger } from '@myelin/shared/logger';
+import { warnUnreadableNotes } from '@/components/unreadable-notes-toast';
 import { cleanName } from '@/lib/note/name-pattern';
 import { type NoteBacklink, useRepository, type VFSNodeId } from '@/lib/sync';
 import { renameNoteReferences } from '@/lib/sync/repo/rename-note-references';
@@ -126,7 +127,7 @@ export function useExplorerItem({
     },
   ) => {
     try {
-      await repository.renameNode(nodeId, trimmed);
+      // First, because an unreadable note stops the whole rename.
       if (options.updateReferences) {
         await renameNoteReferences(
           repository,
@@ -135,8 +136,11 @@ export function useExplorerItem({
           options.backlinks,
         );
       }
+      await repository.renameNode(nodeId, trimmed);
     } catch (err) {
-      logger.error('Failed to rename node', err, { nodeId, trimmed });
+      if (!warnUnreadableNotes(err)) {
+        logger.error('Failed to rename node', err, { nodeId, trimmed });
+      }
     }
     setRenaming(false);
     setPrefilled(false);

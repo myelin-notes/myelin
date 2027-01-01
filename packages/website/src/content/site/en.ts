@@ -102,7 +102,7 @@ const en: SiteCopy = {
     heading: 'It all lives on your machine.',
     lede: 'Your notes are ordinary files on your own disk, and Myelin works offline.',
     bullets: [
-      'Your notes are plain files on your disk, in an open, conflict-free format (Yjs). Nothing is ever locked in.',
+      'Your notes are plain files on your disk, in an open, conflict-free format. Nothing is ever locked in.',
       'Everything except sync works offline, and you don’t need an account.',
       'Your notes stay on your own machine.',
       'With Pro, bring your own AI: models connect through a local MCP server, never a cloud we chose for you.',
@@ -143,7 +143,7 @@ const en: SiteCopy = {
         key: 'mac',
         name: 'macOS',
         label: 'Download for macOS',
-        sub: 'macOS 10.15+',
+        sub: 'macOS 13.3+',
       },
       {
         key: 'windows',
@@ -330,7 +330,7 @@ In closed beta. Today Myelin Notes is publicly available on Mac, Windows, and Li
         heading: 'Your files, your sync, your language.',
         lede: 'The foundations, in one list.',
         details: [
-          'Notes are plain files on your disk, in an open format (Yjs)',
+          'Notes are plain files on your disk, in an open format',
           'Works fully offline, with no account',
           'Sync across devices through your own GitHub repo or Google Drive folder',
           'Import from Goodnotes, OneNote, Obsidian, Notion, Jupyter, Markdown, and PDFs',

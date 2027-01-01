@@ -30,7 +30,6 @@ import {
 } from 'prosemirror-state';
 import { goToNextCell } from 'prosemirror-tables';
 import type { EditorView } from 'prosemirror-view';
-import { redo, undo } from 'y-prosemirror';
 import { isApplePlatform } from '@myelin/shared/os';
 import { type Action, comboToPMKey, registry } from '../../keybinds';
 import { enterFenceShortcut } from './code-block/shortcuts';
@@ -42,6 +41,7 @@ import {
   type TextOffsetMap,
 } from './markdown/text-offset-map';
 import { selectAllInMath } from './math/shortcuts';
+import { isExternal, redo, undo } from './page-source';
 import { schema } from './schema';
 import { exitTableOnLastRow, goToNextTableRow } from './table/commands';
 
@@ -336,7 +336,7 @@ function collectCalloutCaretAnchorDeletes(
 export function calloutCaretAnchorCleanupPlugin(): Plugin {
   return new Plugin({
     appendTransaction(transactions, _oldState, newState) {
-      if (!transactions.some((tr) => tr.docChanged)) {
+      if (!transactions.some((tr) => tr.docChanged && !isExternal(tr))) {
         return null;
       }
 

@@ -10,7 +10,7 @@ import { LatexElement } from './elements/latex/element';
 import { PageFrameElement } from './elements/page-frame-element';
 import { PdfElement } from './elements/pdf';
 import { ShapeElement } from './elements/shape-element';
-import type { StrokeStyle } from './elements/stroke-element';
+import type { StrokeStyle } from './elements/stroke-style';
 
 interface OverlayNode {
   dataset: { elementUuid: string };
@@ -88,9 +88,10 @@ describe('backgroundGridLevel', () => {
     );
     for (let zoom = MIN_ZOOM; zoom <= MAX_ZOOM; zoom *= 1.001) {
       const current = previous.map((_, index) => lineAlpha(index, zoom));
-      for (let index = 0; index < current.length; index++) {
-        expect(Math.abs(current[index] - previous[index])).toBeLessThan(0.01);
-      }
+      const jumps = current.map((alpha, index) =>
+        Math.abs(alpha - previous[index]),
+      );
+      expect(Math.max(...jumps)).toBeLessThan(0.01);
       previous = current;
     }
   });

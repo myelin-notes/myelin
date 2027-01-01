@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from '../i18n/messages/en';
 import { setPlatform } from '../platform';
+import { testDocument, testHost, testStore } from '../test/canvas-document';
 import { createFakePlatform } from '../test/fake-platform';
-import { YDocManager } from '../ydoc-manager';
-import { ElementType } from './element-type';
 import { ImageElement } from './image-element';
 
+const files = new Map<string, Uint8Array>();
+
+/** An image as it opens from a stored canvas. */
 function loadImage(sourceUrl: string): ImageElement {
-  const ydoc = new YDocManager();
-  const yMap = ydoc.createElementMap(ElementType.IMAGE, 'img', {
+  const { document, store } = testStore(
+    testDocument(null, testHost('', files)),
+  );
+  const image = store.addElement((uuid) => new ImageElement(uuid));
+  image.record?.write({
     imageData: new Uint8Array([0]),
     naturalWidth: 4,
     naturalHeight: 4,
@@ -18,9 +23,8 @@ function loadImage(sourceUrl: string): ImageElement {
     cropH: 4,
     sourceUrl,
   });
-  const img = new ImageElement('img');
-  img.bindToYMap(yMap);
-  return img;
+  const saved = testDocument(document.encode(), testHost('', files));
+  return testStore(saved).store.elements[0] as ImageElement;
 }
 
 afterEach(() => {

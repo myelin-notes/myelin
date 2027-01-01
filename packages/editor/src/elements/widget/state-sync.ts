@@ -1,10 +1,10 @@
-// Each Yjs write is an IPC call, a journal file and a gossip message, so a slider dragged at 60Hz
+// Each stored write is an IPC call, a journal file and a gossip message, so a slider dragged at 60Hz
 // must not write per frame.
 const STATE_WRITE_DELAY_MS = 300;
 
 /**
- * A widget's state between its frame and Yjs. Frame writes are coalesced into one trailing Yjs
- * write; a stored value is pushed to the frame unless it is our own write echoing back.
+ * A widget's state between its frame and the document. Frame writes are coalesced into one
+ * trailing write; a stored value is pushed to the frame unless it is our own write echoing back.
  */
 export class WidgetStateSync {
   /** JSON string as stored, or null when the widget has never saved state. */
@@ -16,7 +16,7 @@ export class WidgetStateSync {
     private readonly pushToFrame: (state: string | null) => void,
   ) {}
 
-  /** The frame saved `state`; the latest value reaches Yjs once writes pause. */
+  /** The frame saved `state`; the latest value reaches the document once writes pause. */
   public setFromFrame(state: string): void {
     this.value = state;
     this.cancel();

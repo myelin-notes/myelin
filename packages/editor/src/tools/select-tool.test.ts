@@ -1,55 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
+import type { ElementRecord } from '../element-record';
 import type { DrawableElement } from '../elements/drawable-element';
-import { ElementType } from '../elements/element-type';
 import { ImageElement } from '../elements/image-element';
-import { PAGE_HEIGHT, PAGE_WIDTH } from '../elements/page-frame-constants';
 import { PageFrameElement } from '../elements/page-frame-element';
 import { ShapeElement } from '../elements/shape-element';
 import { catalogs } from '../i18n/messages';
 import { SelectionController } from '../selection-controller';
+import { testStore } from '../test/canvas-document';
 import { CollisionHelper } from '../utils/collision-helper';
-import { YDocManager } from '../ydoc-manager';
 import { SelectTool } from './select-tool';
 import { setToolOption } from './tool';
 
-class TestDOMRect {
-  constructor(
-    public x = 0,
-    public y = 0,
-    public width = 0,
-    public height = 0,
-  ) {}
-
-  get left() {
-    return Math.min(this.x, this.x + this.width);
-  }
-
-  get right() {
-    return Math.max(this.x, this.x + this.width);
-  }
-
-  get top() {
-    return Math.min(this.y, this.y + this.height);
-  }
-
-  get bottom() {
-    return Math.max(this.y, this.y + this.height);
-  }
-}
-
-function makeImageElement(
-  uuid = 'image-uuid',
-  offsetX = 0,
-  offsetY = 0,
-  ydoc = new YDocManager(),
-) {
-  vi.stubGlobal('DOMRect', TestDOMRect);
-  const yMap = ydoc.createElementMap(ElementType.IMAGE, uuid, {
-    offsetX,
-    offsetY,
-    scaleX: 1,
-    scaleY: 1,
+function makeImageElement(offsetX = 0, offsetY = 0, canvas = testStore()) {
+  vi.stubGlobal('createImageBitmap', async () => ({}));
+  const image = canvas.store.addElement((uuid) => new ImageElement(uuid));
+  image.record?.write({
+    imageData: new Uint8Array([1]),
     naturalWidth: 100,
     naturalHeight: 80,
     cropX: 0,
@@ -57,46 +24,34 @@ function makeImageElement(
     cropW: 100,
     cropH: 80,
   });
-  const image = new ImageElement(uuid);
-  image.bindToYMap(yMap);
-  (image as unknown as { _bitmap: ImageBitmap | null })._bitmap =
-    {} as ImageBitmap;
-  return { image, ydoc };
+  image.bindRecord(image.record as ElementRecord);
+  image.setOffset(offsetX, offsetY);
+  (image as unknown as { _bitmap: ImageBitmap | null })._bitmap = {
+    close: () => {},
+  } as ImageBitmap;
+  canvas.store.endStep();
+  canvas.document.takeUpdate();
+  return { image, ...canvas };
 }
 
-function makePageFrame(uuid = 'frame-uuid', offsetX = 0, offsetY = 0) {
-  vi.stubGlobal('DOMRect', TestDOMRect);
-  const ydoc = new YDocManager();
-  const yMap = ydoc.createElementMap(ElementType.PAGE_FRAME, uuid, {
-    offsetX,
-    offsetY,
-    scaleX: 1,
-    scaleY: 1,
-    pageWidth: PAGE_WIDTH,
-    pageHeight: PAGE_HEIGHT,
-    pageLayout: 'vertical',
-  });
-  const frame = new PageFrameElement(uuid);
-  frame.bindToYMap(yMap);
+function makePageFrame(offsetX = 0, offsetY = 0) {
+  const frame = testStore().store.addElement(
+    (uuid) => new PageFrameElement(uuid),
+  );
+  frame.setOffset(offsetX, offsetY);
   return frame;
 }
 
 function makeShape() {
-  vi.stubGlobal('DOMRect', TestDOMRect);
-  const ydoc = new YDocManager();
-  const shape = new ShapeElement('shape-uuid', 'rect', [0, 0, 100, 60], {
-    color: '#000',
-    size: 4,
-  });
-  const yMap = ydoc.createElementMap(ElementType.SHAPE, shape.uuid, {
-    offsetX: 0,
-    offsetY: 0,
-    scaleX: 1,
-    scaleY: 1,
-    ...shape.getYMapProps(),
-  });
-  shape.bindToYMap(yMap);
-  return { shape, yMap };
+  const { store } = testStore();
+  const shape = store.addElement(
+    (uuid) =>
+      new ShapeElement(uuid, 'rect', [0, 0, 100, 60], {
+        color: '#000',
+        size: 4,
+      }),
+  );
+  return { shape };
 }
 
 function makeCanvas(elements: DrawableElement[], point: Vector2, zoom = 1) {
@@ -187,7 +142,7 @@ describe('SelectTool', () => {
   });
 
   it('drags a selected shape vertex even though it overlaps the selection body', () => {
-    const { shape, yMap } = makeShape();
+    const { shape } = makeShape();
     shape.select();
     const start = { x: 100, y: 0 };
     const { canvas } = makeCanvas([shape], start);
@@ -199,7 +154,12 @@ describe('SelectTool', () => {
     tool.update(canvas, event, { x: 130, y: 20 });
     tool.finish(canvas, event);
 
-    expect(yMap.get('geom')).toEqual([0, 0, 130, 20, 100, 60, 0, 60]);
+    expect(shape.getHandles().map(({ position }) => position)).toEqual([
+      { x: 0, y: 0 },
+      { x: 130, y: 20 },
+      { x: 100, y: 60 },
+      { x: 0, y: 60 },
+    ]);
     expect(shape.offset).toEqual({ x: 0, y: 0 });
   });
 
@@ -302,8 +262,8 @@ describe('SelectTool', () => {
   });
 
   it('modifier+click adds an element to the selection without clearing others', () => {
-    const { image: a } = makeImageElement('a', 0, 0);
-    const { image: b } = makeImageElement('b', 200, 0);
+    const { image: a } = makeImageElement(0, 0);
+    const { image: b } = makeImageElement(200, 0);
     a.select();
     const { canvas } = makeCanvas([a, b], { x: 210, y: 10 });
     const tool = new SelectTool(() => catalogs.en);
@@ -318,8 +278,8 @@ describe('SelectTool', () => {
   });
 
   it('modifier+click removes an already-selected element from the selection', () => {
-    const { image: a } = makeImageElement('a', 0, 0);
-    const { image: b } = makeImageElement('b', 200, 0);
+    const { image: a } = makeImageElement(0, 0);
+    const { image: b } = makeImageElement(200, 0);
     a.select();
     b.select();
     const { canvas } = makeCanvas([a, b], { x: 210, y: 10 });
@@ -334,7 +294,7 @@ describe('SelectTool', () => {
   });
 
   it('modifier+click on empty space preserves the current selection', () => {
-    const { image: a } = makeImageElement('a', 0, 0);
+    const { image: a } = makeImageElement(0, 0);
     a.select();
     const { canvas } = makeCanvas([a], { x: 500, y: 500 });
     const tool = new SelectTool(() => catalogs.en);
@@ -348,7 +308,7 @@ describe('SelectTool', () => {
 
   it('marquees over an unselected page frame instead of moving it', () => {
     const frame = makePageFrame();
-    const { image } = makeImageElement('ink', 200, 200);
+    const { image } = makeImageElement(200, 200);
     const start = { x: 50, y: 50 };
     const { canvas } = makeCanvas([frame, image], start);
     const tool = new SelectTool(() => catalogs.en);
@@ -397,7 +357,7 @@ describe('SelectTool', () => {
   });
 
   it('selects an ordinary element as soon as the marquee overlaps it', () => {
-    const { image } = makeImageElement('image', 100, 100);
+    const { image } = makeImageElement(100, 100);
     const start = { x: 90, y: 90 };
     const { canvas } = makeCanvas([image], start);
     const tool = new SelectTool(() => catalogs.en);
@@ -411,8 +371,8 @@ describe('SelectTool', () => {
   });
 
   it('skips a locked element in a marquee and lasso', () => {
-    const { image: locked } = makeImageElement('locked', 100, 100);
-    const { image: free } = makeImageElement('free', 220, 100);
+    const { image: locked } = makeImageElement(100, 100);
+    const { image: free } = makeImageElement(220, 100);
     locked.setLocked(true);
     const start = { x: 90, y: 90 };
     const { canvas } = makeCanvas([locked, free], start);
@@ -546,9 +506,7 @@ describe('SelectTool', () => {
   });
 
   it('does not write element position when clicking to select without moving', () => {
-    const { image, ydoc } = makeImageElement();
-    const updates = vi.fn();
-    ydoc.doc.on('update', updates);
+    const { image, document } = makeImageElement();
     const point = { x: 10, y: 10 };
     const { canvas } = makeCanvas([image], point);
     const tool = new SelectTool(() => catalogs.en);
@@ -560,7 +518,7 @@ describe('SelectTool', () => {
 
     expect(image.isSelected).toBe(true);
     expect(image.offset).toEqual({ x: 0, y: 0 });
-    expect(updates).not.toHaveBeenCalled();
+    expect(document.takeUpdate()).toBeUndefined();
   });
 
   it.each([
@@ -585,18 +543,18 @@ describe('SelectTool', () => {
   });
 
   it('moves a multi-selection by dragging the gap inside its shared bounds', () => {
-    const ydoc = new YDocManager();
-    const { image: first } = makeImageElement('first', 0, 0, ydoc);
-    const { image: second } = makeImageElement('second', 200, 0, ydoc);
+    const shared = testStore();
+    const { image: first } = makeImageElement(0, 0, shared);
+    const { image: second } = makeImageElement(200, 0, shared);
     first.select();
     second.select();
     const start = { x: 150, y: 40 };
     const { canvas } = makeCanvas([first, second], start);
-    canvas.transact = (fn) => ydoc.transact(fn);
+    canvas.transact = (fn) => shared.store.transact(fn);
     const tool = new SelectTool(() => catalogs.en);
     const event = { pointerType: 'touch' } as PointerEvent;
-    const docUpdate = vi.fn();
-    ydoc.doc.on('update', docUpdate);
+    const changed = vi.fn();
+    shared.document.onChange(changed);
 
     tool.start(canvas, event);
     tool.update(canvas, event, { x: 180, y: 60 });
@@ -604,12 +562,12 @@ describe('SelectTool', () => {
 
     expect(first.offset).toEqual({ x: 30, y: 20 });
     expect(second.offset).toEqual({ x: 230, y: 20 });
-    expect(docUpdate).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(1);
   });
 
   it('moves only unlocked members of an additive selection', () => {
-    const { image: locked } = makeImageElement('locked', 0, 0);
-    const { image: free } = makeImageElement('free', 200, 0);
+    const { image: locked } = makeImageElement(0, 0);
+    const { image: free } = makeImageElement(200, 0);
     locked.setLocked(true);
     locked.select();
     free.select();
@@ -627,24 +585,24 @@ describe('SelectTool', () => {
   });
 
   it('scales a multi-selection proportionally from its shared corner', () => {
-    const ydoc = new YDocManager();
-    const { image: first } = makeImageElement('first', 0, 0, ydoc);
-    const { image: second } = makeImageElement('second', 200, 0, ydoc);
+    const shared = testStore();
+    const { image: first } = makeImageElement(0, 0, shared);
+    const { image: second } = makeImageElement(200, 0, shared);
     first.select();
     second.select();
     const start = { x: 304, y: 84 };
     const { canvas } = makeCanvas([first, second], start);
-    canvas.transact = (fn) => ydoc.transact(fn);
+    canvas.transact = (fn) => shared.store.transact(fn);
     const tool = new SelectTool(() => catalogs.en);
     const event = { pointerType: 'mouse' } as PointerEvent;
-    const docUpdate = vi.fn();
-    ydoc.doc.on('update', docUpdate);
+    const changed = vi.fn();
+    shared.document.onChange(changed);
 
     tool.start(canvas, event);
     tool.update(canvas, event, { x: 604, y: 164 });
     tool.finish(canvas, event);
 
-    expect(docUpdate).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(1);
 
     expect(first.offset).toEqual({ x: 0, y: 0 });
     expect(first.scale).toEqual({ x: 2, y: 2 });
@@ -653,8 +611,8 @@ describe('SelectTool', () => {
   });
 
   it('resizes only unlocked members of an additive selection', () => {
-    const { image: locked } = makeImageElement('locked', 0, 0);
-    const { image: free } = makeImageElement('free', 200, 0);
+    const { image: locked } = makeImageElement(0, 0);
+    const { image: free } = makeImageElement(200, 0);
     locked.setLocked(true);
     locked.select();
     free.select();
@@ -684,8 +642,7 @@ describe('SelectTool rotation', () => {
   }
 
   it('turns a selected image about its center from the knob above it, and undoes to unrotated', () => {
-    const { image, ydoc } = makeImageElement();
-    ydoc.undoManager.stopCapturing();
+    const { image, store } = makeImageElement();
     image.select();
     // 100x80 image: the knob sits centered above the selection's top edge.
     const { canvas } = makeCanvas([image], { x: 50, y: -24 });
@@ -700,8 +657,7 @@ describe('SelectTool rotation', () => {
     expect(center.x).toBeCloseTo(50);
     expect(center.y).toBeCloseTo(40);
 
-    ydoc.undoManager.undo();
-    image.syncFromYMap(['rotation', 'offsetX', 'offsetY']);
+    store.undo();
     expect(image.rotation).toBe(0);
     expect(image.offset).toEqual({ x: 0, y: 0 });
   });
@@ -788,20 +744,19 @@ describe('SelectTool rotation', () => {
   describe('of a group', () => {
     // Bounds x 0..300, y 0..180, so the pivot is (150, 90) and the knob sits above it at y = -24.
     function makeGroup() {
-      const ydoc = new YDocManager();
-      const { image: a } = makeImageElement('a', 0, 0, ydoc);
-      const { image: b } = makeImageElement('b', 200, 100, ydoc);
+      const shared = testStore();
+      const { image: a } = makeImageElement(0, 0, shared);
+      const { image: b } = makeImageElement(200, 100, shared);
       a.select();
       b.select();
-      return { a, b, ydoc };
+      return { a, b, store: shared.store };
     }
     const knob = { x: 150, y: -24 };
     // A quarter turn clockwise of the knob, about the pivot.
     const quarterTurn = { x: 264, y: 90 };
 
     it('orbits members rigidly about the center of the selection bounds, and undoes as one', () => {
-      const { a, b, ydoc } = makeGroup();
-      ydoc.undoManager.stopCapturing();
+      const { a, b, store } = makeGroup();
       const { canvas } = makeCanvas([a, b], knob);
       const tool = new SelectTool(() => catalogs.en);
 
@@ -818,9 +773,8 @@ describe('SelectTool rotation', () => {
       expect(centerB.x).toBeCloseTo(100);
       expect(centerB.y).toBeCloseTo(190);
 
-      ydoc.undoManager.undo();
+      store.undo();
       for (const image of [a, b]) {
-        image.syncFromYMap(['rotation', 'offsetX', 'offsetY']);
         expect(image.rotation).toBe(0);
       }
       expect(a.offset).toEqual({ x: 0, y: 0 });
@@ -869,8 +823,8 @@ describe('SelectTool rotation', () => {
     });
 
     it('offers no knob when a member cannot turn', () => {
-      const { image } = makeImageElement('image', 0, 0);
-      const frame = makePageFrame('frame', 0, 0);
+      const { image } = makeImageElement(0, 0);
+      const frame = makePageFrame(0, 0);
       image.select();
       frame.select();
       const selection = new SelectionController(() => [frame, image]);

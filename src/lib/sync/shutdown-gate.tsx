@@ -3,15 +3,22 @@ import { Loader2 } from 'lucide-react';
 import { useMessages } from '@myelin/editor/i18n';
 import { Logger } from '@myelin/shared/logger';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@myelin/ui';
+import { Button } from '@myelin/ui/button';
+import { emit } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { runShutdownTasks } from '@/lib/shutdown-tasks';
+import {
+  closeWhenSaved,
+  SHUTDOWN_FAILED_EVENT,
+  SHUTDOWN_GATE_READY_EVENT,
+} from '@/lib/shutdown-tasks';
 import { useRepository } from './repo-context';
 
 const logger = new Logger('RepositoryShutdownGate');
@@ -34,6 +41,7 @@ export function RepositoryShutdownGate() {
   });
   const [isShuttingDown, setIsShuttingDown] = useState(false);
   const [canForceQuit, setCanForceQuit] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const shuttingDownRef = useRef(false);
   const repositoryRef = useRef(repository);
   repositoryRef.current = repository;
@@ -51,6 +59,8 @@ export function RepositoryShutdownGate() {
             return;
           }
           shuttingDownRef.current = true;
+          setSaveFailed(false);
+          setCanForceQuit(false);
           setIsShuttingDown(true);
 
           const totalPending =
@@ -59,23 +69,24 @@ export function RepositoryShutdownGate() {
             setShutdownState({ phase: 'flushing', totalPending });
           }
 
-          const shutdownResults = await runShutdownTasks();
-          for (const result of shutdownResults) {
-            if (result.status === 'rejected') {
-              logger.error('Failed to run shutdown task', result.reason);
+          const closed = await closeWhenSaved(async () => {
+            try {
+              await repositoryRef.current.dispose();
+            } catch (error) {
+              logger.error('Failed to dispose repository before quit', error);
             }
-          }
 
-          try {
-            await repositoryRef.current.dispose();
-          } catch (error) {
-            logger.error('Failed to dispose repository before quit', error);
-          }
-
-          try {
-            await win.destroy();
-          } catch (error) {
-            logger.error('Failed to destroy window after flush', error);
+            try {
+              await win.destroy();
+            } catch (error) {
+              logger.error('Failed to destroy window after flush', error);
+            }
+          });
+          if (!closed) {
+            shuttingDownRef.current = false;
+            setIsShuttingDown(false);
+            setSaveFailed(true);
+            await emit(SHUTDOWN_FAILED_EVENT);
           }
         });
 
@@ -84,6 +95,7 @@ export function RepositoryShutdownGate() {
           return;
         }
         unlisten = off;
+        await emit(SHUTDOWN_GATE_READY_EVENT, win.label);
       } catch (error) {
         logger.error('Failed to register close handler', error);
       }
@@ -116,6 +128,25 @@ export function RepositoryShutdownGate() {
         logger.error('Failed to force-quit window', error);
       });
   }, []);
+
+  if (saveFailed) {
+    return (
+      <Dialog open modal>
+        <DialogContent showCloseButton={false} className="sm:max-w-[360px]">
+          <DialogHeader>
+            <DialogTitle>{copy.failedTitle}</DialogTitle>
+            <DialogDescription>{copy.failedDescription}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={forceQuit}>
+              {copy.forceQuit}
+            </Button>
+            <Button onClick={() => setSaveFailed(false)}>{copy.back}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   if (!isShuttingDown) {
     return null;

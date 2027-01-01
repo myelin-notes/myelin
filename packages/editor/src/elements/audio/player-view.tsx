@@ -200,6 +200,8 @@ interface AudioPlayerViewProps {
   localPeerId: string;
   localMode: PeerMode;
   remotePeers: readonly LivePeer[];
+  /** Starts no transcription, but one this device had begun still finishes. */
+  locked: boolean;
   onRecorded: (
     data: Uint8Array,
     duration: number,
@@ -264,6 +266,7 @@ export function AudioPlayerView({
   localPeerId,
   localMode,
   remotePeers,
+  locked,
   onRecorded,
   onRecordingSaved,
   onTranscribed,
@@ -296,7 +299,9 @@ export function AudioPlayerView({
   const autoPickupAttemptedRef = useRef(false);
   const isRecording = recordingState === 'recording';
   const isRequestingRecording = recordingState === 'requesting';
-  const canTranscribe = getPlatform().transcription !== undefined;
+  const canTranscribe =
+    getPlatform().transcription !== undefined &&
+    (!locked || (localPeerId !== '' && transcribingPeerId === localPeerId));
   const hasTranscript = segments.length > 0;
   const activeIndex = activeSegmentIndex(segments, currentTime);
   const claimInput: TranscriptionCoordinationInput = {
@@ -364,7 +369,7 @@ export function AudioPlayerView({
   );
 
   // Drop the player bound to the previous blob when a new one arrives
-  // (re-recording or a remote Yjs update), and on unmount.
+  // (re-recording or a remote edit), and on unmount.
   useEffect(() => {
     if (!audioBuffer) {
       return;

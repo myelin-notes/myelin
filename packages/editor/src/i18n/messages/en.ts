@@ -61,6 +61,9 @@ const en = {
     available: (version: string) =>
       `Version ${version} is available. Install it and restart.`,
     failed: 'Update failed',
+    windowStillOpen:
+      'Another window didn’t finish saving, so the update was not installed. Check that window, then choose Update again.',
+    saveTimedOut: 'Saving took too long. Choose Update to try again.',
   },
   windowControls: {
     minimize: 'Minimize',
@@ -165,6 +168,7 @@ const en = {
       grid: 'Grid',
     },
     fileTypes: {
+      myelin: 'Canvas',
       mcanvas: 'Canvas',
     },
     createNew: {
@@ -401,6 +405,8 @@ const en = {
       `Delete ${count} ${count === 1 ? 'flag' : 'flags'}?`,
     deleteDescription: 'They will be removed from their notes.',
     editFailed: 'Could not update flags',
+    unreadNotes: (names: string) =>
+      `These notes couldn’t be read, so their flags aren’t shown: ${names}`,
   },
   graph: {
     title: 'Graph',
@@ -682,6 +688,8 @@ const en = {
         failed: 'Obsidian vault export failed',
         succeeded: (notes: number, media: number) =>
           `Exported ${notes} note${notes === 1 ? '' : 's'} and ${media} media file${media === 1 ? '' : 's'}.`,
+        unreadable: (names: string) =>
+          `These notes can’t be opened and were left out: ${names}`,
       },
       exportJson: {
         label: 'Export Workspace as JSON',
@@ -1156,6 +1164,9 @@ const en = {
           ? '1 flag uses this type. It will be deleted from your notes too.'
           : `${count} flags use this type. They will be deleted from your notes too.`,
       removeConfirm: 'Delete',
+      kept: 'The flag type was not deleted',
+      keptDescription: (names: string) =>
+        `These notes couldn’t be read and may still use it: ${names}`,
     },
     toolbar: {
       clickForOptions: 'click for options',
@@ -1515,24 +1526,49 @@ const en = {
       },
     },
   },
-  mediaMigration: {
-    title: 'Optimizing storage',
+  conversion: {
+    title: 'Update your library',
     description:
-      'Please keep Myelin open until this finishes. Also update Myelin on your other devices, or images, PDFs and audio may appear blank there.',
+      'Your notes are stored in an older format and need to be converted before you can open them. The originals stay on this device. Update Myelin on your other devices too: older versions can’t open converted notes.',
+    convert: 'Convert notes',
+    later: 'Not now',
+    retry: 'Try again',
+    cancel: 'Cancel',
+    converting: 'Converting your notes',
+    keepOpen: 'Please keep Myelin open until this finishes.',
     preparing: 'Preparing…',
     progress: (completed: number, total: number) =>
-      `${completed} of ${total} documents`,
-    finishing: 'Finishing upload…',
-    unreachable:
-      'Your repository can’t be reached right now. This will finish by itself once it’s back.',
-    continueWithoutWaiting: 'Continue without waiting',
-  },
-  pageFrameMigration: {
-    title: 'Updating your notes',
-    description:
-      'Page frames are moving to a new document format. This only happens once.',
-    progress: (completed: number, total: number) =>
       `${completed} of ${total} notes`,
+    finishing: 'Saving the converted notes…',
+    doneTitle: 'Some notes need attention',
+    doneDescription:
+      'Your library is ready, apart from these notes. A note that could not be converted was left exactly as it was.',
+    done: 'Continue',
+    needsConnection:
+      'Converting a synced library needs a connection to GitHub or Google Drive. Your notes are safe. Check your connection and try again.',
+    notConverted:
+      'This note is in an older format. Convert your library to open it.',
+    cannotOpen: 'This note can’t be opened',
+    skippedSummary: 'Some notes could not be synced.',
+    skipped:
+      'These notes could not be synced and were left as they are, here and in your repository:',
+    reasons: {
+      missing: 'Its file is missing.',
+      damaged: 'Its file is damaged.',
+      newer: 'It was made with a newer version of Myelin.',
+      'would-lose-content': 'Converting it would lose some of its content.',
+      failed: 'It could not be converted.',
+      crashed:
+        'Myelin closed while converting it, possibly because it is too large for this device.',
+      version: 'One of its stored versions could not be converted.',
+      'missing-media':
+        'Some pictures or files in it, or in its stored versions, are missing or damaged.',
+    },
+  },
+  unreadableNotes: {
+    title: 'No links or flags were changed',
+    description: (names: string) =>
+      `These notes can’t be read: ${names}. Restore an earlier version of them or delete them, then try again.`,
   },
   shutdown: {
     title: 'Saving changes…',
@@ -1541,6 +1577,10 @@ const en = {
       `Syncing ${count} change${count === 1 ? '' : 's'}…`,
     forceQuit: 'Quit anyway',
     forceQuitHint: 'Unsynced changes stay queued and will retry next launch.',
+    failedTitle: 'Couldn’t save your changes',
+    failedDescription:
+      'The window stayed open because saving failed. Quitting now loses the unsaved changes.',
+    back: 'Back to app',
   },
 };
 

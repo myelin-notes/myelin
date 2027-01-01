@@ -2,6 +2,22 @@ import { beforeEach, vi } from 'vitest';
 import { setPlatform } from '@myelin/editor/platform';
 import { createFakePlatform } from '@myelin/editor/test/fake-platform';
 import { resetFsCacheForTests } from '@/platform/tauri/fs-cache';
+import { initCanvasCore } from './canvas-core';
+
+// KaTeX lays formulas out in the DOM.
+vi.mock('@myelin/editor/elements/latex/measure', () => ({
+  EMPTY_WIDTH: 140,
+  EMPTY_HEIGHT: 44,
+  measureLatex: () => ({
+    width: 40,
+    height: 20,
+    ink: { width: 40, height: 20, top: 0 },
+  }),
+  measureFormula: () => ({ width: 40, height: 20, top: 0 }),
+  loadFormulaFonts: async () => {},
+}));
+
+initCanvasCore();
 
 // The `node` test environment has no DOMRect. A minimal stand-in lets canvas elements that compute
 // geometry be unit-tested without a full DOM.

@@ -93,7 +93,8 @@ export function getPdfExportPages(
       const anchor = element.pageAnchor;
       if (
         element.hidden ||
-        anchor?.kind !== 'pdf' ||
+        !anchor ||
+        !('page' in anchor) ||
         anchor.frameId !== target.uuid ||
         anchor.page !== key
       ) {

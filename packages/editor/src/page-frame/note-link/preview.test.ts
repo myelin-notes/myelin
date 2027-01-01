@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { VFSFileNode, VFSFolderNode } from '../../sync/repo/types';
-import type { YjsSyncSnapshot } from '../../sync/types';
-import { YDocManager } from '../../ydoc-manager';
-import { addMarkdownPageFrameToYDoc } from '../markdown/import';
+import type { DocumentSnapshot } from '../../sync/types';
+import { testDocument } from '../../test/canvas-document';
+import { addMarkdownPage } from '../markdown/import';
 import { getNoteLinkPreview, type NoteLinkPreviewSource } from './preview';
 
 function createFileNode(
   id: string,
   name: string,
-  fileType: VFSFileNode['fileType'] = 'mcanvas',
+  fileType: VFSFileNode['fileType'] = 'myelin',
 ): VFSFileNode {
   return {
     id,
@@ -35,12 +35,12 @@ function createFolderNode(id: string, name: string): VFSFolderNode {
 }
 
 async function createNoteUpdate(markdown: string): Promise<Uint8Array> {
-  const ydoc = new YDocManager();
-  await addMarkdownPageFrameToYDoc(ydoc, markdown);
-  return ydoc.encodeState();
+  const document = testDocument();
+  await addMarkdownPage(document, markdown);
+  return document.encode();
 }
 
-function createSnapshot(update: Uint8Array | null): YjsSyncSnapshot {
+function createSnapshot(update: Uint8Array | null): DocumentSnapshot {
   return {
     update,
     stateVector: new Uint8Array(),

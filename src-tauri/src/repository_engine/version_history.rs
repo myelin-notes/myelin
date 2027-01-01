@@ -1,5 +1,5 @@
 use super::{store, write_file, Changes, FileWrite, Store};
-use crate::repository_metadata::{Node, NodeKind};
+use crate::repository_metadata::{Manifest, Node, NodeKind};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 
@@ -57,6 +57,83 @@ pub(super) fn create(state: &mut Store, id: &str, force: bool) -> Result<(Value,
     Ok((version, changes))
 }
 
+fn root_id(manifest: &Manifest) -> Option<String> {
+    manifest
+        .nodes
+        .values()
+        .find(|node| node.is_folder() && node.system_kind() == Some("version-history-root"))
+        .map(|node| node.id.clone())
+}
+
+fn root_node(id: String, now: u64) -> Node {
+    Node {
+        id,
+        name: ".myelin-version-history".into(),
+        kind: NodeKind::Folder,
+        file_type: None,
+        parent_id: None,
+        tags: Vec::new(),
+        created_at: now.into(),
+        modified_at: now.into(),
+        system: Some(json!({ "kind": "version-history-root" })),
+        color: None,
+        extra: Default::default(),
+    }
+}
+
+fn version_node(
+    node: &Node,
+    id: String,
+    root_id: &str,
+    bytes: &[u8],
+    captured_at: u64,
+) -> Result<Node, String> {
+    let timestamp = chrono::DateTime::from_timestamp_millis(captured_at as i64)
+        .ok_or("Invalid version capture time")?
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    Ok(Node {
+        id,
+        name: format!("{} {timestamp}", node.name),
+        kind: NodeKind::File,
+        file_type: node.file_type.clone(),
+        parent_id: Some(root_id.into()),
+        tags: Vec::new(),
+        created_at: captured_at.into(),
+        modified_at: captured_at.into(),
+        system: Some(json!({
+            "kind": "file-version", "sourceFileId": node.id, "sourceFileType": node.file_type,
+            "sourceName": node.name, "sourceRevision": store::revision(bytes),
+            "capturedAt": captured_at, "byteLength": bytes.len()
+        })),
+        color: None,
+        extra: Default::default(),
+    })
+}
+
+/// Records `bytes` as a version of `node`, which a restore is about to take the place of on the
+/// remote, and returns the version. `None` if an earlier try already did.
+pub(super) fn keep_overwritten(
+    manifest: &mut Manifest,
+    node: &Node,
+    bytes: &[u8],
+) -> Result<Option<Node>, String> {
+    let revision = store::revision(bytes);
+    let id = store::revision(format!("{}:{revision}", node.id).as_bytes());
+    if manifest.node(&id).is_some() || manifest.is_deleted(&id) {
+        return Ok(None);
+    }
+    let now = node.modified_at.as_u64().unwrap_or_else(store::now);
+    let root = root_id(manifest).unwrap_or_else(|| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let folder = root_node(id.clone(), now);
+        manifest.nodes.insert(id.clone(), folder);
+        id
+    });
+    let version = version_node(node, id, &root, bytes, now)?;
+    manifest.nodes.insert(version.id.clone(), version.clone());
+    Ok(Some(version))
+}
+
 fn capture(
     state: &mut Store,
     node: &Node,
@@ -74,58 +151,20 @@ fn capture(
     {
         return Ok((Value::Null, Vec::new(), changes));
     }
-    let timestamp = chrono::DateTime::from_timestamp_millis(captured_at as i64)
-        .ok_or("Invalid version capture time")?
-        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let root = state
-        .manifest
-        .nodes
-        .values()
-        .find(|node| node.is_folder() && node.system_kind() == Some("version-history-root"))
-        .map(|node| node.id.clone());
+    let root = root_id(&state.manifest);
     let root_id = root
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let version_id = uuid::Uuid::new_v4().to_string();
-    let version = Node {
-        id: version_id.clone(),
-        name: format!("{} {timestamp}", node.name),
-        kind: NodeKind::File,
-        file_type: node.file_type.clone(),
-        parent_id: Some(root_id.clone()),
-        tags: Vec::new(),
-        created_at: captured_at.into(),
-        modified_at: captured_at.into(),
-        system: Some(json!({
-            "kind": "file-version", "sourceFileId": id, "sourceFileType": node.file_type,
-            "sourceName": node.name, "sourceRevision": source_revision,
-            "capturedAt": captured_at, "byteLength": bytes.len()
-        })),
-        color: None,
-        extra: Default::default(),
-    };
+    let version = version_node(node, version_id.clone(), &root_id, bytes, captured_at)?;
     let mut files = vec![FileWrite {
         name: store::file_name(&version)?,
         bytes: Some(STANDARD.encode(bytes)),
     }];
     state.transaction_active = true;
     if root.is_none() {
-        state.manifest.nodes.insert(
-            root_id.clone(),
-            Node {
-                id: root_id.clone(),
-                name: ".myelin-version-history".into(),
-                kind: NodeKind::Folder,
-                file_type: None,
-                parent_id: None,
-                tags: Vec::new(),
-                created_at: captured_at.into(),
-                modified_at: captured_at.into(),
-                system: Some(json!({ "kind": "version-history-root" })),
-                color: None,
-                extra: Default::default(),
-            },
-        );
+        let folder = root_node(root_id.clone(), captured_at);
+        state.manifest.nodes.insert(root_id.clone(), folder);
         state.queue("upsert-manifest-node", Some(&root_id), json!({}));
         changes.changed.push(root_id);
     }

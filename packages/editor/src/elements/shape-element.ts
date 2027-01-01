@@ -1,7 +1,7 @@
 import { PaintBucketIcon, PenToolIcon } from 'lucide-react';
-import type * as Y from 'yjs';
 import { resolveInkColor } from '../canvas-theme';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
+import type { ElementRecord } from '../element-record';
 import { rotateVector } from '../geometry';
 import type { Messages } from '../i18n/messages';
 import { parseCssColor } from '../pdf-export/color';
@@ -19,7 +19,7 @@ import {
   dashPattern,
   type StrokeStyle,
   type StrokeStyleUpdate,
-} from './stroke-element';
+} from './stroke-style';
 
 /** Number of segments used to approximate an ellipse outline in PDF export. */
 const ELLIPSE_PDF_SEGMENTS = 32;
@@ -50,14 +50,14 @@ export class ShapeElement extends AnchorableElement {
     this.updateBoundingBox();
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       shapeType: this.shapeType,
       color: this.style.color,
       size: this.style.size,
       ...(this.style.dashed ? { dashed: true } : {}),
       ...(this.filled ? { filled: true } : {}),
-      // Flat geometry stored directly as one Y.Map value; the shape's geometry
+      // Flat geometry stored directly as one value; the shape's geometry
       // is fully known at construction, so there is nothing to seed later.
       geom: [...this.geom],
     };
@@ -70,7 +70,7 @@ export class ShapeElement extends AnchorableElement {
   public setStrokeStyle(updates: StrokeStyleUpdate): void {
     this.style = { ...this.style, ...updates };
     this.updateBounds();
-    this.syncToYMap(updates);
+    this.writeFields(updates);
     this.onTransformChanged?.();
   }
 
@@ -80,68 +80,13 @@ export class ShapeElement extends AnchorableElement {
 
   public setFilled(filled: boolean): void {
     this.filled = filled;
-    this.syncToYMap({ filled });
+    this.writeFields({ filled });
     this.onTransformChanged?.();
   }
 
-  public toStrokePointRuns(maxWorldSpacing = 2): number[][] {
-    const g = this.geom;
-    const sx = Math.abs(this.scale.x);
-    const sy = Math.abs(this.scale.y);
-    const segment = (
-      ax: number,
-      ay: number,
-      bx: number,
-      by: number,
-    ): number[] => {
-      const worldLength = Math.hypot((bx - ax) * sx, (by - ay) * sy);
-      const steps = Math.max(1, Math.ceil(worldLength / maxWorldSpacing));
-      const points: number[] = [];
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        points.push(ax + (bx - ax) * t, ay + (by - ay) * t, 0.5);
-      }
-      return points;
-    };
-
-    switch (this.shapeType) {
-      case 'line':
-        return [segment(g[0], g[1], g[2], g[3])];
-      case 'rect':
-      case 'triangle': {
-        const vertices = coordinatePairs(g);
-        return vertices.map(([ax, ay], index) => {
-          const [bx, by] = vertices[(index + 1) % vertices.length];
-          return segment(ax, ay, bx, by);
-        });
-      }
-      case 'ellipse': {
-        const cx = g[0] + g[2] / 2;
-        const cy = g[1] + g[3] / 2;
-        const rx = g[2] / 2;
-        const ry = g[3] / 2;
-        const worldRadius = Math.max(Math.abs(rx) * sx, Math.abs(ry) * sy);
-        const steps = Math.max(
-          12,
-          Math.ceil((Math.PI * 2 * worldRadius) / maxWorldSpacing),
-        );
-        const points: number[] = [];
-        for (let i = 0; i <= steps; i++) {
-          const angle = (i / steps) * Math.PI * 2;
-          points.push(
-            cx + Math.cos(angle) * rx,
-            cy + Math.sin(angle) * ry,
-            0.5,
-          );
-        }
-        return [points];
-      }
-    }
-  }
-
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       shapeType: (v) => {
         this.shapeType = v as ShapeType;
         this.updateBounds();
@@ -171,11 +116,11 @@ export class ShapeElement extends AnchorableElement {
     });
   }
 
-  public override syncFromYMap(keys: Iterable<string>): void {
+  public override syncFromRecord(keys: Iterable<string>): void {
     const changed = [...keys];
-    super.syncFromYMap(changed);
+    super.syncFromRecord(changed);
     // Undoing the first fill deletes the key, which the field handler never sees.
-    if (changed.includes('filled') && !this.yMap?.has('filled')) {
+    if (changed.includes('filled') && !this.record?.has('filled')) {
       this.filled = false;
       this.onTransformChanged?.();
     }
@@ -415,11 +360,11 @@ export class ShapeElement extends AnchorableElement {
     this.updateBounds();
   }
 
-  /** Replace the local-frame geometry and mirror it into the backing Y.Map value. */
+  /** Replace the local-frame geometry and store it. */
   public setGeom(geom: number[]): void {
     this.geom = normalizeGeom(this.shapeType, geom);
     this.updateBoundingBox();
-    this.syncToYMap({ geom: [...this.geom] });
+    this.writeFields({ geom: [...this.geom] });
   }
 
   protected draw2D(ctx: CanvasRenderingContext2D, _deltaTime: number): void {

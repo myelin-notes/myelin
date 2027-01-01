@@ -15,6 +15,8 @@ mod note_text_index;
 mod oauth_loopback;
 mod onenote_import;
 mod pdf_export;
+#[cfg(target_os = "macos")]
+mod quit_gate;
 mod repository_bootstrap;
 mod repository_engine;
 mod repository_metadata;
@@ -35,6 +37,8 @@ pub fn run() {
             webview_crash::setup(app.handle());
             #[cfg(target_os = "macos")]
             tablet_eraser::install(app.handle());
+            #[cfg(target_os = "macos")]
+            quit_gate::install(app.handle());
             #[cfg(desktop)]
             {
                 app.handle()
@@ -108,6 +112,11 @@ pub fn run() {
             repository_engine::repository_operation,
             repository_engine::repository_sync,
             repository_engine::repository_release,
+            repository_engine::repository_store_media,
+            repository_engine::repository_load_media,
+            repository_engine::repository_convert_canvas,
+            repository_engine::repository_convert_library,
+            repository_engine::repository_cancel_conversion,
             repository_engine::repository_auth_response,
             note_text_index::index_note_text,
             note_text_index::list_note_flags,
@@ -154,6 +163,12 @@ pub fn run() {
                 webview.label(),
                 "cause unavailable",
             );
+            #[cfg(target_os = "macos")]
+            quit_gate::web_content_terminated(webview.app_handle(), webview.label());
+            // Setting this handler turns off Tauri's own reload, and the window stays blank without one.
+            if let Err(error) = webview.reload() {
+                eprintln!("could not reload the terminated WebView: {error}");
+            }
         });
     }
 
@@ -182,7 +197,26 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_mcp_bridge::init());
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                quit_gate::window_destroyed(window.app_handle());
+            }
+        });
+    }
+
     builder
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                repository_engine::page_started(webview.app_handle(), webview.label());
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                repository_engine::app_exiting(app);
+            }
+        });
 }

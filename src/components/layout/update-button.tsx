@@ -25,7 +25,11 @@ export function UpdateButton() {
       setInstalling(false);
       setProgress(null);
       toast.error(strings.updater.failed, {
+        id: 'update-failed',
         description: errorDescription(error),
+        // It can arrive a minute after the click, when nobody is watching.
+        duration: Number.POSITIVE_INFINITY,
+        closeButton: true,
       });
     });
   }, [strings.updater.failed, update]);

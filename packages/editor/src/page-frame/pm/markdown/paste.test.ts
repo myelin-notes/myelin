@@ -1,4 +1,5 @@
 import { EditorState } from 'prosemirror-state';
+import type { EditorView } from 'prosemirror-view';
 import { describe, expect, it } from 'vitest';
 import { parseMarkdownToDoc } from '../../markdown/parser';
 import { schema } from '../schema';
@@ -6,6 +7,7 @@ import {
   buildMarkdownPasteSlice,
   buildMarkdownPasteTransaction,
   hasParsedMarkdownBlock,
+  markdownPastePlugin,
 } from './paste';
 
 describe('markdown paste', () => {
@@ -92,5 +94,29 @@ describe('markdown paste', () => {
         },
       ],
     });
+  });
+
+  it('leaves what was copied out of an editor to the blocks in its HTML', () => {
+    const view = {
+      state: EditorState.create({ schema }),
+      dispatch: () => {},
+    } as unknown as EditorView;
+    // What copying a paragraph and a Python block puts on the clipboard.
+    const data: Record<string, string> = {
+      'text/plain': 'above\n\n# compute\nprint(1)',
+      'text/html':
+        '<p data-pm-slice="1 1 []">above</p><pre data-language="python" data-block-id="x"><code># compute\nprint(1)</code></pre>',
+    };
+    const event = {
+      clipboardData: { getData: (type: string) => data[type] ?? '' },
+      preventDefault: () => {},
+    } as unknown as ClipboardEvent;
+    const plugin = markdownPastePlugin();
+    const paste = () =>
+      plugin.props.handlePaste?.call(plugin, view, event, undefined as never);
+
+    expect(paste()).toBe(false);
+    data['text/html'] = '';
+    expect(paste()).toBe(true);
   });
 });

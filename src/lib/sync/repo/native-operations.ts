@@ -159,8 +159,8 @@ export interface NativeOperationResults {
   'write-file': NativeRevision;
   'import-file': NativeRevision;
   'import-one-note': OneNoteImportResult;
-  'rename-references': RenameReferencesResult;
-  'edit-flags': null;
+  'rename-references': RenameReferencesResult | { unreadableNotes: string[] };
+  'edit-flags': { unreadableNotes: string[] } | null;
   'create-file-version': FileVersion | null;
   'restore-file-version': null;
   'delete-file': null;

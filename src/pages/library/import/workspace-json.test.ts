@@ -1,21 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
 import {
-  getCanvasStyleOverride,
-  setCanvasStyle,
-} from '@myelin/editor/canvas-style';
+  type CanvasDocument,
+  LiveStroke,
+  PenOptions,
+} from '@myelin/editor/canvas-core';
 import { ElementType } from '@myelin/editor/elements/element-type';
-import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
 import { invoke } from '@tauri-apps/api/core';
+import type { VFSFileNode } from '@/lib/sync';
+import { buildCanvas, withSavedCanvas } from '@/lib/sync/open-canvas';
 import { MAX_PEN_PRESETS } from '@/lib/sync/repo/config';
 import {
   exportWorkspaceJson,
-  serializeNoteElements,
+  noteJson,
 } from '@/pages/library/export/workspace-json';
-import {
-  NOTE_JSON_VERSION,
-  type NoteJson,
-} from '@/pages/library/export/workspace-json-format';
+import type { LegacyNoteJson } from '@/pages/library/export/workspace-json-format';
 import type { VaultFileEntry } from '@/pages/library/export/workspace-plan';
 import {
   getRepositoryTestStorage,
@@ -23,7 +23,12 @@ import {
 } from '@/test/repository-test-utils';
 import { TestRepository } from '@/test/test-repository';
 import { resolveImportRootName } from './import-tree';
-import { importWorkspaceJson, rebuildNote } from './workspace-json';
+import {
+  canvasFromNoteJson,
+  type NoteIdResolver,
+  parseNoteJson,
+} from './note-json';
+import { importWorkspaceJson } from './workspace-json';
 
 vi.mock('@tauri-apps/api/core', () => ({
   convertFileSrc: (path: string) => path,
@@ -31,194 +36,134 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
-/** Find the first note-link mark's attrs anywhere in a page frame's PM content. */
-function findNoteLinkAttrs(
-  content: unknown,
-): Record<string, unknown> | undefined {
-  if (Array.isArray(content)) {
-    for (const child of content) {
-      const found = findNoteLinkAttrs(child);
-      if (found) {
-        return found;
-      }
-    }
-    return undefined;
-  }
-  if (!content || typeof content !== 'object') {
-    return undefined;
-  }
-  const node = content as {
-    type?: unknown;
-    attrs?: Record<string, unknown>;
-    content?: unknown;
-  };
-  return node.type === 'noteLink'
-    ? node.attrs
-    : findNoteLinkAttrs(node.content);
+let repositories = 0;
+
+function createTestRepository() {
+  repositories += 1;
+  return new TestRepository(`repositories/json-${repositories}`);
 }
 
-function pageFrameContent(elements: Record<string, unknown>[]): unknown {
-  return elements.find((element) => element.type === ElementType.PAGE_FRAME)
-    ?.content;
+/** Exports a canvas as JSON and imports it into another repository. */
+async function roundTrip(
+  build: (document: CanvasDocument) => void | Promise<void>,
+  resolve?: NoteIdResolver,
+) {
+  const source = createTestRepository();
+  const id = await source.createFile(
+    'Sample',
+    'myelin',
+    null,
+    await buildCanvas(source, build),
+  );
+  const node = (await source.getNode(id)) as VFSFileNode;
+  const note = parseNoteJson(await noteJson(source, node), 'Sample.json');
+  const target = createTestRepository();
+  const imported = await target.createFile(
+    'Sample',
+    'myelin',
+    null,
+    await canvasFromNoteJson(target, note, resolve),
+  );
+  return { source, id, target, imported };
 }
 
-/** Build a note with a page frame (text), a stroke, and an image (binary). */
-async function buildSampleDoc(): Promise<YDocManager> {
-  const ydoc = new YDocManager();
-  await addMarkdownPageFrameToYDoc(ydoc, '# Title\n\nHello **world**', {
-    displayName: 'Page',
+const contents = (repository: TestRepository, id: string) =>
+  withSavedCanvas(repository, id, async ({ document, media }) => {
+    await media.loaded();
+    return document.elements.map((element) => ({
+      id: element.id,
+      ...element.fields,
+      ...(element.type === ElementType.PAGE_FRAME && {
+        text: document.page(element.id).doc.toJSON(),
+      }),
+    }));
   });
-  ydoc.createElementMap(ElementType.STROKE, 'stroke-1', {
-    offsetX: 5,
-    offsetY: 6,
-    scaleX: 1,
-    scaleY: 1,
-    color: '#ff0000',
-    size: 4,
-    hasPressure: false,
-    points: [0, 0, 0.5, 10, 12, 0.7],
-  });
-  ydoc.createElementMap(ElementType.IMAGE, 'image-1', {
-    offsetX: 20,
-    offsetY: 30,
-    scaleX: 1,
-    scaleY: 1,
-    // Include high bytes to exercise base64 fidelity.
-    imageData: new Uint8Array([0, 1, 2, 200, 254, 255]),
-    naturalWidth: 2,
-    naturalHeight: 3,
-    cropX: 0,
-    cropY: 0,
-    cropW: 2,
-    cropH: 3,
-  });
-  return ydoc;
-}
 
 describe('workspace JSON round-trip', () => {
-  it('reproduces strokes, text, and binaries through export and import', async () => {
-    const original = await buildSampleDoc();
-    const elements = serializeNoteElements(original);
-
-    // Simulate writing to and reading back from a JSON file on disk.
-    const note: NoteJson = {
-      version: NOTE_JSON_VERSION,
-      name: 'Sample',
-      fileType: 'mcanvas',
-      tags: ['a', 'b'],
-      createdAt: 1,
-      modifiedAt: 2,
-      elements,
-    };
-    const reparsed = JSON.parse(JSON.stringify(note)) as NoteJson;
-
-    const rebuilt = new YDocManager();
-    rebuildNote(rebuilt, reparsed);
-
-    // Covers element order, stroke points, page-frame ProseMirror content, and base64 image bytes.
-    expect(serializeNoteElements(rebuilt)).toEqual(elements);
-  });
-
-  it('restores a canvas style, dropping a background image that is not a PNG data URL', () => {
-    const source = new YDocManager();
-    setCanvasStyle(source.doc, { pattern: 'dots', patternColor: '#112233' });
-    const note: NoteJson = {
-      version: NOTE_JSON_VERSION,
-      name: 'Styled',
-      fileType: 'mcanvas',
-      tags: [],
-      createdAt: 1,
-      modifiedAt: 2,
-      canvasStyle: {
-        ...getCanvasStyleOverride(source.doc),
-        image: { src: 'https://example.com/tile.png', width: 10, height: 10 },
-        unknown: 'x',
+  it('reproduces strokes, text, media and the canvas style', async () => {
+    const image = new Uint8Array([0, 1, 2, 200, 254, 255]);
+    const { source, id, target, imported } = await roundTrip(
+      async (document) => {
+        await addMarkdownPage(document, '# Title\n\nHello **world**', {
+          displayName: 'Page',
+        });
+        document.add(ElementType.IMAGE, crypto.randomUUID(), {
+          offsetX: 20,
+          offsetY: 30,
+          imageData: image,
+          naturalWidth: 2,
+          naturalHeight: 3,
+          cropX: 0,
+          cropY: 0,
+          cropW: 2,
+          cropH: 3,
+        });
+        const pen = new PenOptions(4, true, 0, false, false);
+        const stroke = new LiveStroke(pen, 0.5);
+        stroke.point(5, 6, 0.5, 1, false);
+        stroke.point(15, 18, 0.7, 1, false);
+        document.addStroke(stroke, 0xff0000ff);
+        document.canvasStyle.set({ pattern: 'dots', patternColor: '#112233' });
       },
-      elements: [],
-    };
+    );
 
-    const rebuilt = new YDocManager();
-    rebuildNote(rebuilt, JSON.parse(JSON.stringify(note)) as NoteJson);
-
-    const restored = getCanvasStyleOverride(rebuilt.doc);
-    expect(restored.pattern).toBe('dots');
-    expect(restored.patternColor).toBe('#112233');
-    expect(restored.image).toBeUndefined();
-    expect(restored).not.toHaveProperty('unknown');
-  });
-
-  it('remaps note-link ids to the imported note when rebuilding', async () => {
-    // Author a note whose link resolved to some id in the source workspace.
-    const source = new YDocManager();
-    await addMarkdownPageFrameToYDoc(source, 'See [[Target Note]]', {
-      resolveNoteLinkId: async () => 'old-source-id' as never,
+    const elements = await contents(target, imported);
+    expect(elements).toHaveLength(3);
+    expect(elements).toEqual(await contents(source, id));
+    expect(elements).toContainEqual(
+      expect.objectContaining({ imageData: image }),
+    );
+    await withSavedCanvas(target, imported, ({ document }) => {
+      expect(document.canvasStyle.own).toMatchObject({
+        pattern: 'dots',
+        patternColor: '#112233',
+      });
     });
-    const note: NoteJson = {
-      version: NOTE_JSON_VERSION,
-      name: 'Sample',
-      fileType: 'mcanvas',
-      tags: [],
-      createdAt: 1,
-      modifiedAt: 2,
-      elements: serializeNoteElements(source),
-    };
-    expect(findNoteLinkAttrs(pageFrameContent(note.elements))?.noteId).toBe(
-      'old-source-id',
-    );
-
-    // Import remaps the stale id to the target note's new id in this workspace.
-    const rebuilt = new YDocManager();
-    rebuildNote(
-      rebuilt,
-      JSON.parse(JSON.stringify(note)) as NoteJson,
-      (title) => (title === 'Target Note' ? ('new-target-id' as never) : null),
-    );
-
-    const attrs = findNoteLinkAttrs(
-      pageFrameContent(serializeNoteElements(rebuilt)),
-    );
-    expect(attrs?.noteId).toBe('new-target-id');
-    expect(attrs?.title).toBe('Target Note');
   });
 
-  it('clears a note-link id and frame when the target is not imported', async () => {
-    const source = new YDocManager();
-    await addMarkdownPageFrameToYDoc(source, 'See [[Missing Note]]', {
-      resolveNoteLinkId: async () => 'old-source-id' as never,
+  it('points note links at the imported notes and clears those to any other', async () => {
+    const newId = crypto.randomUUID();
+    const { target, imported } = await roundTrip(
+      async (document) => {
+        await addMarkdownPage(document, 'See [[Here]] and [[Elsewhere]]', {
+          resolveNoteLinkId: async () => crypto.randomUUID(),
+        });
+      },
+      (title) => (title === 'Here' ? newId : null),
+    );
+
+    await withSavedCanvas(target, imported, ({ document }) => {
+      expect(
+        document.noteLinks().map(({ title, targetId }) => [title, targetId]),
+      ).toEqual([
+        ['Here', newId],
+        ['Elsewhere', null],
+      ]);
     });
-    const note: NoteJson = {
-      version: NOTE_JSON_VERSION,
-      name: 'Sample',
-      fileType: 'mcanvas',
-      tags: [],
-      createdAt: 1,
-      modifiedAt: 2,
-      elements: serializeNoteElements(source),
-    };
-
-    const rebuilt = new YDocManager();
-    rebuildNote(
-      rebuilt,
-      JSON.parse(JSON.stringify(note)) as NoteJson,
-      () => null,
-    );
-
-    const attrs = findNoteLinkAttrs(
-      pageFrameContent(serializeNoteElements(rebuilt)),
-    );
-    expect(attrs?.noteId).toBeNull();
-    expect(attrs?.pageFrameId).toBeNull();
   });
 
-  it('converts a page frame exported before format 3 into the current schema', () => {
-    const note: NoteJson = {
-      version: NOTE_JSON_VERSION,
+  it('hands an export from before version 1 to the converter as the document it was', async () => {
+    const link = (title: string, noteId: string | null) => ({
+      type: 'noteLink',
+      attrs: { title, noteId, pageFrameId: null },
+    });
+    const note: LegacyNoteJson = {
+      version: 1,
       name: 'Old export',
       fileType: 'mcanvas',
       tags: [],
       createdAt: 1,
       modifiedAt: 2,
+      canvasStyle: {
+        pattern: 'dots',
+        image: { src: 'https://example.com/tile.png', width: 10, height: 10 },
+      },
       elements: [
+        {
+          type: ElementType.IMAGE,
+          uuid: 'image-1',
+          imageData: { __bytes__: 'AAECyP7/' },
+        },
         {
           type: ElementType.PAGE_FRAME,
           uuid: 'frame-1',
@@ -234,84 +179,72 @@ describe('workspace JSON round-trip', () => {
                   {
                     type: 'text',
                     text: '[[Target]]',
-                    marks: [
-                      {
-                        type: 'noteLink',
-                        attrs: {
-                          title: 'Target',
-                          noteId: 'x',
-                          pageFrameId: null,
-                        },
-                      },
-                    ],
+                    marks: [link('Target', 'x')],
                   },
                 ],
-              },
-              {
-                type: 'codeBlock',
-                content: [{ type: 'text', text: '```py\nx = 1\n```' }],
               },
             ],
           },
         },
       ],
     };
+    const repository = createTestRepository();
+    const convert = vi
+      .spyOn(repository, 'convertLegacyCanvas')
+      .mockImplementation(async (bytes) => bytes);
 
-    const rebuilt = new YDocManager();
-    rebuildNote(rebuilt, note, (title) =>
-      title === 'Target' ? ('target-id' as never) : null,
+    await canvasFromNoteJson(
+      repository,
+      parseNoteJson(JSON.stringify(note), 'Old export.json'),
+      (title) => (title === 'Target' ? 'target-id' : null),
     );
 
-    const [frame] = serializeNoteElements(rebuilt);
-    expect(frame.contentFormat).toBe(3);
-    expect(frame.content).toEqual({
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          attrs: { lineSpacing: null },
-          content: [
-            { type: 'text', text: 'See ' },
-            {
-              type: 'noteLink',
-              attrs: {
-                title: 'Target',
-                noteId: 'target-id',
-                pageFrameId: null,
-              },
-            },
-          ],
-        },
-        {
-          type: 'codeBlock',
-          attrs: { language: 'py', blockId: null },
-          content: [{ type: 'text', text: 'x = 1' }],
-        },
-      ],
-    });
-  });
-
-  it('decodes image bytes back to the original Uint8Array', async () => {
-    const original = await buildSampleDoc();
-    const note: NoteJson = {
-      version: NOTE_JSON_VERSION,
-      name: 'Sample',
-      fileType: 'mcanvas',
-      tags: [],
-      createdAt: 1,
-      modifiedAt: 2,
-      elements: serializeNoteElements(original),
-    };
-
-    const rebuilt = new YDocManager();
-    rebuildNote(rebuilt, JSON.parse(JSON.stringify(note)) as NoteJson);
-
-    const image = rebuilt.elements
-      .toArray()
-      .find((map) => map.get('type') === ElementType.IMAGE);
-    expect(image?.get('imageData')).toEqual(
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, convert.mock.calls[0][0]);
+    const [image, frame] = doc.getArray<Y.Map<unknown>>('elements');
+    expect(image.get('imageData')).toEqual(
       new Uint8Array([0, 1, 2, 200, 254, 255]),
     );
+    expect(frame.get('contentFormat')).toBe(2);
+    const paragraph = doc.getXmlFragment('pf-frame-1').get(0) as Y.XmlElement;
+    expect(paragraph.nodeName).toBe('paragraph');
+    expect((paragraph.get(0) as Y.XmlText).toDelta()).toEqual([
+      { insert: 'See ' },
+      {
+        insert: '[[Target]]',
+        attributes: { noteLink: link('Target', 'target-id').attrs },
+      },
+    ]);
+    const style = doc.getMap('canvasStyle').toJSON();
+    expect(style.pattern).toBe('dots');
+    expect(style.image).toBeUndefined();
+  });
+
+  it('leaves nothing behind for a note the converter refuses', async () => {
+    resetRepositoryTestDoubles();
+    const storage = getRepositoryTestStorage();
+    const old = { version: 1, tags: [], elements: [] };
+    for (const name of ['Good', 'Damaged']) {
+      await storage.writeTextFile(
+        `/old/${name}.json`,
+        JSON.stringify({ ...old, name }),
+      );
+    }
+    const repository = createTestRepository();
+    const good = await buildCanvas(repository, () => {});
+    vi.spyOn(repository, 'convertLegacyCanvas')
+      .mockRejectedValueOnce('would-lose-content')
+      .mockResolvedValue(good);
+
+    const result = await importWorkspaceJson({
+      repository,
+      parentId: null,
+      dirPath: '/old',
+    });
+
+    expect(result).toMatchObject({ notesImported: 1, skippedFiles: 1 });
+    const [, files] = await repository.listDirectory(result.rootFolderId);
+    expect(files).toHaveLength(1);
   });
 
   it('restores folder, media and workspace settings into an existing workspace', async () => {

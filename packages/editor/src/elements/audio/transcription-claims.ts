@@ -2,7 +2,7 @@
  * A claim is the claiming peer's id in the element's `transcribingPeerId` field, written the
  * moment transcription starts. It is valid only while that peer is present in the live session
  * (or while it is our own claim with a job running in this window) and goes inert once
- * `transcript` is set. No wall-clock leases; races resolve via Yjs LWW — worst case a duplicate
+ * `transcript` is set. No wall-clock leases; in a race the last write wins — worst case a duplicate
  * Whisper run, which converges.
  */
 

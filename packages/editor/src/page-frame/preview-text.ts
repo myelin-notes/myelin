@@ -1,7 +1,5 @@
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
+import { readCanvas } from '../canvas-core/read';
 import { ElementType } from '../elements/element-type';
-import { YDocManager } from '../ydoc-manager';
-import { schema } from './pm/schema';
 
 const MAX_PREVIEW_LENGTH = 360;
 
@@ -26,38 +24,19 @@ function truncatePreviewText(text: string): string {
   return `${truncated}...`;
 }
 
-export function extractCanvasPreviewText(update: Uint8Array | null): string {
-  if (!update || update.byteLength === 0) {
-    return '';
-  }
-
-  const ydoc = YDocManager.fromUpdate(update);
-  const pageFrameTexts: string[] = [];
-
-  for (let i = 0; i < ydoc.elements.length; i++) {
-    const yMap = ydoc.elements.get(i);
-    if (yMap.get('type') !== ElementType.PAGE_FRAME) {
-      continue;
-    }
-
-    const uuid = yMap.get('uuid');
-    if (typeof uuid !== 'string') {
-      continue;
-    }
-
-    const fragment = ydoc.getXmlFragment(uuid);
-    if (fragment.length === 0) {
-      continue;
-    }
-
-    const doc = yXmlFragmentToProseMirrorRootNode(fragment, schema);
-    const text = normalizePreviewText(
-      doc.textBetween(0, doc.content.size, '\n', ' '),
-    );
-    if (text) {
-      pageFrameTexts.push(text);
-    }
-  }
-
-  return truncatePreviewText(pageFrameTexts.join('\n\n'));
+export async function extractCanvasPreviewText(
+  bytes: Uint8Array | null,
+): Promise<string> {
+  const texts = await readCanvas(bytes, (document) =>
+    document.elements
+      .filter((element) => element.type === ElementType.PAGE_FRAME)
+      .map(({ id }) => {
+        const { doc } = document.page(id);
+        return normalizePreviewText(
+          doc.textBetween(0, doc.content.size, '\n', ' '),
+        );
+      })
+      .filter(Boolean),
+  );
+  return truncatePreviewText((texts ?? []).join('\n\n'));
 }

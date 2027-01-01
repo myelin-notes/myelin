@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { decodeMessage, encodeMessage, type SyncMessage } from './protocol';
+import {
+  decodeMessage,
+  encodeMessage,
+  type PeerControlMessage,
+} from './protocol';
 
 function encodePeerJson(payload: Record<string, unknown>): Uint8Array {
   const json = new TextEncoder().encode(JSON.stringify(payload));
@@ -11,8 +15,7 @@ function encodePeerJson(payload: Record<string, unknown>): Uint8Array {
 
 describe('peer presence messages', () => {
   it('round-trips a peer control message through encode/decode', () => {
-    const message: SyncMessage = {
-      type: 'peer',
+    const message: PeerControlMessage = {
       peerId: 'peer-a',
       kind: 'hello',
       mode: 'owner-device',
@@ -22,8 +25,7 @@ describe('peer presence messages', () => {
   });
 
   it('encodes repeated peer messages as distinct bytes', () => {
-    const message: SyncMessage = {
-      type: 'peer',
+    const message: PeerControlMessage = {
       peerId: 'peer-a',
       kind: 'heartbeat',
       mode: 'owner-device',
@@ -43,7 +45,6 @@ describe('peer presence messages', () => {
     );
 
     expect(decoded).toEqual({
-      type: 'peer',
       peerId: 'peer-a',
       kind: 'hello',
       mode: 'owner-device',
@@ -60,7 +61,6 @@ describe('peer presence messages', () => {
         }),
       ),
     ).toEqual({
-      type: 'peer',
       peerId: 'peer-a',
       kind: 'hello',
       mode: 'owner-device',

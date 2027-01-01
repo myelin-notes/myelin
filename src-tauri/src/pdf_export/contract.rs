@@ -57,6 +57,9 @@ pub enum PageItem {
     Path {
         /// Flat list of absolute points: [x0, y0, x1, y1, ...] in PDF points.
         pts: Vec<f32>,
+        /// Index of each outline's first point when there are several, filled together.
+        #[serde(default)]
+        starts: Vec<usize>,
         closed: bool,
         #[serde(default)]
         fill: Option<[u8; 3]>,

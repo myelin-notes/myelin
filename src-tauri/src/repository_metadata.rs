@@ -42,6 +42,10 @@ pub(crate) struct Node {
     pub extra: Map<String, Value>,
 }
 
+/// What a version 1 note is called in its metadata. Devices without version 1 may still write
+/// `mcanvas` over it, so only a file's header says which format it holds.
+pub(crate) const CANVAS_FILE_TYPE: &str = "myelin";
+
 impl Node {
     pub fn is_file(&self) -> bool {
         self.kind == NodeKind::File
@@ -60,7 +64,10 @@ impl Node {
     }
 
     pub fn is_canvas(&self) -> bool {
-        self.file_type.as_deref() == Some("mcanvas")
+        matches!(
+            self.file_type.as_deref(),
+            Some("mcanvas" | CANVAS_FILE_TYPE)
+        )
     }
 
     pub fn validate(&self, id: &str) -> Result<(), String> {
@@ -295,6 +302,8 @@ pub(crate) fn assemble(records: &HashMap<String, Vec<u8>>) -> Result<Manifest, S
             let node = parse_node(id, record["node"].take())?;
             let links = match record["links"].take() {
                 Value::Array(links) => links,
+                // The native app leaves links out: they derive from the document.
+                Value::Null => Vec::new(),
                 _ => return Err("Invalid stored note links".into()),
             };
             manifest.nodes.insert(id.into(), node);

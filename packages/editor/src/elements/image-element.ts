@@ -2,14 +2,14 @@ import {
   Crop as CropIcon,
   ExternalLink as ExternalLinkIcon,
 } from 'lucide-react';
-import type * as Y from 'yjs';
 import type { DrawableCanvas, Vector2 } from '../drawable-canvas';
+import type { ElementRecord } from '../element-record';
 import { rotateVector } from '../geometry';
 import type { Messages } from '../i18n/messages';
 import type { PdfHarvestContext } from '../pdf-export/harvest';
 import { getPlatform } from '../platform';
-import type { YDocManager } from '../ydoc-manager';
 import { AnchorableElement } from './anchorable-element';
+import type { CanvasElementContext } from './canvas-element-context';
 import type { ResizeHandle, SelectionToolbarItem } from './drawable-element';
 import { ElementType } from './element-type';
 
@@ -49,7 +49,7 @@ export class ImageElement extends AnchorableElement {
   private _cropKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private _cropResizeBaseline: CropResizeBaseline | null = null;
   private _cropEntrySnapshot: CropEntrySnapshot | null = null;
-  private _ydoc: YDocManager | null = null;
+  private endStep: () => void = () => {};
   private _editingCropCanvas: DrawableCanvas | null = null;
   private _sourceUrl: string | null = null;
 
@@ -57,7 +57,7 @@ export class ImageElement extends AnchorableElement {
     super(uuid, ElementType.IMAGE);
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       naturalWidth: this._naturalWidth,
       naturalHeight: this._naturalHeight,
@@ -68,9 +68,9 @@ export class ImageElement extends AnchorableElement {
     };
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       naturalWidth: (v) => {
         this._naturalWidth = v as number;
       },
@@ -169,7 +169,7 @@ export class ImageElement extends AnchorableElement {
     this._cropH = this._naturalHeight;
     this._sourceUrl = sourceUrl ?? null;
     this.updateBox();
-    this.syncToYMap({
+    this.writeFields({
       imageData: new Uint8Array(data),
       ...(sourceUrl ? { sourceUrl } : {}),
       naturalWidth: this._naturalWidth,
@@ -296,15 +296,15 @@ export class ImageElement extends AnchorableElement {
     this.updateBox();
   }
 
-  public override bindSharedYState(ydoc: YDocManager): void {
-    this._ydoc = ydoc;
+  public override configureCanvas(context: CanvasElementContext): void {
+    this.endStep = context.endStep ?? this.endStep;
   }
 
   public enterCropMode(): void {
     if (this._cropMode || !this._bitmap || this._naturalWidth === 0) {
       return;
     }
-    this._ydoc?.undoManager.stopCapturing();
+    this.endStep();
     this._cropMode = true;
     this._cropEntrySnapshot = {
       cropX: this._cropX,
@@ -335,7 +335,7 @@ export class ImageElement extends AnchorableElement {
     }
     this._cropResizeBaseline = null;
     this._cropEntrySnapshot = null;
-    this._ydoc?.undoManager.stopCapturing();
+    this.endStep();
     this.onTransformChanged?.();
   }
 
@@ -350,7 +350,7 @@ export class ImageElement extends AnchorableElement {
       this._cropW = snap.cropW;
       this._cropH = snap.cropH;
       this.updateBox();
-      this.syncToYMap({
+      this.writeFields({
         cropX: snap.cropX,
         cropY: snap.cropY,
         cropW: snap.cropW,
@@ -513,7 +513,7 @@ export class ImageElement extends AnchorableElement {
     this._cropW = newCw;
     this._cropH = newCh;
     this.updateBox();
-    this.syncToYMap({
+    this.writeFields({
       cropX: newCx,
       cropY: newCy,
       cropW: newCw,

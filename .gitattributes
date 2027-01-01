@@ -1,2 +1,4 @@
 # Normalize line endings to LF in the repo and on checkout.
 * text=auto eol=lf
+# Built by scripts/build-canvas-wasm.mjs
+packages/editor/src/canvas-core/generated/** -diff linguist-generated

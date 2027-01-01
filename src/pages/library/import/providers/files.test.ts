@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
 import en from '@myelin/editor/i18n/messages/en';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
 import {
   getRepositoryTestStorage,
   resetRepositoryTestDoubles,
@@ -105,11 +103,8 @@ describe('files import provider', () => {
     expect(files.map((file) => file.name)).toEqual(['Analysis']);
     const session = await repository.openSession(files[0].id);
     try {
-      const uuid = session.ydoc.elements.get(0).get('uuid') as string;
-      const doc = yXmlFragmentToProseMirrorRootNode(
-        session.ydoc.getXmlFragment(uuid),
-        schema,
-      );
+      const [page] = session.document.elements;
+      const { doc } = session.document.page(page.id);
       const blocks = doc.children.map((node) => [
         node.type.name,
         node.textContent,

@@ -193,6 +193,7 @@ fn draw_item(
         }
         PageItem::Path {
             pts,
+            starts,
             closed,
             fill: fill_c,
             stroke: stroke_c,
@@ -200,7 +201,7 @@ fn draw_item(
             dash,
             opacity,
         } => {
-            if let Some(path) = build_path(pts, *closed) {
+            if let Some(path) = build_path(pts, starts, *closed) {
                 paint_path(
                     surface,
                     &path,
@@ -291,16 +292,20 @@ fn paint_path(
     }
 }
 
-fn build_path(pts: &[f32], closed: bool) -> Option<krilla::geom::Path> {
+fn build_path(pts: &[f32], starts: &[usize], closed: bool) -> Option<krilla::geom::Path> {
     if pts.len() < 4 {
         return None;
     }
     let mut pb = PathBuilder::new();
-    pb.move_to(pts[0], pts[1]);
-    let mut i = 2;
-    while i + 1 < pts.len() {
-        pb.line_to(pts[i], pts[i + 1]);
-        i += 2;
+    for (i, &[x, y]) in pts.as_chunks::<2>().0.iter().enumerate() {
+        if i > 0 && starts.binary_search(&i).is_err() {
+            pb.line_to(x, y);
+            continue;
+        }
+        if i > 0 && closed {
+            pb.close();
+        }
+        pb.move_to(x, y);
     }
     if closed {
         pb.close();
@@ -383,5 +388,38 @@ mod tests {
         let bytes = render(request).unwrap();
         let text = String::from_utf8_lossy(&bytes);
         assert!(text.contains("/MediaBox[0 0 150 120]"), "{text}");
+    }
+
+    #[test]
+    fn overlapping_outlines_of_one_path_fill_together() {
+        let bytes = render(
+            serde_json::from_value(serde_json::json!({
+                "kind": "canvas",
+                "pages": [{"widthPt": 100, "heightPt": 80, "items": [{
+                    "t": "path",
+                    "pts": [10, 10, 40, 10, 40, 30, 10, 30, 20, 20, 50, 20, 50, 40, 20, 40],
+                    "starts": [0, 4],
+                    "closed": true,
+                    "fill": [255, 0, 0]
+                }]}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let start = bytes.windows(7).position(|w| w == b"stream\n").unwrap() + 7;
+        let mut content = String::new();
+        std::io::Read::read_to_string(
+            &mut flate2::read::ZlibDecoder::new(&bytes[start..]),
+            &mut content,
+        )
+        .unwrap();
+        // Flipped to the page's top-left corner, then both outlines in one nonzero fill: `f*`
+        // would leave their overlap empty.
+        assert_eq!(
+            content.split_whitespace().collect::<Vec<_>>().join(" "),
+            "q 1 0 0 -1 0 80 cm 1 0 0 rg \
+             10 10 m 40 10 l 40 30 l 10 30 l h \
+             20 20 m 50 20 l 50 40 l 20 40 l h f Q"
+        );
     }
 }

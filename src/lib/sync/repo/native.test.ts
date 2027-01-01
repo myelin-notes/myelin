@@ -1,11 +1,8 @@
 import * as scoped from 'tauri-plugin-scoped-storage-api';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
-import * as Y from 'yjs';
+import { Canvas, mediaDigest } from '@myelin/editor/canvas-core';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import en from '@myelin/editor/i18n/messages/en';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
 import { setLogErrorReporter } from '@myelin/shared/logger';
 import { invoke } from '@tauri-apps/api/core';
 import { trackEvent } from '@/lib/analytics';
@@ -16,6 +13,7 @@ import { filesProvider } from '@/pages/library/import/providers/files';
 import { onenoteProvider } from '@/pages/library/import/providers/onenote';
 import { importWorkspaceJson } from '@/pages/library/import/workspace-json';
 import type { NativeDocumentChange } from '../native-document-target';
+import { openCanvas } from '../open-canvas';
 import {
   GITHUB_SIGN_IN_REQUIRED,
   getGitHubToken,
@@ -33,8 +31,15 @@ import { renamePageFrameReferences } from './rename-page-frame-references';
 import { createRepository } from './repository-backends';
 import { createEmptyManifest } from './shared';
 
-const { listeners } = vi.hoisted(() => ({
+const { listeners, build } = vi.hoisted(() => ({
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
+  build: { mobilePlatform: null as string | null },
+}));
+vi.mock('@/lib/env', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/env')>()),
+  get MOBILE_PLATFORM() {
+    return build.mobilePlatform;
+  },
 }));
 vi.mock('@/lib/analytics', () => ({ trackEvent: vi.fn() }));
 vi.mock('@myelin/editor/pdf-renderer', () => ({
@@ -83,16 +88,24 @@ vi.mock('./github/credentials', () => ({
 
 beforeEach(() => {
   listeners.clear();
+  build.mobilePlatform = null;
   vi.mocked(invoke).mockReset();
 });
+
+function savedElements(bytes: Uint8Array) {
+  const media = { storeMedia: async () => '', loadMedia: async () => null };
+  const { document } = openCanvas(media, bytes);
+  return document.elements;
+}
 
 function nativeBoundary() {
   const manifest = createEmptyManifest();
   let version = 0;
   const files = new Map<string, Uint8Array>();
+  const media = new Map<string, Uint8Array>();
   const operations: Record<string, unknown>[] = [];
   const transfers = new Map<string, number[]>();
-  const documents = new Map<string, Y.Doc>();
+  const documents = new Map<string, Canvas>();
   const status = () => ({
     repositoryId: 'local',
     online: true,
@@ -109,6 +122,11 @@ function nativeBoundary() {
     }
     if (command === 'repository_release' || command === 'repository_sync') {
       return;
+    }
+    if (command === 'repository_store_media') {
+      const digest = mediaDigest(args as unknown as Uint8Array);
+      media.set(digest, args as unknown as Uint8Array);
+      return digest;
     }
     if (command !== 'repository_operation') {
       throw new Error(`Unexpected command ${command}`);
@@ -192,41 +210,33 @@ function nativeBoundary() {
           revision: 'file-revision',
         };
       }
+      case 'paths':
+        return {};
       case 'delete-file':
         files.delete(op.nodeId as string);
         return null;
       case 'document': {
         const node = manifest.nodes[op.nodeId as string];
-        if (node?.type !== 'file' || node.fileType !== 'mcanvas') {
+        if (node?.type !== 'file' || node.fileType !== 'myelin') {
           throw new Error('Cannot open this file as a canvas document');
         }
         let doc = documents.get(node.id);
         if (!doc) {
-          doc = new Y.Doc();
-          const bytes = files.get(node.id);
-          if (bytes) {
-            Y.applyUpdate(doc, bytes);
-          }
+          doc = new Canvas(files.get(node.id), 'native');
           documents.set(node.id, doc);
         }
         return {
-          updateBase64: Buffer.from(Y.encodeStateAsUpdate(doc)).toString(
-            'base64',
-          ),
-          stateVectorBase64: Buffer.from(Y.encodeStateVector(doc)).toString(
-            'base64',
-          ),
+          updateBase64: Buffer.from(doc.encode()).toString('base64'),
+          stateVectorBase64: Buffer.from(doc.stateVector()).toString('base64'),
           revision: 'doc-revision',
           generation: 'original',
         };
       }
       case 'update-document': {
         const doc = documents.get(op.nodeId as string)!;
-        Y.applyUpdate(doc, Buffer.from(op.updateBase64 as string, 'base64'));
+        doc.applyRemote(Buffer.from(op.updateBase64 as string, 'base64'));
         return {
-          stateVectorBase64: Buffer.from(Y.encodeStateVector(doc)).toString(
-            'base64',
-          ),
+          stateVectorBase64: Buffer.from(doc.stateVector()).toString('base64'),
           revision: 'doc-revision',
           accepted: true,
           changed: true,
@@ -243,6 +253,7 @@ function nativeBoundary() {
   });
   return {
     files,
+    media,
     documents,
     operations,
     manifest: () => manifest,
@@ -323,6 +334,28 @@ it('uses native factories, imports bytes before publishing a batch, and replays 
   ).toBe(true);
   await repository.dispose();
   expect(listeners.size).toBe(0);
+});
+
+it('indexes the notes of a library that also holds media', async () => {
+  const { manifest } = nativeBoundary();
+  const file = { type: 'file', parentId: null, tags: [], name: '' };
+  Object.assign(manifest().nodes, {
+    note: { ...file, id: 'note', fileType: 'myelin' },
+    media: {
+      ...file,
+      id: 'media',
+      fileType: 'media',
+      system: { kind: 'media' },
+    },
+  });
+  const repository = createRepository({ kind: 'local' }) as NativeRepository;
+
+  await repository.listNoteIndexItems();
+
+  expect(vi.mocked(invoke)).toHaveBeenLastCalledWith('repository_operation', {
+    handle: 'native-handle',
+    operation: { kind: 'paths', nodeIds: ['note'] },
+  });
 });
 
 it('reports diagnostics from a sync that finishes while the repository is being released', async () => {
@@ -966,22 +999,99 @@ it('cancels a failed JS transfer without publishing a new file', async () => {
   await repository.dispose();
 });
 
+const MEDIA_CHUNK = 256 * 1024;
+
+/** What each media invoke carried, with the staged chunks put back together. */
+function mediaBoundary(failAt?: 'stage' | 'store') {
+  const implementation = vi.mocked(invoke).getMockImplementation()!;
+  const carried: number[] = [];
+  const staged = new Map<string, number[]>();
+  const stored: number[][] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args, options) => {
+    const op = (args as { operation?: Record<string, unknown> })?.operation;
+    if (command === 'repository_store_media') {
+      const body = args as unknown as Uint8Array;
+      const headers = options?.headers as Record<string, string>;
+      const transferId = headers['x-transfer-id'];
+      carried.push(body.length);
+      if (failAt === 'store') {
+        throw new Error('Disk full');
+      }
+      stored.push(transferId ? staged.get(transferId)! : [...body]);
+      staged.delete(transferId);
+      return 'digest';
+    }
+    if (op?.kind === 'stage-bytes') {
+      const chunk = Buffer.from(op.bytesBase64 as string, 'base64');
+      carried.push(chunk.length);
+      if (failAt === 'stage' && op.offset !== 0) {
+        throw new Error('Disk full');
+      }
+      const id = op.transferId as string;
+      staged.set(id, [...(staged.get(id) ?? []), ...chunk]);
+      return;
+    }
+    if (op?.kind === 'cancel-transfer') {
+      staged.delete(op.transferId as string);
+      return;
+    }
+    return implementation(command, args, options);
+  });
+  return { carried, staged, stored };
+}
+
+it.each([
+  { platform: 'android', carried: [MEDIA_CHUNK, MEDIA_CHUNK, 1, 0] },
+  { platform: 'ios', carried: [MEDIA_CHUNK * 2 + 1] },
+  { platform: null, carried: [MEDIA_CHUNK * 2 + 1] },
+])('sends large media to native as $platform can take it', async ({
+  platform,
+  carried,
+}) => {
+  build.mobilePlatform = platform;
+  nativeBoundary();
+  const native = mediaBoundary();
+  const bytes = Uint8Array.from(
+    { length: MEDIA_CHUNK * 2 + 1 },
+    (_, i) => i % 251,
+  );
+  const repository = createRepository({ kind: 'local' }) as NativeRepository;
+  await repository.storeMedia(bytes);
+  expect(native.carried).toEqual(carried);
+  expect(Buffer.from(native.stored[0]).equals(bytes)).toBe(true);
+  await repository.dispose();
+});
+
+it.each([
+  'stage',
+  'store',
+] as const)('drops the staged Android media when the %s call fails', async (failAt) => {
+  build.mobilePlatform = 'android';
+  nativeBoundary();
+  const native = mediaBoundary(failAt);
+  const repository = createRepository({ kind: 'local' }) as NativeRepository;
+  await expect(
+    repository.storeMedia(new Uint8Array(MEDIA_CHUNK + 1)),
+  ).rejects.toThrow('Disk full');
+  expect(native.staged.size).toBe(0);
+  expect(native.stored).toEqual([]);
+  await repository.dispose();
+});
+
 it('saves a JS-generated canvas import through bounded native byte transfers', async () => {
   const native = nativeBoundary();
   const repository = createRepository({ kind: 'local' });
-  const bytes = Uint8Array.from({ length: 20000 }, (_, i) => i % 251);
+  const html = 'x'.repeat(20000);
   const id = await createCanvasFile({
     repository,
     parentId: null,
     title: 'Generated',
     label: 'Test',
-    build: (ydoc) => {
-      ydoc.doc.getMap('asset').set('bytes', bytes);
+    build: (document) => {
+      document.add(ElementType.WIDGET, crypto.randomUUID(), { html });
     },
   });
-  const doc = new Y.Doc();
-  Y.applyUpdate(doc, native.files.get(id)!);
-  expect(doc.getMap('asset').get('bytes')).toEqual(bytes);
+  expect(savedElements(native.files.get(id)!)[0].get('html')).toBe(html);
   const chunks = native.operations.filter((op) => op.kind === 'stage-bytes');
   expect(chunks.length).toBeGreaterThan(1);
   expect(
@@ -1140,19 +1250,14 @@ it('imports Obsidian notes and PDFs before publishing their manifest', async () 
   const pdf = nodes.find((node) => node.name === 'Deck')!;
   expect(alpha.tags).toEqual(['project']);
   const session = await repository.openSession(alpha.id);
-  const frame = session.ydoc.elements.get(0);
-  const content = yXmlFragmentToProseMirrorRootNode(
-    session.ydoc.getXmlFragment(frame.get('uuid') as string),
-    schema,
-  );
+  const [frame] = session.document.elements;
+  const { doc: content } = session.document.page(frame.id);
   expect(content.textContent).toBe('See Beta.');
   expect(JSON.stringify(content.toJSON())).toContain(beta.id);
   await session.close();
-  const pdfDoc = new YDocManager();
-  Y.applyUpdate(pdfDoc.doc, native.files.get(pdf.id)!);
-  expect(pdfDoc.elements.get(0).get('pdfData')).toEqual(
-    new Uint8Array([1, 2, 3]),
-  );
+  const [element] = savedElements(native.files.get(pdf.id)!);
+  expect(element.type).toBe(ElementType.PDF);
+  expect([...native.media.values()]).toEqual([new Uint8Array([1, 2, 3])]);
   await repository.dispose();
 });
 
@@ -1179,10 +1284,9 @@ it('imports a Goodnotes ZIP canvas while its manifest is unpublished', async () 
   const node = Object.values(native.manifest().nodes).find(
     (node) => node.type === 'file',
   )!;
-  const doc = new YDocManager();
-  Y.applyUpdate(doc.doc, native.files.get(node.id)!);
-  expect(doc.elements.get(0).get('type')).toBe(ElementType.PDF);
-  expect(doc.elements.get(0).get('pdfData')).toEqual(new Uint8Array([4, 5, 6]));
+  const [element] = savedElements(native.files.get(node.id)!);
+  expect(element.type).toBe(ElementType.PDF);
+  expect([...native.media.values()]).toEqual([new Uint8Array([4, 5, 6])]);
   expect(native.operations.some((op) => op.kind === 'document')).toBe(false);
   await repository.dispose();
 });

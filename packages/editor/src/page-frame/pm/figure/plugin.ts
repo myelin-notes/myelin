@@ -1,15 +1,10 @@
 import type { Node as PMNode, Schema } from 'prosemirror-model';
-import {
-  type Command,
-  Plugin,
-  TextSelection,
-  type Transaction,
-} from 'prosemirror-state';
-import { ySyncPluginKey } from 'y-prosemirror';
+import { type Command, Plugin, TextSelection } from 'prosemirror-state';
 import {
   collectAffectedTextblocks,
   getChangedRangesForTransactions,
 } from '../markdown/range-tracking';
+import { isExternal } from '../page-source';
 import { parseFigureSource } from './parse';
 
 function isPlainTextParagraph(node: PMNode, schema: Schema): boolean {
@@ -40,16 +35,12 @@ export function figureFromParagraph(
   );
 }
 
-function isRemote(transaction: Transaction): boolean {
-  return transaction.getMeta(ySyncPluginKey)?.isChangeOrigin === true;
-}
-
 // A plugin rather than an input rule: media-path autocomplete completes the syntax programmatically.
 export function figureMarkdownPlugin(schema: Schema): Plugin {
   return new Plugin({
     appendTransaction(transactions, oldState, newState) {
       // Each client converts its own edits; converting remote ones too would duplicate the figure.
-      if (transactions.some(isRemote)) {
+      if (transactions.some(isExternal)) {
         return null;
       }
       const ranges = getChangedRangesForTransactions(

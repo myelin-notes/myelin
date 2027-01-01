@@ -1,9 +1,8 @@
 import { Fragment, type Node as PMNode } from 'prosemirror-model';
-import {
-  prosemirrorToYXmlFragment,
-  yXmlFragmentToProseMirrorRootNode,
-} from 'y-prosemirror';
-import type * as Y from 'yjs';
+import { Transform } from 'prosemirror-transform';
+import type { CanvasDocument } from '../../canvas-core/document';
+import { PageBinding } from '../../canvas-core/page/binding';
+import { patchPage } from '../../canvas-core/page/patch';
 import { ElementType } from '../../elements/element-type';
 import {
   normalizePageFrameDisplayName,
@@ -12,11 +11,6 @@ import {
   type PageLayout,
 } from '../../elements/page-frame-constants';
 import type { VFSNodeId } from '../../sync/types';
-import type { YDocManager } from '../../ydoc-manager';
-import {
-  CONTENT_FORMAT_KEY,
-  PAGE_FRAME_CONTENT_FORMAT,
-} from '../content-format';
 import {
   type NoteLinkRefResolveSource,
   resolveNoteLinkRefByTitle,
@@ -74,7 +68,7 @@ function pickResolveNoteLink(
 
 // Markdown can't express color, fonts, figure widths or column sizes. A block whose markdown didn't
 // change keeps its existing node, so rewriting a document only loses styling on blocks actually edited.
-export function preserveUnchangedBlocks(current: PMNode, next: PMNode): PMNode {
+function preserveUnchangedBlocks(current: PMNode, next: PMNode): PMNode {
   const existing = new Map<string, PMNode[]>();
   current.forEach((node) => {
     const key = serializeBlock(node);
@@ -90,15 +84,10 @@ export function preserveUnchangedBlocks(current: PMNode, next: PMNode): PMNode {
   return next.copy(Fragment.fromArray(blocks));
 }
 
-type SameBlock = (current: PMNode, next: PMNode) => boolean;
-
 // Positions in `current` and `merged` holding the same block, in order: the blocks the rewrite
 // leaves alone.
-function keptBlockPairs(
-  current: PMNode,
-  merged: PMNode,
-  same: SameBlock,
-): [number, number][] {
+function keptBlockPairs(current: PMNode, merged: PMNode): [number, number][] {
+  const same = (current: PMNode, next: PMNode) => current === next;
   const a = current.content.content;
   const b = merged.content.content;
   // Common ends first, so a typical one-region edit never builds the O(n·m) table.
@@ -148,85 +137,62 @@ function keptBlockPairs(
   return pairs;
 }
 
-function replacePageFrameFragmentDoc(
-  fragment: Y.XmlFragment,
-  doc: PMNode,
+/**
+ * Makes `next` the text of a page. Blocks that stay keep their ids, and with them whatever is
+ * attached to their text.
+ */
+export function rewritePage(
+  document: CanvasDocument,
+  page: string,
+  next: PMNode,
 ): void {
-  if (fragment.length === 0) {
-    prosemirrorToYXmlFragment(doc, fragment);
-    return;
+  const binding = new PageBinding(document, page);
+  const current = binding.doc;
+  const merged = preserveUnchangedBlocks(current, next);
+  const ids: string[] = [];
+  let [a, b] = [0, 0];
+  for (const [endA, endB] of [
+    ...keptBlockPairs(current, merged),
+    [current.childCount, merged.childCount],
+  ]) {
+    while (b < endB) {
+      ids.push(a < endA ? `${a++}` : `new-${b}`);
+      b++;
+    }
+    ids.push(`${endA}`);
+    [a, b] = [endA + 1, endB + 1];
   }
-  const current = yXmlFragmentToProseMirrorRootNode(fragment, schema);
-  writeChangedBlocks(
-    fragment,
-    current,
-    preserveUnchangedBlocks(current, doc),
-    (a, b) => a === b,
+  const tr = new Transform(current);
+  patchPage(
+    tr,
+    current.children.map((node, i) => ({ id: `${i}`, node })),
+    merged.children.map((node, i) => ({ id: ids[i], node })),
+  );
+  binding.write(tr.doc, tr.mapping.maps);
+}
+
+export async function writeMarkdownToPage(
+  document: CanvasDocument,
+  page: string,
+  markdown: string,
+  options: MarkdownPageFrameImportOptions = {},
+): Promise<void> {
+  rewritePage(
+    document,
+    page,
+    await buildMarkdownPageFrameDoc(markdown, options),
   );
 }
 
-/**
- * Rewrites `fragment` (holding `current`) to `merged`, touching only blocks `same` doesn't pair up.
- * y-prosemirror only keeps the unchanged runs at the two ends of a document; blocks between two
- * edited regions are overwritten in place, which moves any ink anchored to them onto other text.
- * Applying one region at a time keeps every unchanged block inside one of those end runs.
- */
-export function writeChangedBlocks(
-  fragment: Y.XmlFragment,
-  current: PMNode,
-  merged: PMNode,
-  same: SameBlock,
-): void {
-  const working = [...current.content.content];
-  let shift = 0;
-  let oldStart = 0;
-  let newStart = 0;
-  const regionEnds: [number, number][] = [
-    ...keptBlockPairs(current, merged, same),
-    [current.childCount, merged.childCount],
-  ];
-  for (const [oldEnd, newEnd] of regionEnds) {
-    if (oldEnd > oldStart || newEnd > newStart) {
-      working.splice(
-        oldStart + shift,
-        oldEnd - oldStart,
-        ...merged.content.content.slice(newStart, newEnd),
-      );
-      shift += newEnd - newStart - (oldEnd - oldStart);
-      prosemirrorToYXmlFragment(
-        merged.copy(Fragment.fromArray(working)),
-        fragment,
-      );
-    }
-    oldStart = oldEnd + 1;
-    newStart = newEnd + 1;
-  }
-}
-
-export async function writeMarkdownToPageFrameFragment(
-  markdown: string,
-  fragment: Y.XmlFragment,
-  options: MarkdownPageFrameImportOptions = {},
-): Promise<void> {
-  const doc = await buildMarkdownPageFrameDoc(markdown, options);
-  const ydoc = fragment.doc;
-  if (ydoc) {
-    ydoc.transact(() => {
-      replacePageFrameFragmentDoc(fragment, doc);
-    });
-    return;
-  }
-  replacePageFrameFragmentDoc(fragment, doc);
-}
-
-export async function addMarkdownPageFrameToYDoc(
-  ydoc: YDocManager,
+/** Returns the new page's id. */
+export async function addMarkdownPage(
+  document: CanvasDocument,
   markdown: string,
   options: AddMarkdownPageFrameOptions = {},
 ): Promise<string> {
   const doc = await buildMarkdownPageFrameDoc(markdown, options);
-  const uuid = crypto.randomUUID();
-  ydoc.insertElementMap(0, ElementType.PAGE_FRAME, uuid, {
+  const id = crypto.randomUUID();
+  document.add(ElementType.PAGE_FRAME, id, {
     offsetX: options.offsetX ?? DEFAULT_MARKDOWN_IMPORT_FRAME_OFFSET.x,
     offsetY: options.offsetY ?? DEFAULT_MARKDOWN_IMPORT_FRAME_OFFSET.y,
     scaleX: 1,
@@ -235,13 +201,7 @@ export async function addMarkdownPageFrameToYDoc(
     pageWidth: PAGE_WIDTH,
     pageHeight: PAGE_HEIGHT,
     pageLayout: options.pageLayout ?? 'vertical',
-    [CONTENT_FORMAT_KEY]: PAGE_FRAME_CONTENT_FORMAT,
   });
-
-  const fragment = ydoc.getXmlFragment(uuid);
-  ydoc.transact(() => {
-    replacePageFrameFragmentDoc(fragment, doc);
-  });
-
-  return uuid;
+  rewritePage(document, id, doc);
+  return id;
 }

@@ -49,6 +49,9 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
+      - name: Check that the committed canvas core is current
+        run: yarn build:canvas --check
+
       - name: Typecheck
         run: yarn typecheck
 
@@ -141,7 +144,9 @@ jobs:
 
       # whisper-rs-sys links vulkan-1 and compiles GGML's Vulkan shaders (glslc)
       # at build time when the vulkan feature is on, and panics without VULKAN_SDK.
-      # Install the latest LunarG SDK and export VULKAN_SDK + its Bin (glslc) dir.
+      # Install the LunarG SDK and export VULKAN_SDK + its Bin (glslc) dir.
+      # Pinned: glslc from 1.4.370 rejects the duplicate RoundingModeRTE in the set_rows
+      # shaders of whisper-rs-sys 0.15.0, which only surfaces as LNK2019 at the final link.
       # Also switch the CMake build to Ninja: ggml-vulkan's nested shader-gen
       # sub-build overflows Windows' 260-char MAX_PATH under MSBuild's FileTracker
       # (FTK1011, which ignores LongPathsEnabled). Ninja doesn't create those deep
@@ -164,7 +169,7 @@ jobs:
             (Split-Path $rc.FullName) | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           }
           $installer = "$env:RUNNER_TEMP\vulkan_sdk.exe"
-          curl.exe -L --fail --retry 3 -o $installer "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan_sdk.exe"
+          curl.exe -L --fail --retry 3 -o $installer "https://sdk.lunarg.com/sdk/download/1.4.363.1/windows/vulkan_sdk.exe"
           Start-Process -FilePath $installer -ArgumentList '--accept-licenses','--default-answer','--confirm-command','install' -Wait
           $sdk = (Get-ChildItem 'C:\VulkanSDK' -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
           if (-not $sdk) { throw "Vulkan SDK install dir not found under C:\VulkanSDK" }

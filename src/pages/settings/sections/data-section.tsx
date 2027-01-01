@@ -16,6 +16,18 @@ function errorDescription(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function showResult(
+  summary: string,
+  unreadable: string | undefined,
+  toastId: string | number,
+) {
+  if (unreadable) {
+    toast.warning(summary, { id: toastId, description: unreadable });
+  } else {
+    toast.success(summary, { id: toastId });
+  }
+}
+
 export function DataSection() {
   const strings = useMessages();
   const repository = useRepository();
@@ -57,9 +69,12 @@ export function DataSection() {
         notes_exported: result.notesExported,
         files_copied: result.filesCopied,
       });
-      toast.success(
+      showResult(
         dataStrings.export.succeeded(result.notesExported, result.filesCopied),
-        { id: toastId },
+        result.unreadable.length > 0
+          ? dataStrings.export.unreadable(result.unreadable.join(', '))
+          : undefined,
+        toastId,
       );
     } catch (error) {
       logger.error('Failed to export Obsidian vault', error);
@@ -106,12 +121,15 @@ export function DataSection() {
         notes_exported: result.notesExported,
         files_copied: result.filesCopied,
       });
-      toast.success(
+      showResult(
         dataStrings.exportJson.succeeded(
           result.notesExported,
           result.filesCopied,
         ),
-        { id: toastId },
+        result.unreadable.length > 0
+          ? dataStrings.export.unreadable(result.unreadable.join(', '))
+          : undefined,
+        toastId,
       );
     } catch (error) {
       logger.error('Failed to export workspace as JSON', error);

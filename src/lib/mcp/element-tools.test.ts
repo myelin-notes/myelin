@@ -1,24 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  initProseMirrorDoc,
-  relativePositionToAbsolutePosition,
-} from 'y-prosemirror';
-import * as Y from 'yjs';
-import type { PageFrameAnchor } from '@myelin/editor/elements/anchorable-element';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import {
   docFromJson,
   getDocText,
   textSchema,
 } from '@myelin/editor/elements/text/rich-text';
-import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
+import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
 import { resolveLibraryMediaNode } from '@myelin/editor/page-frame/media-path/resolution';
-import { schema as pageFrameSchema } from '@myelin/editor/page-frame/pm/schema';
 import { getPdfPageSizes } from '@myelin/editor/pdf-renderer';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { buildCanvas } from '@/lib/sync/open-canvas';
 import { getRepositoryTestStorage } from '@/test/repository-test-utils';
 import { TestRepository } from '@/test/test-repository';
-import { findElementMap, loadMcpNote } from './read-model';
+import { findElement, getMcpElementBounds, withMcpNote } from './read-model';
 import { McpToolService } from './tools';
 import type {
   McpElementWriteResult,
@@ -40,13 +33,15 @@ async function createNote() {
     `repositories/mcp-element-tools-${repositoryCounter}`,
   );
   await repository.initialize();
-  const ydoc = new YDocManager();
-  const pageFrameId = await addMarkdownPageFrameToYDoc(ydoc, '# Notes', {});
+  let pageFrameId = '';
+  const bytes = await buildCanvas(repository, async (document) => {
+    pageFrameId = await addMarkdownPage(document, '# Notes', {});
+  });
   const noteId = await repository.createFile(
     'Element Note',
-    'mcanvas',
+    'myelin',
     null,
-    ydoc.encodeState(),
+    bytes,
   );
   return { repository, noteId, pageFrameId };
 }
@@ -67,8 +62,11 @@ async function storedElement(
   noteId: string,
   elementId: string,
 ) {
-  const { ydoc } = await loadMcpNote(repository, noteId);
-  return findElementMap(ydoc, elementId);
+  return withMcpNote(
+    repository,
+    noteId,
+    ({ document }) => findElement(document, elementId).fields,
+  );
 }
 
 afterEach(() => {
@@ -115,7 +113,7 @@ describe('MCP element write tools', () => {
       strokes: [
         { points: '0,0 10,4 20,0', color: '#223344', size: 3 },
         { points: '5,10 5,30', color: '#223344', size: 3 },
-        { points: '30,0 40,10,0.8', size: 2 },
+        { points: '30,0,0.2 40,10,0.9', size: 2 },
       ],
     })) as McpStrokesCreated;
     await service.callTool('create_strokes', {
@@ -147,7 +145,11 @@ describe('MCP element write tools', () => {
       strokes: [
         { style: 0, points: '0,0 10,4 20,0' },
         { style: 0, points: '5,10 5,30' },
-        { style: 1, points: '30,0,0.5 40,10,0.8' },
+        // The pen smooths pressure, so the second point stays under what was asked for.
+        {
+          style: 1,
+          points: expect.stringMatching(/^30,0,0\.(19|2) 40,10,0\.[3-8]\d?$/),
+        },
       ],
     });
   });
@@ -215,16 +217,17 @@ describe('MCP element write tools', () => {
       text: 'Renamed\nlabel',
       bounds: { x: 150, y: 200 },
     });
-    const yMap = await storedElement(repository, noteId, elementId);
-    const richText = docFromJson(yMap.get('richText'), '');
+    const stored = await storedElement(repository, noteId, elementId);
+    const richText = docFromJson(stored.richText, '');
     expect(getDocText(richText)).toBe('Renamed\nlabel');
-    expect(yMap.get('color')).toBe('#ff0000');
+    expect(stored.color).toBe('#ff0000');
   });
 
   it('restyles over per-run marks and moves anchored elements with their anchor', async () => {
     const { repository, noteId, pageFrameId } = await createNote();
     const session = await repository.openSession(noteId);
-    session.ydoc.createElementMap(ElementType.TEXT, 'anchored-text', {
+    const elementId = crypto.randomUUID();
+    session.document.add(ElementType.TEXT, elementId, {
       offsetX: 50,
       offsetY: 60,
       scaleX: 1,
@@ -240,36 +243,29 @@ describe('MCP element write tools', () => {
         .toJSON(),
       boxWidth: 200,
       boxHeight: 40,
-      pageAnchor: {
-        frameId: pageFrameId,
-        position: [],
-        blockPosition: [],
-        spaceBefore: 0,
-        x: 5,
-        y: 6,
-      },
     });
     await session.save();
     await session.close();
+    await writer(repository).callTool('anchor_elements', {
+      noteId,
+      targetId: pageFrameId,
+      elementIds: [elementId],
+    });
 
     await writer(repository).callTool('update_element', {
       noteId,
-      elementId: 'anchored-text',
+      elementId,
       fontSize: 30,
       x: 70,
       y: 90,
     });
 
-    const yMap = await storedElement(repository, noteId, 'anchored-text');
-    const marks: number[] = [];
-    docFromJson(yMap.get('richText'), '').descendants((node) => {
-      for (const mark of node.marks) {
-        marks.push(mark.attrs.fontSize);
-      }
-    });
-    expect(marks).toEqual([30]);
-    expect(yMap.get('offsetX')).toBe(70);
-    expect(yMap.get('pageAnchor')).toMatchObject({ x: 25, y: 36 });
+    const stored = await storedElement(repository, noteId, elementId);
+    expect(stored.fontSize).toBe(30);
+    // No run keeps a size of its own.
+    expect(JSON.stringify(stored.richText)).not.toContain('"fontSize":12');
+    expect(stored.offsetX).toBe(70);
+    expect(stored.offsetY).toBe(90);
   });
 
   it('rejects fields that do not apply and deletes nothing when any id is invalid', async () => {
@@ -420,12 +416,11 @@ describe('MCP element write tools', () => {
   it('anchors elements to the start of the page frame block holding the text, keeping their layout', async () => {
     const { repository, noteId } = await createNote();
     const session = await repository.openSession(noteId);
-    const frameId = await addMarkdownPageFrameToYDoc(
-      session.ydoc,
+    const frameId = await addMarkdownPage(
+      session.document,
       'Intro\n\nSecond paragraph\n\nThird',
-      {},
+      { offsetX: 1000 },
     );
-    findElementMap(session.ydoc, frameId).set('offsetX', 1000);
     await session.save();
     await session.close();
     const service = writer(repository);
@@ -449,28 +444,18 @@ describe('MCP element write tools', () => {
       text: 'Second',
     });
 
-    const { ydoc } = await loadMcpNote(repository, noteId);
-    const fragment = ydoc.getXmlFragment(frameId);
-    const { doc, mapping } = initProseMirrorDoc(fragment, pageFrameSchema);
-    const anchors = [first, second].map(
-      (created) =>
-        findElementMap(ydoc, created.element.id).get(
-          'pageAnchor',
-        ) as PageFrameAnchor,
-    );
-    for (const anchor of anchors) {
-      const pos = relativePositionToAbsolutePosition(
-        ydoc.doc,
-        fragment,
-        Y.decodeRelativePosition(Uint8Array.from(anchor.position)),
-        mapping,
+    await withMcpNote(repository, noteId, ({ document }) => {
+      const slots = document.slots(frameId);
+      expect(slots.map((slot) => [slot.id, slot.node])).toEqual([
+        [first.element.id, 1],
+        [second.element.id, 1],
+      ]);
+      expect(slots[1].gap! - slots[0].gap!).toBeCloseTo(30);
+      const [a, b] = [first, second].map(({ element }) =>
+        getMcpElementBounds(findElement(document, element.id)),
       );
-      expect(doc.resolve(pos!).parent.textContent).toBe('Second paragraph');
-    }
-    expect(anchors).toMatchObject([
-      { frameId, x: 100, y: 0, spaceBefore: 0 },
-      { frameId, x: 200, y: 30, spaceBefore: 30 },
-    ]);
+      expect([a.x, b.x, b.y - a.y]).toEqual([1100, 1200, 30]);
+    });
   });
 
   it("pins an element to the PDF page under it in the PDF's unscaled units", async () => {
@@ -505,15 +490,13 @@ describe('MCP element write tools', () => {
       elementIds: [label.element.id],
     });
 
-    const yMap = await storedElement(repository, noteId, label.element.id);
-    expect(yMap.get('pageAnchor')).toEqual({
-      kind: 'pdf',
-      frameId: pdf.element.id,
-      page: 1,
-      x: 100,
-      y: 200,
-      scaleX: 2,
-      scaleY: 2,
+    await withMcpNote(repository, noteId, ({ document }) => {
+      const element = findElement(document, label.element.id);
+      expect(element.get('pageAnchor')).toEqual({
+        frameId: pdf.element.id,
+        page: 1,
+      });
+      expect(getMcpElementBounds(element)).toMatchObject({ x: 50, y: 520 });
     });
   });
 
@@ -773,12 +756,12 @@ describe('MCP element write tools', () => {
       ).rejects.toThrow('over 64 KiB');
 
       expect(probeWidget).not.toHaveBeenCalled();
-      const { ydoc } = await loadMcpNote(repository, noteId);
-      const widgets = ydoc.elements
-        .toArray()
-        .filter((yMap) => yMap.get('type') === ElementType.WIDGET);
-      expect(widgets).toHaveLength(1);
-      expect(widgets[0].get('html')).toBe(html);
+      await withMcpNote(repository, noteId, ({ document }) => {
+        const widgets = document.elements.filter(
+          ({ type }) => type === ElementType.WIDGET,
+        );
+        expect(widgets.map((widget) => widget.get('html'))).toEqual([html]);
+      });
     });
   });
 });

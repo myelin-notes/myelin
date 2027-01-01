@@ -1,6 +1,7 @@
-import { addMarkdownPageFrameToYDoc } from '@myelin/editor/page-frame/markdown/import';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { addMarkdownPage } from '@myelin/editor/page-frame/markdown/import';
 import type { VFSNodeId } from '@/lib/sync';
+import { buildCanvas } from '@/lib/sync/open-canvas';
+import type { MediaTarget } from '@/lib/sync/repository-media';
 
 function normalizePath(path: string): string {
   const normalized = path.replace(/\\/g, '/').replace(/\/+/g, '/');
@@ -338,17 +339,16 @@ export function createPluginFsModule() {
   };
 }
 
-export async function createCanvasNoteState(
+/** A canvas with one page, as a file. */
+export async function createCanvasNote(
   markdown: string,
   resolveNoteLinkId?: (title: string) => Promise<VFSNodeId | null>,
-): Promise<{
-  update: Uint8Array;
-  stateVector: Uint8Array;
-}> {
-  const ydoc = new YDocManager();
-  await addMarkdownPageFrameToYDoc(ydoc, markdown, { resolveNoteLinkId });
-  return {
-    update: ydoc.encodeState(),
-    stateVector: ydoc.encodeStateVector(),
+): Promise<Uint8Array> {
+  const media: MediaTarget = {
+    storeMedia: async () => '',
+    loadMedia: async () => null,
   };
+  return buildCanvas(media, async (document) => {
+    await addMarkdownPage(document, markdown, { resolveNoteLinkId });
+  });
 }

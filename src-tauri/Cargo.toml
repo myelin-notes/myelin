@@ -7,6 +7,14 @@ edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[workspace]
+members = ["canvas-wasm"]
+
+# One revision for the app and for the webview's copy of core.
+[workspace.dependencies]
+myelin-core = { git = "https://github.com/myelin-notes/myelin-rs.git", rev = "59e4d9e3d1f812df41525b2f82e128fb5ca62af4" }
+migrate = { git = "https://github.com/myelin-notes/myelin-rs.git", rev = "59e4d9e3d1f812df41525b2f82e128fb5ca62af4" }
+
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
@@ -51,6 +59,8 @@ krilla = { version = "0.8.1", features = ["pdf"] }
 base64 = "0.22.1"
 onenote_parser = { version = "2", features = ["onepkg"] }
 typed-path = "0.12"
+myelin-core = { workspace = true }
+migrate = { workspace = true }
 yrs = "0.26.0"
 scribble = "0.5.4"
 tauri-plugin-deep-link = "2"
@@ -105,6 +115,7 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 scribble = { version = "0.5.4", features = ["metal"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSEvent", "block2"] }
 block2 = "0.6"
+objc2 = "0.6"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 tauri-plugin-apple-compliance = { path = "plugins/tauri-plugin-apple-compliance" }
@@ -120,8 +131,13 @@ opt-level = 3
 [profile.dev.package.onenote_parser]
 opt-level = 3
 
-[profile.dev.package.yrs]
+[profile.dev.package."yrs@0.26.0"]
 opt-level = 3
+
+[profile.canvas-wasm]
+inherits = "release"
+lto = true
+codegen-units = 1
 
 # Fork carrying the Windows MSVC compilation fix (whisper logging hooks) plus
 # Opts.abort_signal for cancelling in-flight whisper runs. Pinned to a branch so

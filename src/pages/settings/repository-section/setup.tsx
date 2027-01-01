@@ -10,7 +10,9 @@ import {
 import { type Messages, useLocale, useMessages } from '@myelin/editor/i18n';
 import { formatNumber } from '@myelin/editor/i18n/format';
 import { cn } from '@myelin/editor/utils';
+import { Logger } from '@myelin/shared/logger';
 import { Button } from '@myelin/ui/button';
+import { NoteProblems } from '@/components/note-problems';
 import { TimeAgo } from '@/components/time-ago';
 import { trackEvent } from '@/lib/analytics';
 import {
@@ -21,8 +23,10 @@ import {
   type RepositoryStatus,
   setRepositoryConfig,
   subscribeRepositoryConfig,
+  useRepository,
   useRepositoryStatus,
 } from '@/lib/sync';
+import { describeUnconverted } from '@/lib/sync/conversion-gate';
 import { AuthStatusBadge } from './auth-status-badge';
 import { BranchField } from './branch-field';
 import { FolderField } from './folder-field';
@@ -36,6 +40,8 @@ import { RepoField } from './repo-field';
 import { SyncStatusBadge, type SyncStatusTone } from './sync-status-badge';
 
 type RepoKind = RepositoryConfig['kind'];
+
+const logger = new Logger('RepositorySetup');
 
 /**
  * Repository picker and remote connection flow, without the surrounding section heading. Shared by
@@ -54,6 +60,7 @@ export function RepositorySetup({
   const locale = useLocale();
   const [config, setConfig] = useState<RepositoryConfig>(getRepositoryConfig);
   const repositoryStatus = useRepositoryStatus();
+  const repository = useRepository();
 
   useEffect(() => {
     return subscribeRepositoryConfig(setConfig);
@@ -225,6 +232,37 @@ export function RepositorySetup({
           }
         />
       </div>
+
+      {Object.keys(repositoryStatus.unconvertedNotes).length > 0 && (
+        <div className="mt-3 grid gap-2 rounded-lg bg-destructive/5 px-4 py-2.5">
+          <p className="text-destructive text-xs">
+            {strings.conversion.doneTitle}
+          </p>
+          <NoteProblems
+            problems={describeUnconverted(
+              repositoryStatus.unconvertedNotes,
+              strings.conversion.reasons,
+            )}
+          />
+          {Object.values(repositoryStatus.unconvertedNotes).some(
+            // A note that only misses media is converted already.
+            (reason) => reason !== 'missing-media',
+          ) && (
+            <Button
+              variant="outline"
+              className="justify-self-start"
+              disabled={repositoryStatus.conversion !== null}
+              onClick={() =>
+                void repository.convertLibrary(true).catch((error) => {
+                  logger.error('Could not convert the library', error);
+                })
+              }
+            >
+              {strings.conversion.retry}
+            </Button>
+          )}
+        </div>
+      )}
 
       <div
         className={cn(
@@ -448,6 +486,17 @@ export function RepositorySetup({
                       {repositoryStatus.lastError.message}
                     </p>
                   )}
+                  {remoteConfigReady &&
+                    Object.keys(repositoryStatus.skippedNotes).length > 0 && (
+                      <div className="mt-3 grid gap-2 rounded-lg bg-destructive/5 px-4 py-2.5">
+                        <p className="text-destructive text-xs">
+                          {strings.conversion.skipped}
+                        </p>
+                        <NoteProblems
+                          problems={repositoryStatus.skippedNotes}
+                        />
+                      </div>
+                    )}
                 </div>
               </>
             )}
@@ -497,6 +546,14 @@ function computeSyncStatus(
       label: copy.syncing.label,
       tone: 'neutral',
       description: copy.syncing.description,
+    };
+  }
+
+  if (Object.keys(status.skippedNotes).length > 0) {
+    return {
+      label: copy.issue.label,
+      tone: 'danger',
+      description: strings.conversion.skippedSummary,
     };
   }
 

@@ -1,9 +1,8 @@
-import type * as Y from 'yjs';
 import { getCanvasPalette, onCanvasThemeChange } from '../../canvas-theme';
 import type { CanvasViewport } from '../../canvas-viewport';
+import type { ElementRecord } from '../../element-record';
 import { getMessages } from '../../i18n';
 import { getPlatform } from '../../platform';
-import { ASYNC_RESULT_ORIGIN } from '../../ydoc-manager';
 import { ResizeHandles } from '../drawable-element';
 import { ElementType } from '../element-type';
 import {
@@ -29,7 +28,7 @@ const MIN_HEIGHT = WIDGET_CHROME_HEIGHT + OUTPUT_FRAME_MIN_HEIGHT;
 
 /**
  * Agent-authored HTML in the sandboxed output frame, with a small JSON state the frame reads and
- * writes through `window.myelin`. State writes use {@link ASYNC_RESULT_ORIGIN} so they stay out of
+ * writes through `window.myelin`. The document keeps state writes out of
  * undo; a remote state change is pushed into the live frame, and a changed `html` reloads it.
  */
 export class WidgetElement extends SizedCardElement {
@@ -45,8 +44,8 @@ export class WidgetElement extends SizedCardElement {
   private readonly _state = new WidgetStateSync(
     (state) => {
       // Disposed because the widget was deleted: there is nothing left to save into.
-      if (!this.yMap?._item?.deleted) {
-        this.syncToYMap({ state }, ASYNC_RESULT_ORIGIN);
+      if (!this.record?.deleted) {
+        this.writeFields({ state });
       }
     },
     (state) => this.postToFrame({ type: 'state', state }),
@@ -61,17 +60,17 @@ export class WidgetElement extends SizedCardElement {
     });
   }
 
-  public override getYMapProps(): Record<string, unknown> {
+  public override initialFields(): Record<string, unknown> {
     return {
       html: this._html,
       state: this._state.value,
-      ...this.sizeYMapProps(),
+      ...this.sizeFields(),
     };
   }
 
-  public override bindToYMap(yMap: Y.Map<unknown>): void {
-    super.bindToYMap(yMap);
-    this.bindYFields(yMap, {
+  public override bindRecord(record: ElementRecord): void {
+    super.bindRecord(record);
+    this.bindFields(record, {
       html: (v) => {
         const html = typeof v === 'string' ? v : '';
         if (html !== this._html) {
@@ -82,7 +81,7 @@ export class WidgetElement extends SizedCardElement {
       // Our own writes echo back here too: their origin isn't LOCAL_ORIGIN.
       state: (v) => this._state.setFromStore(typeof v === 'string' ? v : null),
     });
-    this.bindSizeYFields(yMap);
+    this.bindSizeFields(record);
   }
 
   public override get resizeHandles(): ResizeHandles {

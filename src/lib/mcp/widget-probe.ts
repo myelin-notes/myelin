@@ -1,4 +1,4 @@
-import type * as Y from 'yjs';
+import type { CanvasRecord } from '@myelin/editor/canvas-core';
 import {
   type FrameReport,
   listenToFrame,
@@ -43,16 +43,16 @@ export type WidgetProbe = (input: WidgetProbeInput) => Promise<WidgetCheck>;
 
 /** What the probe should load for a stored widget whose canvas bounds are `bounds`. */
 export function widgetProbeInput(
-  yMap: Y.Map<unknown>,
+  record: CanvasRecord,
   bounds: McpBounds,
 ): WidgetProbeInput {
-  const html = yMap.get('html');
-  const state = yMap.get('state');
+  const html = record.get('html');
+  const state = record.get('state');
   return {
     html: typeof html === 'string' ? html : '',
     state: typeof state === 'string' ? state : null,
     width: bounds.width,
-    height: yMap.get('autoSize') === false ? bounds.height : null,
+    height: record.get('autoSize') === false ? bounds.height : null,
   };
 }
 

@@ -1,18 +1,21 @@
-import { yXmlFragmentToProseMirrorRootNode } from 'y-prosemirror';
-import * as Y from 'yjs';
 import {
-  getCanvasStyleOverride,
-  hasCanvasStyleOverride,
-} from '@myelin/editor/canvas-style';
+  type CanvasDocument,
+  type CanvasRecord,
+  InkRecord,
+  mediaDigest,
+  mediaReferences,
+} from '@myelin/editor/canvas-core';
+import { getElementDescriptor } from '@myelin/editor/elements/element-descriptors';
 import { ElementType } from '@myelin/editor/elements/element-type';
-import { schema } from '@myelin/editor/page-frame/pm/schema';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { isCanvasFileType } from '@myelin/editor/sync/repo/file-types';
 import { Logger } from '@myelin/shared/logger';
 import type { PickedFolder } from '@/lib/folder-picker';
-import type { ReadableRepository, VFSFileNode, VFSNode } from '@/lib/sync';
+import type { NativeRepository, VFSFileNode, VFSNode } from '@/lib/sync';
+import { withSavedCanvas } from '@/lib/sync/open-canvas';
 import {
   BYTES_MARKER,
   base64EncodeBytes,
+  type EncodedBytes,
   NOTE_JSON_VERSION,
   type NodeMetaJson,
   type NoteJson,
@@ -36,10 +39,12 @@ export interface ExportWorkspaceJsonResult {
   vaultPath: string;
   notesExported: number;
   filesCopied: number;
+  /** Names of the notes that cannot be opened and were left out. */
+  unreadable: string[];
 }
 
 export interface ExportWorkspaceJsonOptions {
-  repository: ReadableRepository;
+  repository: NativeRepository;
   /** Selected destination; the export is created as a subfolder. */
   destDir: PickedFolder;
   /** Name of the root folder created under {@link destDir}. */
@@ -47,88 +52,63 @@ export interface ExportWorkspaceJsonOptions {
   onProgress?: (progress: ExportProgress) => void;
 }
 
-// Binary payloads (e.g. an image's bytes) become a {@link BYTES_MARKER} wrapper the importer can
-// decode; everything else passes through, recursing into arrays and plain objects.
-function toJsonValue(value: unknown): unknown {
-  if (value instanceof Uint8Array) {
-    return { [BYTES_MARKER]: base64EncodeBytes(value) };
-  }
-  if (value instanceof Y.AbstractType) {
-    return value.toJSON();
-  }
-  if (Array.isArray(value)) {
-    return value.map(toJsonValue);
-  }
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, inner] of Object.entries(value)) {
-      out[key] = toJsonValue(inner);
-    }
-    return out;
-  }
-  return value;
-}
+const encodeBytes = (bytes: Uint8Array): EncodedBytes => ({
+  [BYTES_MARKER]: base64EncodeBytes(bytes),
+});
 
-/** Serialize a single canvas element (its Y.Map fields plus page-frame text). */
-function elementJson(
-  ydoc: YDocManager,
-  yMap: Y.Map<unknown>,
+/** An element as readable JSON. Files it shows are named by their key in {@link NoteJson.media}. */
+function contentOf(
+  document: CanvasDocument,
+  element: CanvasRecord,
 ): Record<string, unknown> {
-  const element: Record<string, unknown> = {};
-  yMap.forEach((value, key) => {
-    element[key] = toJsonValue(value);
-  });
-
-  // Page-frame text lives in a separate XmlFragment keyed by the element uuid,
-  // not in the Y.Map, so pull it in as ProseMirror JSON.
-  if (yMap.get('type') === ElementType.PAGE_FRAME) {
-    const uuid = yMap.get('uuid');
-    if (typeof uuid === 'string') {
-      const doc = yXmlFragmentToProseMirrorRootNode(
-        ydoc.getXmlFragment(uuid),
-        schema,
-      );
-      element.content = doc.toJSON();
-    }
+  const content: Record<string, unknown> = {
+    id: element.id,
+    type: getElementDescriptor(element.type)?.name,
+  };
+  for (const [key, value] of Object.entries(element.fields)) {
+    content[key] = value instanceof Uint8Array ? mediaDigest(value) : value;
   }
-
-  return element;
+  if (element instanceof InkRecord) {
+    content.color = element.get('color');
+    content.size = element.get('size');
+    // x, y and radius of each point, and 0 where a line starts.
+    content.points = [...element.samples()];
+  }
+  if (element.type === ElementType.PAGE_FRAME) {
+    content.content = document.page(element.id).doc.toJSON();
+  }
+  return content;
 }
 
-/** Serialize every element of a note's Y.Doc to JSON-safe objects. */
-export function serializeNoteElements(
-  ydoc: YDocManager,
-): Record<string, unknown>[] {
-  const elements: Record<string, unknown>[] = [];
-  for (let index = 0; index < ydoc.elements.length; index++) {
-    elements.push(elementJson(ydoc, ydoc.elements.get(index)));
-  }
-  return elements;
-}
-
-/** Encode a canvas note as a JSON document carrying all of its elements. */
+/** A canvas note as a JSON document. */
 export async function noteJson(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   node: VFSFileNode,
 ): Promise<string> {
-  const snapshot = await repository.loadDocument(node.id);
-  const ydoc = snapshot.update
-    ? YDocManager.fromUpdate(snapshot.update)
-    : new YDocManager();
-
-  const note: NoteJson = {
-    version: NOTE_JSON_VERSION,
-    name: node.name,
-    fileType: node.fileType,
-    tags: node.tags,
-    createdAt: node.createdAt,
-    modifiedAt: node.modifiedAt,
-    ...(hasCanvasStyleOverride(ydoc.doc)
-      ? { canvasStyle: getCanvasStyleOverride(ydoc.doc) }
-      : {}),
-    elements: serializeNoteElements(ydoc),
-  };
-  return `${JSON.stringify(note, null, 2)}\n`;
+  return withSavedCanvas(repository, node.id, async ({ document, media }) => {
+    const canvas = document.encode();
+    const files: NoteJson['media'] = {};
+    for (const digest of mediaReferences(canvas)) {
+      const bytes = await media.load(digest);
+      if (bytes) {
+        files[digest] = encodeBytes(bytes);
+      }
+    }
+    const note: NoteJson = {
+      version: NOTE_JSON_VERSION,
+      name: node.name,
+      fileType: node.fileType,
+      tags: node.tags,
+      createdAt: node.createdAt,
+      modifiedAt: node.modifiedAt,
+      canvas: encodeBytes(canvas),
+      media: files,
+      contents: document.elements.map((element) =>
+        contentOf(document, element),
+      ),
+    };
+    return `${JSON.stringify(note, null, 2)}\n`;
+  });
 }
 
 function nodeMeta(node: VFSNode): NodeMetaJson {
@@ -141,7 +121,7 @@ function nodeMeta(node: VFSNode): NodeMetaJson {
 }
 
 async function workspaceJson(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   plan: ExportPlan,
   media: Record<string, NodeMetaJson>,
 ): Promise<string> {
@@ -174,12 +154,12 @@ async function workspaceJson(
 
 /** Build the JSON body / source path a single file contributes, or null to skip. */
 async function buildFileEntry(
-  repository: ReadableRepository,
+  repository: NativeRepository,
   file: PlannedFile,
 ): Promise<{ entry: VaultFileEntry; isNote: boolean } | null> {
   const relPath = [...file.segments, file.fileName].join('/');
 
-  if (file.node.fileType === 'mcanvas') {
+  if (isCanvasFileType(file.node.fileType)) {
     return {
       entry: { relPath, text: await noteJson(repository, file.node) },
       isNote: true,
@@ -210,6 +190,7 @@ export async function exportWorkspaceJson({
 
   const entries: VaultFileEntry[] = [];
   const media: Record<string, NodeMetaJson> = {};
+  const unreadable: string[] = [];
   let notesExported = 0;
   let filesCopied = 0;
   const total = plan.files.length;
@@ -217,7 +198,14 @@ export async function exportWorkspaceJson({
 
   for (const file of plan.files) {
     onProgress?.({ current: ++current, total, name: file.node.name });
-    const built = await buildFileEntry(repository, file);
+    let built: Awaited<ReturnType<typeof buildFileEntry>>;
+    try {
+      built = await buildFileEntry(repository, file);
+    } catch (error) {
+      logger.error('Could not export a file', error, { nodeId: file.node.id });
+      unreadable.push(file.node.name);
+      continue;
+    }
     if (!built) {
       continue;
     }
@@ -243,5 +231,5 @@ export async function exportWorkspaceJson({
     files: entries,
   });
 
-  return { vaultPath, notesExported, filesCopied };
+  return { vaultPath, notesExported, filesCopied, unreadable };
 }

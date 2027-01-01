@@ -31,11 +31,8 @@ vi.mock('./analytics', () => ({
 vi.mock('./shutdown-gate', () => ({
   RepositoryShutdownGate: () => null,
 }));
-vi.mock('./media-migration-gate', () => ({
-  RepositoryMediaMigrationGate: () => null,
-}));
-vi.mock('./page-frame-migration/migrate', () => ({
-  migrateRepositoryPageFrames: async () => [],
+vi.mock('./conversion-gate', () => ({
+  RepositoryConversionGate: () => null,
 }));
 
 it('loads the saved repository after Strict Mode replay and releases it on switch and unmount', async () => {
@@ -68,7 +65,7 @@ it('loads the saved repository after Strict Mode replay and releases it on switc
   manifest.nodes.saved = createFileNode(
     'saved',
     'Saved note',
-    'mcanvas',
+    'myelin',
     null,
     1,
   );
@@ -89,7 +86,10 @@ it('loads the saved repository after Strict Mode replay and releases it on switc
           lastRemoteSyncAt: 1,
           lastError: null,
           syncing: false,
-          mediaMigration: null,
+          legacyNotes: 0,
+          conversion: null,
+          unconvertedNotes: {},
+          skippedNotes: {},
           dataVersion: 0,
         },
       };
@@ -214,7 +214,10 @@ it('discards preference loads from a repository replaced while opening and repor
           lastRemoteSyncAt: null,
           lastError: null,
           syncing: false,
-          mediaMigration: null,
+          legacyNotes: 0,
+          conversion: null,
+          unconvertedNotes: {},
+          skippedNotes: {},
           dataVersion: 0,
         },
       };

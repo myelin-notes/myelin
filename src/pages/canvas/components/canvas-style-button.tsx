@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Palette, X } from 'lucide-react';
-import type * as Y from 'yjs';
-import { clearCanvasStyle, setCanvasStyle } from '@myelin/editor/canvas-style';
+import {
+  type CanvasStyleStore,
+  clearCanvasStyle,
+  setCanvasStyle,
+} from '@myelin/editor/canvas-style';
 import { useMessages } from '@myelin/editor/i18n';
 import {
   Tooltip,
@@ -14,10 +17,14 @@ import { useCanvasStyle } from '@/lib/use-canvas-style';
 import { IS_PHONE_BUILD } from '@/lib/viewport-scale';
 import { CanvasStyleEditor } from '@/pages/settings/components/canvas-style-editor';
 
-export function CanvasStyleButton({ doc }: { doc: Y.Doc | null }) {
+export function CanvasStyleButton({
+  store,
+}: {
+  store: CanvasStyleStore | null;
+}) {
   const strings = useMessages();
   const perCanvas = strings.settings.canvasStyle.perCanvas;
-  const { style, overridden } = useCanvasStyle(doc);
+  const { style, overridden } = useCanvasStyle(store);
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const presence = usePresence(open);
@@ -63,7 +70,7 @@ export function CanvasStyleButton({ doc }: { doc: Y.Doc | null }) {
               onClick={() => setOpen((value) => !value)}
               aria-expanded={open}
               aria-label={perCanvas.button}
-              disabled={!doc}
+              disabled={!store}
             />
           }
         >
@@ -72,7 +79,7 @@ export function CanvasStyleButton({ doc }: { doc: Y.Doc | null }) {
         <TooltipContent>{perCanvas.button}</TooltipContent>
       </Tooltip>
 
-      {presence.mounted && doc && (
+      {presence.mounted && store && (
         <div
           {...presence.state}
           onAnimationEnd={presence.onAnimationEnd}
@@ -101,7 +108,7 @@ export function CanvasStyleButton({ doc }: { doc: Y.Doc | null }) {
               {overridden && (
                 <button
                   type="button"
-                  onClick={() => clearCanvasStyle(doc)}
+                  onClick={() => clearCanvasStyle(store)}
                   className="shrink-0 cursor-pointer font-medium text-text-brand hover:underline"
                 >
                   {perCanvas.reset}
@@ -112,7 +119,7 @@ export function CanvasStyleButton({ doc }: { doc: Y.Doc | null }) {
           <div className="min-h-0 flex-1 overflow-y-auto border-border-subtle/70 border-t px-4 pt-3 pb-4">
             <CanvasStyleEditor
               style={style}
-              onChange={(patch) => setCanvasStyle(doc, patch)}
+              onChange={(patch) => setCanvasStyle(store, patch)}
               compact
             />
           </div>

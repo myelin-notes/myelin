@@ -1,13 +1,17 @@
+import type { CanvasDocument } from '@myelin/editor/canvas-core';
 import { ElementType } from '@myelin/editor/elements/element-type';
 import type { TextStyle } from '@myelin/editor/elements/text/element';
 import {
-  addMarkdownPageFrameToYDoc,
+  addMarkdownPage,
   DEFAULT_MARKDOWN_IMPORT_FRAME_OFFSET,
-  writeMarkdownToPageFrameFragment,
+  writeMarkdownToPage,
 } from '@myelin/editor/page-frame/markdown/import';
 import { getPdfPageSizes, type PdfPageSize } from '@myelin/editor/pdf-renderer';
+import {
+  isCanvasFileType,
+  NOTE_FILE_TYPE,
+} from '@myelin/editor/sync/repo/file-types';
 import { UserPrefs } from '@myelin/editor/user-prefs';
-import type { YDocManager } from '@myelin/editor/ydoc-manager';
 import { createBlankCanvasFile } from '@/lib/note/create';
 import type {
   NativeRepository,
@@ -26,7 +30,7 @@ import {
   isImportableFileType,
   isVideoFileType,
 } from '@/lib/sync';
-import { extractStoredNoteLinks } from '@/lib/sync/repo/note-link-index';
+import { buildCanvas } from '@/lib/sync/open-canvas';
 import {
   type RenameNoteReferencesResult,
   renameNoteReferences,
@@ -49,6 +53,7 @@ import {
 import { roundBounds } from './bounds';
 import { CODE_RUNNER_GUIDE } from './code-runner-guide';
 import {
+  assertUnlocked,
   DEFAULT_STROKE_COLOR,
   DEFAULT_STROKE_SIZE,
   DEFAULT_TEXT_STYLE,
@@ -60,25 +65,31 @@ import {
   insertWidget,
   type McpElementChanges,
   type McpStrokeInput,
+  removeElements,
   updateElement,
+  withAttached,
 } from './element-writes';
 import { readMcpInk } from './handwriting';
 import {
   buildMcpNoteReadModel,
-  findElementMap,
+  findElement,
   getMcpElementBounds,
   listMcpPageFrames,
-  loadMcpNote,
   type McpInkReader,
   pageFrameMarkdownById,
   readMcpElement,
   readMcpNoteFull,
   readMcpPageFrame,
   summarizeMcpElement,
+  withMcpNote,
 } from './read-model';
 import { NOTE_ID_PROPERTY, positionProperties, textSchema } from './schema';
 import { clampScreenshotMaxSize, renderMcpScreenshot } from './screenshot';
-import { parseStrokePoints, readMcpStrokes } from './strokes';
+import {
+  type McpStrokeReadOptions,
+  parseStrokePoints,
+  readMcpStrokes,
+} from './strokes';
 import type {
   McpBounds,
   McpDirectoryListing,
@@ -264,7 +275,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'list_notes',
     description:
-      "Browse the user's canvas notes, returning id, title, folder path, tags, and timestamps. Use search_notes instead when you have terms to look for. Only canvas notes (.mcanvas) are listed; list_directory shows other file types. Unless sorted by recent, order is unspecified, so treat a truncated result as an arbitrary subset.",
+      "Browse the user's canvas notes, returning id, title, folder path, tags, and timestamps. Use search_notes instead when you have terms to look for. Only canvas notes are listed; list_directory shows other file types. Unless sorted by recent, order is unspecified, so treat a truncated result as an arbitrary subset.",
     inputSchema: textSchema({
       folderId: {
         type: 'string',
@@ -621,7 +632,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'delete_page_frame',
     description:
-      'Permanently delete one page frame and all its content from a canvas note, leaving the rest of the canvas untouched. The deleted content is returned so it can be restored with create_page_frame if this was a mistake.',
+      'Permanently delete one page frame from a canvas note, with all its content and every element anchored to it, leaving the rest of the canvas untouched. The deleted text is returned so it can be restored with create_page_frame if this was a mistake; anchored elements are not. Nothing is deleted if the page or anything anchored to it is locked.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -854,7 +865,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
   {
     name: 'delete_elements',
     description:
-      'Permanently delete floating elements - text, latex, image, pdf, widget, or stroke - from one canvas note and return what was removed. Text and LaTeX can be recreated from the result; images, PDFs, widgets (and the state the user saved in them), and strokes cannot, so confirm with the user before deleting those. Page frames are rejected; use delete_page_frame. Nothing is deleted if any id is invalid.',
+      'Permanently delete floating elements - text, latex, image, pdf, widget, or stroke - from one canvas note and return what was removed. Text and LaTeX can be recreated from the result; images, PDFs, widgets (and the state the user saved in them), and strokes cannot, so confirm with the user before deleting those. Elements anchored to a deleted PDF are deleted with it. Page frames are rejected; use delete_page_frame. Nothing is deleted if any id is invalid or any of the elements is locked.',
     inputSchema: textSchema(
       {
         noteId: NOTE_ID_PROPERTY,
@@ -894,18 +905,21 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
 ];
 
 function isCanvasNote(node: VFSFileNode): boolean {
-  return node.fileType === 'mcanvas' && !node.system;
+  return isCanvasFileType(node.fileType) && !node.system;
 }
 
 // Right of everything on the canvas, top-aligned with it, so the new frame overlaps nothing.
-function findFreeFramePosition(ydoc: YDocManager): { x: number; y: number } {
-  if (ydoc.elements.length === 0) {
+function findFreeFramePosition(document: CanvasDocument): {
+  x: number;
+  y: number;
+} {
+  if (document.order.length === 0) {
     return DEFAULT_MARKDOWN_IMPORT_FRAME_OFFSET;
   }
   let right = -Infinity;
   let top = Infinity;
-  for (let index = 0; index < ydoc.elements.length; index++) {
-    const bounds = getMcpElementBounds(ydoc.elements.get(index));
+  for (const element of document.elements) {
+    const bounds = getMcpElementBounds(element);
     right = Math.max(right, bounds.x + bounds.width);
     top = Math.min(top, bounds.y);
   }
@@ -987,7 +1001,7 @@ async function requireCanvasNote(
   noteId: VFSNodeId,
 ): Promise<VFSFileNode> {
   const node = await requireNode(repository, noteId);
-  if (node.type !== 'file' || node.fileType !== 'mcanvas') {
+  if (node.type !== 'file' || !isCanvasFileType(node.fileType)) {
     throw new Error(`Node is not a canvas note: ${noteId}`);
   }
   return node;
@@ -1363,8 +1377,11 @@ export class McpToolService {
         ),
       };
     }
-    const { ydoc } = await loadMcpNote(this.options.repository, noteId);
-    const links = extractStoredNoteLinks(ydoc.doc);
+    const links = await withMcpNote(
+      this.options.repository,
+      noteId,
+      ({ document }) => document.noteLinks(),
+    );
     return {
       noteId,
       links: await Promise.all(
@@ -1382,15 +1399,14 @@ export class McpToolService {
     );
   }
 
-  private readonly readInk: McpInkReader = (noteId, ydoc) =>
-    readMcpInk(this.options.repository, noteId, ydoc);
+  private readonly readInk: McpInkReader = (noteId, document) =>
+    readMcpInk(this.options.repository, noteId, document);
 
   private async readStrokes(args: unknown): Promise<McpStrokesRead> {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
     const region = optionalRegion(input);
-    const { ydoc } = await loadMcpNote(this.options.repository, noteId);
-    return readMcpStrokes(ydoc, noteId, {
+    const options: McpStrokeReadOptions = {
       region,
       tolerance: Math.max(0, optionalNumber(input, 'tolerance') ?? 1),
       includePressure: optionalBoolean(input, 'includePressure') ?? false,
@@ -1402,7 +1418,10 @@ export class McpToolService {
           MAX_STROKE_LIMIT,
         ),
       ),
-    });
+    };
+    return withMcpNote(this.options.repository, noteId, ({ document }) =>
+      readMcpStrokes(document, noteId, options),
+    );
   }
 
   private async readNoteFull(args: unknown): Promise<unknown> {
@@ -1466,45 +1485,22 @@ export class McpToolService {
       parentId,
     );
     const markdown = optionalString(input, 'markdown');
-    let createdId: VFSNodeId | null = null;
-    let session: NoteSession | null = null;
-
-    try {
-      createdId =
-        markdown === undefined
-          ? await createBlankCanvasFile(
-              this.options.repository,
-              title,
-              parentId,
-            )
-          : await this.options.repository.createFile(
-              title,
-              'mcanvas',
-              parentId,
-            );
-      if (markdown !== undefined) {
-        session = await this.options.repository.openSession(createdId);
-        await addMarkdownPageFrameToYDoc(session.ydoc, markdown, {
-          repository: this.options.repository,
-          pageLayout: UserPrefs.get('defaultPageLayout'),
-        });
-        await session.save();
-        await session.close();
-        session = null;
-      }
-
-      const noteId = createdId;
-      createdId = null;
-      return buildMcpNoteReadModel(this.options.repository, noteId);
-    } catch (error) {
-      if (session) {
-        await session.close().catch(() => {});
-      }
-      if (createdId) {
-        await this.options.repository.deleteNode(createdId).catch(() => {});
-      }
-      throw error;
-    }
+    const { repository } = this.options;
+    const noteId =
+      markdown === undefined
+        ? await createBlankCanvasFile(repository, title, parentId)
+        : await repository.createFile(
+            title,
+            NOTE_FILE_TYPE,
+            parentId,
+            await buildCanvas(repository, async (document) => {
+              await addMarkdownPage(document, markdown, {
+                repository,
+                pageLayout: UserPrefs.get('defaultPageLayout'),
+              });
+            }),
+          );
+    return buildMcpNoteReadModel(repository, noteId);
   }
 
   private async createFolder(args: unknown): Promise<McpFolderListItem> {
@@ -1563,12 +1559,12 @@ export class McpToolService {
     const shouldUpdateReferences =
       optionalBoolean(input, 'updateReferences') !== false &&
       node.type === 'file' &&
-      node.fileType === 'mcanvas';
+      isCanvasFileType(node.fileType);
     const backlinks = shouldUpdateReferences
       ? await this.options.repository.getBacklinks(nodeId)
       : undefined;
 
-    await this.options.repository.renameNode(nodeId, newName);
+    // First, because an unreadable note stops the whole rename.
     const referenceUpdates = shouldUpdateReferences
       ? await renameNoteReferences(
           this.options.repository,
@@ -1577,6 +1573,7 @@ export class McpToolService {
           backlinks,
         )
       : null;
+    await this.options.repository.renameNode(nodeId, newName);
 
     return {
       node: await nodeListItem(
@@ -1636,11 +1633,11 @@ export class McpToolService {
     let session: NoteSession | null = null;
     try {
       session = await this.options.repository.openSession(noteId);
-      const yMap = findElementMap(session.ydoc, pageFrameId);
-      if (yMap.get('type') !== ElementType.PAGE_FRAME) {
+      const record = findElement(session.document, pageFrameId);
+      if (record.type !== ElementType.PAGE_FRAME) {
         throw new Error(`Element is not a page frame: ${pageFrameId}`);
       }
-      session.ydoc.removeElementMap(yMap);
+      removeElements(session.document, [record]);
       await session.save();
       return { deleted };
     } finally {
@@ -1687,20 +1684,16 @@ export class McpToolService {
 
     try {
       session = await this.options.repository.openSession(noteId);
-      const auto = findFreeFramePosition(session.ydoc);
+      const auto = findFreeFramePosition(session.document);
       const offsetX = optionalNumber(input, 'x') ?? auto.x;
       const offsetY = optionalNumber(input, 'y') ?? auto.y;
-      const pageFrameId = await addMarkdownPageFrameToYDoc(
-        session.ydoc,
-        markdown,
-        {
-          repository: this.options.repository,
-          displayName,
-          offsetX,
-          offsetY,
-          pageLayout: UserPrefs.get('defaultPageLayout'),
-        },
-      );
+      const pageFrameId = await addMarkdownPage(session.document, markdown, {
+        repository: this.options.repository,
+        displayName,
+        offsetX,
+        offsetY,
+        pageLayout: UserPrefs.get('defaultPageLayout'),
+      });
       await session.save();
       return readMcpPageFrame(this.options.repository, noteId, pageFrameId);
     } finally {
@@ -1718,12 +1711,12 @@ export class McpToolService {
 
     try {
       session = await this.options.repository.openSession(noteId);
-      const yMap = findElementMap(session.ydoc, pageFrameId);
-      if (yMap.get('type') !== ElementType.PAGE_FRAME) {
+      const record = findElement(session.document, pageFrameId);
+      if (record.type !== ElementType.PAGE_FRAME) {
         throw new Error(`Element is not a page frame: ${pageFrameId}`);
       }
-      const fragment = session.ydoc.getXmlFragment(pageFrameId);
-      await writeMarkdownToPageFrameFragment(markdown, fragment, {
+      assertUnlocked(record);
+      await writeMarkdownToPage(session.document, pageFrameId, markdown, {
         repository: this.options.repository,
       });
       await session.save();
@@ -1741,8 +1734,8 @@ export class McpToolService {
     const edits = textEditsArg(input);
     const scope = pageFrameId ? 'the page frame' : "the note's page frames";
 
-    return this.editNote(noteId, async (ydoc) => {
-      const markdownById = pageFrameMarkdownById(ydoc, pageFrameId);
+    return this.editNote(noteId, async (document) => {
+      const markdownById = pageFrameMarkdownById(document, pageFrameId);
       const changed = new Set<string>();
       edits.forEach((edit, index) => {
         const hits = [...markdownById].filter(([, markdown]) =>
@@ -1770,11 +1763,9 @@ export class McpToolService {
         changed.add(id);
       });
       for (const id of changed) {
-        await writeMarkdownToPageFrameFragment(
-          markdownById.get(id)!,
-          ydoc.getXmlFragment(id),
-          { repository: this.options.repository },
-        );
+        await writeMarkdownToPage(document, id, markdownById.get(id)!, {
+          repository: this.options.repository,
+        });
       }
       return { noteId, editedPageFrameIds: [...changed] };
     });
@@ -1783,13 +1774,14 @@ export class McpToolService {
   // Throws before opening a session if the id is not a canvas note.
   private async editNote<T>(
     noteId: VFSNodeId,
-    edit: (ydoc: YDocManager) => T | Promise<T>,
+    edit: (document: CanvasDocument) => T | Promise<T>,
   ): Promise<T> {
     await requireCanvasNote(this.options.repository, noteId);
     let session: NoteSession | null = null;
     try {
       session = await this.options.repository.openSession(noteId);
-      const result = await edit(session.ydoc);
+      await session.canvas.media.loaded();
+      const result = await edit(session.document);
       await session.save();
       return result;
     } finally {
@@ -1815,12 +1807,12 @@ export class McpToolService {
     const y = requiredNumber(input, 'y');
     const width = optionalPositiveNumber(input, 'width');
     const style = { ...DEFAULT_TEXT_STYLE, ...textStyleArgs(input) };
-    return this.editNote(noteId, (ydoc) => ({
+    return this.editNote(noteId, (document) => ({
       noteId,
       element: summarizeMcpElement(
         noteId,
-        ydoc,
-        insertCanvasText(ydoc, { text, x, y, width, style }),
+        document,
+        insertCanvasText(document, { text, x, y, width, style }),
       ),
     }));
   }
@@ -1833,12 +1825,12 @@ export class McpToolService {
     const x = requiredNumber(input, 'x');
     const y = requiredNumber(input, 'y');
     const fontSize = optionalPositiveNumber(input, 'fontSize');
-    return this.editNote(noteId, (ydoc) => ({
+    return this.editNote(noteId, (document) => ({
       noteId,
       element: summarizeMcpElement(
         noteId,
-        ydoc,
-        insertLatex(ydoc, { latex, x, y, fontSize }),
+        document,
+        insertLatex(document, { latex, x, y, fontSize }),
       ),
     }));
   }
@@ -1848,12 +1840,12 @@ export class McpToolService {
     const { noteId, ...widget } = await createWidgetArgs(objectArg(args), () =>
       this.readPathArgument(),
     );
-    const { result, probe } = await this.editNote(noteId, (ydoc) => {
-      const yMap = insertWidget(ydoc, widget);
-      const element = summarizeMcpElement(noteId, ydoc, yMap);
+    const { result, probe } = await this.editNote(noteId, (document) => {
+      const record = insertWidget(document, widget);
+      const element = summarizeMcpElement(noteId, document, record);
       return {
         result: { noteId, element },
-        probe: widgetProbeInput(yMap, element.bounds),
+        probe: widgetProbeInput(record, element.bounds),
       };
     });
     // After editNote, so the note's session isn't held open while the probe frames settle.
@@ -1870,10 +1862,10 @@ export class McpToolService {
     const x = requiredNumber(input, 'x');
     const y = requiredNumber(input, 'y');
     const width = optionalPositiveNumber(input, 'width');
-    return this.editNote(noteId, async (ydoc) => {
+    return this.editNote(noteId, async (document) => {
       const bytes = await this.readPathArgument();
       const size = await decodeImageSize(bytes, path);
-      const yMap = insertImage(ydoc, {
+      const record = insertImage(document, {
         bytes,
         naturalWidth: size.width,
         naturalHeight: size.height,
@@ -1881,7 +1873,7 @@ export class McpToolService {
         y,
         width,
       });
-      return { noteId, element: summarizeMcpElement(noteId, ydoc, yMap) };
+      return { noteId, element: summarizeMcpElement(noteId, document, record) };
     });
   }
 
@@ -1928,7 +1920,7 @@ export class McpToolService {
     const path = requiredString(input, 'path');
     const x = requiredNumber(input, 'x');
     const y = requiredNumber(input, 'y');
-    return this.editNote(noteId, async (ydoc) => {
+    return this.editNote(noteId, async (document) => {
       const bytes = await this.readPathArgument();
       let pageSizes: PdfPageSize[];
       try {
@@ -1936,14 +1928,14 @@ export class McpToolService {
       } catch {
         throw new Error(`Could not open ${path} as a PDF.`);
       }
-      const yMap = insertPdf(ydoc, {
+      const record = insertPdf(document, {
         bytes,
         fileName: fileNameOf(path),
         pageSizes,
         x,
         y,
       });
-      return { noteId, element: summarizeMcpElement(noteId, ydoc, yMap) };
+      return { noteId, element: summarizeMcpElement(noteId, document, record) };
     });
   }
 
@@ -1974,9 +1966,9 @@ export class McpToolService {
       };
     });
 
-    return this.editNote(noteId, (ydoc) => {
-      const bounds = insertStrokes(ydoc, strokes).map((yMap) =>
-        summarizeMcpElement(noteId, ydoc, yMap),
+    return this.editNote(noteId, (document) => {
+      const bounds = insertStrokes(document, strokes).map((record) =>
+        summarizeMcpElement(noteId, document, record),
       );
       return {
         noteId,
@@ -1991,11 +1983,11 @@ export class McpToolService {
     const input = objectArg(args);
     const noteId = requiredString(input, 'noteId');
     const elementId = requiredString(input, 'elementId');
-    const { result, probe } = await this.editNote(noteId, async (ydoc) => {
-      const yMap = findElementMap(ydoc, elementId);
+    const { result, probe } = await this.editNote(noteId, async (document) => {
+      const record = findElement(document, elementId);
       // Checked before reading, so a path sent to the wrong element doesn't read the file first.
       const readHtmlFile = () => {
-        if (yMap.get('type') !== ElementType.WIDGET) {
+        if (record.type !== ElementType.WIDGET) {
           throw new Error(
             'path only applies to widget elements. Nothing was changed.',
           );
@@ -2011,14 +2003,14 @@ export class McpToolService {
         ...(await widgetChangeArgs(input, readHtmlFile)),
         ...textStyleArgs(input),
       };
-      updateElement(ydoc, yMap, changes);
-      const element = summarizeMcpElement(noteId, ydoc, yMap);
+      updateElement(document, record, changes);
+      const element = summarizeMcpElement(noteId, document, record);
       // Only widgets accept these, so a changed HTML means a widget to check.
       const htmlChanged =
         changes.html !== undefined || changes.htmlEdits !== undefined;
       return {
         result: { noteId, element },
-        probe: htmlChanged ? widgetProbeInput(yMap, element.bounds) : null,
+        probe: htmlChanged ? widgetProbeInput(record, element.bounds) : null,
       };
     });
     return probe
@@ -2044,16 +2036,17 @@ export class McpToolService {
       throw new Error(`${targetId} cannot be anchored to itself.`);
     }
     const text = optionalString(input, 'text');
-    return this.editNote(noteId, (ydoc) => {
-      const elements = [...new Set(elementIds)].map((id) => ({
-        id,
-        yMap: findElementMap(ydoc, id),
-      }));
-      anchorElements(ydoc, findElementMap(ydoc, targetId), elements, text);
+    return this.editNote(noteId, (document) => {
+      const elements = [...new Set(elementIds)].map((id) =>
+        findElement(document, id),
+      );
+      const target = findElement(document, targetId);
+      [target, ...elements].forEach(assertUnlocked);
+      anchorElements(document, target, elements, text);
       return {
         noteId,
-        elements: elements.map(({ yMap }) =>
-          summarizeMcpElement(noteId, ydoc, yMap),
+        elements: elements.map((element) =>
+          summarizeMcpElement(noteId, document, element),
         ),
       };
     });
@@ -2073,24 +2066,20 @@ export class McpToolService {
       throw new Error('delete_elements requires confirm=true.');
     }
 
-    return this.editNote(noteId, (ydoc) => {
-      const yMaps = [...new Set(elementIds)].map((id) => {
-        const yMap = findElementMap(ydoc, id);
-        if (yMap.get('type') === ElementType.PAGE_FRAME) {
+    return this.editNote(noteId, (document) => {
+      const records = [...new Set(elementIds)].map((id) => {
+        const record = findElement(document, id);
+        if (record.type === ElementType.PAGE_FRAME) {
           throw new Error(
             `${id} is a page frame; delete it with delete_page_frame.`,
           );
         }
-        return yMap;
+        return record;
       });
-      const deleted = yMaps.map((yMap) =>
-        summarizeMcpElement(noteId, ydoc, yMap),
+      const deleted = withAttached(document, records).map((record) =>
+        summarizeMcpElement(noteId, document, record),
       );
-      ydoc.transact(() => {
-        for (const yMap of yMaps) {
-          ydoc.removeElementMap(yMap);
-        }
-      });
+      removeElements(document, records);
       return { noteId, deleted };
     });
   }

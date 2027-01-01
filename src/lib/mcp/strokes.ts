@@ -1,6 +1,5 @@
-import type * as Y from 'yjs';
-import { ElementType } from '@myelin/editor/elements/element-type';
-import type { YDocManager } from '@myelin/editor/ydoc-manager';
+import { type CanvasDocument, InkRecord } from '@myelin/editor/canvas-core';
+import { matrixOf, type Pose } from '@myelin/editor/canvas-core/pose';
 import type { VFSNodeId } from '@/lib/sync';
 import { getMcpElementBounds } from './read-model';
 import type {
@@ -17,14 +16,6 @@ export interface McpStrokeReadOptions {
   includePressure: boolean;
   includeIds: boolean;
   limit: number;
-}
-
-function numberOr(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-function stringOr(value: unknown, fallback: string): string {
-  return typeof value === 'string' ? value : fallback;
 }
 
 function intersects(a: McpBounds, b: McpBounds): boolean {
@@ -114,39 +105,56 @@ function formatNumber(value: number, decimals: number): string {
   return String(Math.round(value * factor) / factor);
 }
 
-function strokePath(
-  yMap: Y.Map<unknown>,
+/** Smallest share of a stroke's width its ink must vary by to count as drawn with pressure. */
+const PRESSURE_RANGE = 0.05;
+
+interface StrokePath {
+  size: number;
+  pressure: boolean;
+  /** x, y and pressure of each point, in canvas coordinates. */
+  points: [number, number, number][];
+}
+
+// The pen draws a radius of a quarter to three quarters of its width, so of half its width at the
+// pressure it takes for an even line.
+function worldStroke(record: InkRecord): StrokePath {
+  const [a, b, c, d, dx, dy] = matrixOf(record.fields as unknown as Pose);
+  const size = record.get('size') as number;
+  const samples = record.samples();
+  const points: StrokePath['points'] = [];
+  for (let i = 0; i < samples.length; i += 4) {
+    const [x, y, radius] = samples.subarray(i, i + 3);
+    points.push([
+      a * x + c * y + dx,
+      b * x + d * y + dy,
+      Math.max(0, Math.min(1, (radius / (size || 1) - 0.25) * 2)),
+    ]);
+  }
+  const pressures = points.map(([, , pressure]) => pressure);
+  return {
+    size: size * Math.sqrt(Math.abs(a * d - b * c)),
+    pressure:
+      Math.max(...pressures) - Math.min(...pressures) > PRESSURE_RANGE * 2,
+    points,
+  };
+}
+
+function pathText(
+  { points, pressure }: StrokePath,
   origin: { x: number; y: number },
   options: McpStrokeReadOptions,
 ): string {
-  const raw = yMap.get('points');
-  const points = Array.isArray(raw) ? (raw as number[]) : [];
-  const offsetX = numberOr(yMap.get('offsetX'), 0);
-  const offsetY = numberOr(yMap.get('offsetY'), 0);
-  const scaleX = numberOr(yMap.get('scaleX'), 1);
-  const scaleY = numberOr(yMap.get('scaleY'), 1);
-
-  const xs: number[] = [];
-  const ys: number[] = [];
-  const pressures: number[] = [];
-  for (let index = 0; index + 1 < points.length; index += 3) {
-    xs.push(points[index] * scaleX + offsetX - origin.x);
-    ys.push(points[index + 1] * scaleY + offsetY - origin.y);
-    pressures.push(numberOr(points[index + 2], 0));
-  }
+  const xs = points.map(([x]) => x - origin.x);
+  const ys = points.map(([, y]) => y - origin.y);
 
   // Whole pixels are below what the default tolerance preserves anyway; finer tolerances are for
   // ink written while zoomed in, where a pixel is a large share of a letter.
   const decimals = options.tolerance >= 1 ? 0 : 1;
-  // Pressure-less strokes store 0 per point; echoing that would make create_strokes draw the
-  // copy at zero width.
-  const withPressure =
-    options.includePressure && yMap.get('hasPressure') === true;
   const tokens: string[] = [];
   for (const index of simplifiedIndices(xs, ys, options.tolerance)) {
     let token = `${formatNumber(xs[index], decimals)},${formatNumber(ys[index], decimals)}`;
-    if (withPressure) {
-      token += `,${formatNumber(pressures[index], 2)}`;
+    if (options.includePressure && pressure) {
+      token += `,${formatNumber(points[index][2], 2)}`;
     }
     if (token !== tokens[tokens.length - 1]) {
       tokens.push(token);
@@ -156,19 +164,18 @@ function strokePath(
 }
 
 export function readMcpStrokes(
-  ydoc: YDocManager,
+  document: CanvasDocument,
   noteId: VFSNodeId,
   options: McpStrokeReadOptions,
 ): McpStrokesRead {
-  const matched: { yMap: Y.Map<unknown>; bounds: McpBounds }[] = [];
-  for (let index = 0; index < ydoc.elements.length; index++) {
-    const yMap = ydoc.elements.get(index);
-    if (yMap.get('type') !== ElementType.STROKE) {
+  const matched: { record: InkRecord; bounds: McpBounds }[] = [];
+  for (const record of document.elements) {
+    if (!(record instanceof InkRecord)) {
       continue;
     }
-    const bounds = getMcpElementBounds(yMap);
+    const bounds = getMcpElementBounds(record);
     if (!options.region || intersects(bounds, options.region)) {
-      matched.push({ yMap, bounds });
+      matched.push({ record, bounds });
     }
   }
 
@@ -188,11 +195,12 @@ export function readMcpStrokes(
 
   const styles: McpStrokeStyle[] = [];
   const styleIndex = new Map<string, number>();
-  const strokes = returned.map(({ yMap }): McpStrokePath => {
+  const strokes = returned.map(({ record }): McpStrokePath => {
+    const path = worldStroke(record);
     const style: McpStrokeStyle = {
-      color: stringOr(yMap.get('color'), ''),
-      size: Math.round(numberOr(yMap.get('size'), 0) * 10) / 10,
-      pressure: yMap.get('hasPressure') === true,
+      color: record.get('color') as string,
+      size: Math.round(path.size * 10) / 10,
+      pressure: path.pressure,
     };
     const key = `${style.color}|${style.size}|${style.pressure}`;
     let index = styleIndex.get(key);
@@ -202,9 +210,9 @@ export function readMcpStrokes(
       styleIndex.set(key, index);
     }
     return {
-      ...(options.includeIds ? { id: stringOr(yMap.get('uuid'), '') } : {}),
+      ...(options.includeIds ? { id: record.id } : {}),
       style: index,
-      points: strokePath(yMap, origin, options),
+      points: pathText(path, origin, options),
     };
   });
 
@@ -212,7 +220,7 @@ export function readMcpStrokes(
 }
 
 export interface ParsedStrokePoints {
-  /** Flat `[x, y, pressure, ...]` in canvas coordinates, as `StrokeElement` stores them. */
+  /** Flat `[x, y, pressure, ...]` in canvas coordinates. */
   points: number[];
   hasPressure: boolean;
 }

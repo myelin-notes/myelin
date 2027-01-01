@@ -4,7 +4,7 @@ import {
   PAGE_HEIGHT,
   PAGE_WIDTH,
 } from '@myelin/editor/elements/page-frame-constants';
-import { YDocManager } from '@myelin/editor/ydoc-manager';
+import { testDocument } from '@myelin/editor/test/canvas-document';
 import type { NativeRepository, VFSNodeId } from '@/lib/sync';
 import { createBlankCanvasFile } from './create';
 
@@ -26,22 +26,22 @@ describe('createBlankCanvasFile', () => {
     const [name, fileType, parentId, bytes] = createFile.mock.calls[0];
     expect({ name, fileType, parentId }).toEqual({
       name: 'Untitled Canvas',
-      fileType: 'mcanvas',
+      fileType: 'myelin',
       parentId: 'folder-1',
     });
     expect(bytes).toBeInstanceOf(Uint8Array);
     if (!(bytes instanceof Uint8Array)) {
       throw new Error('Expected encoded canvas bytes');
     }
-    const ydoc = YDocManager.fromUpdate(bytes);
-    expect(ydoc.elements.length).toBe(1);
-    expect(Object.fromEntries(ydoc.elements.get(0).entries())).toMatchObject({
-      type: ElementType.PAGE_FRAME,
+    const { elements } = testDocument(bytes);
+    expect(elements).toHaveLength(1);
+    expect(elements[0].type).toBe(ElementType.PAGE_FRAME);
+    expect(elements[0].fields).toMatchObject({
+      pageMargin: 48,
       offsetX: 425,
       offsetY: 110,
       scaleX: 1,
       scaleY: 1,
-      zOrder: 0,
       displayName: 'Page Frame',
       pageWidth: PAGE_WIDTH,
       pageHeight: PAGE_HEIGHT,
@@ -61,7 +61,7 @@ describe('createBlankCanvasFile', () => {
     if (!(bytes instanceof Uint8Array)) {
       throw new Error('Expected encoded canvas bytes');
     }
-    const ydoc = YDocManager.fromUpdate(bytes);
-    expect(ydoc.elements.get(0).get('displayName')).toBe('Details');
+    const { elements } = testDocument(bytes);
+    expect(elements[0].get('displayName')).toBe('Details');
   });
 });

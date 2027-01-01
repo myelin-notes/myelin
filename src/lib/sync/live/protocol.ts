@@ -1,6 +1,6 @@
 import type { PeerMode } from '@myelin/editor/sync/live/peers';
 
-const YJS_UPDATE_TAG = 0x01;
+// The native process sends and receives the document itself under other tags.
 const PEER_TAG = 0x02;
 
 const textEncoder = new TextEncoder();
@@ -9,25 +9,10 @@ const textDecoder = new TextDecoder();
 export type { PeerMode };
 export type PeerMessageKind = 'hello' | 'heartbeat' | 'left';
 
-export interface YjsUpdateMessage {
-  type: 'yjs-update';
-  data: Uint8Array;
-}
-
 export interface PeerControlMessage {
-  type: 'peer';
   peerId: string;
   kind: PeerMessageKind;
   mode: PeerMode;
-}
-
-export type SyncMessage = YjsUpdateMessage | PeerControlMessage;
-
-function withTag(tag: number, payload: Uint8Array): Uint8Array {
-  const bytes = new Uint8Array(payload.byteLength + 1);
-  bytes[0] = tag;
-  bytes.set(payload, 1);
-  return bytes;
 }
 
 function isPeerMessageKind(value: unknown): value is PeerMessageKind {
@@ -54,7 +39,6 @@ function decodePeerMessage(bytes: Uint8Array): PeerControlMessage | null {
     }
 
     return {
-      type: 'peer',
       peerId,
       kind,
       // Older peers may send a guest mode; every peer is an owner device now.
@@ -65,44 +49,21 @@ function decodePeerMessage(bytes: Uint8Array): PeerControlMessage | null {
   }
 }
 
-export function encodeMessage(message: SyncMessage): Uint8Array {
-  if (message.type === 'yjs-update') {
-    return withTag(YJS_UPDATE_TAG, message.data);
-  }
-
-  return withTag(
-    PEER_TAG,
-    textEncoder.encode(
-      JSON.stringify({
-        peerId: message.peerId,
-        kind: message.kind,
-        mode: message.mode,
-        // iroh-gossip drops any message whose bytes it saw in the last 90s, so repeated
-        // heartbeats must differ or peers time out while still connected.
-        nonce: Math.random(),
-      }),
-    ),
+export function encodeMessage(message: PeerControlMessage): Uint8Array {
+  const payload = textEncoder.encode(
+    JSON.stringify({
+      ...message,
+      // iroh-gossip drops any message whose bytes it saw in the last 90s, so repeated
+      // heartbeats must differ or peers time out while still connected.
+      nonce: Math.random(),
+    }),
   );
+  const bytes = new Uint8Array(payload.byteLength + 1);
+  bytes[0] = PEER_TAG;
+  bytes.set(payload, 1);
+  return bytes;
 }
 
-export function decodeMessage(bytes: Uint8Array): SyncMessage | null {
-  if (bytes.byteLength < 1) {
-    return null;
-  }
-
-  const tag = bytes[0];
-  const payload = bytes.subarray(1);
-
-  if (tag === YJS_UPDATE_TAG) {
-    return {
-      type: 'yjs-update',
-      data: new Uint8Array(payload),
-    };
-  }
-
-  if (tag === PEER_TAG) {
-    return decodePeerMessage(payload);
-  }
-
-  return null;
+export function decodeMessage(bytes: Uint8Array): PeerControlMessage | null {
+  return bytes[0] === PEER_TAG ? decodePeerMessage(bytes.subarray(1)) : null;
 }

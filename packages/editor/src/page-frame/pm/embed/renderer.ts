@@ -280,11 +280,22 @@ export interface ResolvedMedia {
   revoke: () => void;
 }
 
-/** `null` if the path doesn't point at an existing image/video. */
-export type ResolveMediaSrc = (path: string) => Promise<ResolvedMedia | null>;
+/**
+ * `null` if the path doesn't point at an existing image/video. `onArrival` may be called later if the
+ * file turns up after all.
+ */
+export type ResolveMediaSrc = (
+  path: string,
+  onArrival?: () => void,
+) => Promise<ResolvedMedia | null>;
 
 function isLibraryPath(url: string): boolean {
   return url.startsWith('/') && !url.startsWith('//');
+}
+
+/** A file stored with the canvas, by its digest, and not the address of a `Blob`. */
+export function isStoredMedia(url: string): boolean {
+  return /^blob:[0-9a-f]{64}$/.test(url);
 }
 
 // Load embeds slightly before they scroll into view, and keep them loaded for
@@ -325,7 +336,12 @@ function renderLibraryMedia(
       return;
     }
     state = 'loading';
-    loading = resolveMedia(url)
+    loading = resolveMedia(url, () => {
+      state = 'idle';
+      if (visible || pinned) {
+        load();
+      }
+    })
       .then((media) => {
         if (!media) {
           // Leave the skeleton showing the raw path so a broken/missing
@@ -454,7 +470,7 @@ export function renderEmbedHost(
   hint: EmbedHint,
   resolveMedia?: ResolveMediaSrc,
 ): EmbedHost {
-  if (url && resolveMedia && isLibraryPath(url)) {
+  if (url && resolveMedia && (isLibraryPath(url) || isStoredMedia(url))) {
     return renderLibraryMedia(url, alt, resolveMedia);
   }
 

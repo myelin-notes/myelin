@@ -98,7 +98,7 @@ const fr: SiteCopy = {
     heading: 'Tout reste sur votre machine.',
     lede: 'Vos notes sont des fichiers ordinaires sur votre propre disque, et Myelin fonctionne hors ligne.',
     bullets: [
-      'Vos notes sont des fichiers ordinaires sur votre disque, dans un format ouvert et sans conflits (Yjs). Rien n’est jamais verrouillé.',
+      'Vos notes sont des fichiers ordinaires sur votre disque, dans un format ouvert et sans conflits. Rien n’est jamais verrouillé.',
       'Tout fonctionne hors ligne sauf la synchronisation, et vous n’avez pas besoin de compte.',
       'Avec Pro, amenez votre propre IA : les modèles se connectent via un serveur MCP local, jamais un cloud choisi pour vous.',
       'Importez depuis Obsidian ou GoodNotes, exportez en PDF, images ou JSON, et lisez chaque ligne du code source sur GitHub.',
@@ -138,7 +138,7 @@ const fr: SiteCopy = {
         key: 'mac',
         name: 'macOS',
         label: 'Télécharger pour macOS',
-        sub: 'macOS 10.15+',
+        sub: 'macOS 13.3+',
       },
       {
         key: 'windows',
@@ -327,7 +327,7 @@ En bêta fermée. Aujourd’hui Myelin Notes est disponible pour tous sur Mac, W
         heading: 'Vos fichiers, votre synchronisation, votre langue.',
         lede: 'L’essentiel, en une liste.',
         details: [
-          'Vos notes sont des fichiers ordinaires sur votre disque, dans un format ouvert (Yjs)',
+          'Vos notes sont des fichiers ordinaires sur votre disque, dans un format ouvert',
           'Fonctionne entièrement hors ligne, sans compte',
           'Synchronisation entre appareils via votre propre dépôt GitHub ou dossier Google Drive',
           'Import depuis Goodnotes, OneNote, Obsidian, Notion, Jupyter, Markdown et PDF',
